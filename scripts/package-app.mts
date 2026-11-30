@@ -66,7 +66,8 @@ await bundle({
 })
 writeFileSync(
   join(appDir, 'package.json'),
-  JSON.stringify({ name: '@pray/desktop', productName: 'Pray', version, description: 'Pray tray app', author: 'interrobang-dev', main: 'main.js' }, null, 2),
+  // name 이 oneClick 사용자 설치 폴더 이름이 된다 (productName 이 아니다). '@pray/desktop' 이면 Programs\@praydesktop
+  JSON.stringify({ name: 'pray', productName: 'Pray', version, description: 'Pray tray app', author: 'interrobang-dev', main: 'main.js' }, null, 2),
 )
 mkdirSync(join(appDir, 'build'), { recursive: true })
 writeFileSync(join(appDir, 'build', 'icon.ico'), appIconIco())
