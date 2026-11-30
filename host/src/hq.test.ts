@@ -33,6 +33,8 @@ import {
   listGenders,
   listOffDuty,
   listPositions,
+  listRestedAt,
+  setRestedAt,
   listSessionNames,
   migratePositionNames,
   parsePosition,
@@ -337,6 +339,36 @@ describe('off duty records', () => {
     expect(listGenders()).toEqual({ a: 'female' })
     setGender('a', null)
     expect(listGenders()).toEqual({})
+  })
+
+  it('쉬게 한 시각을 두고 지우며, 둘 때 목록에 없는 세션의 것을 지운다', () => {
+    setRestedAt('gone', '2026-11-30T09:00:00.000Z')
+    setRestedAt('a', '2026-11-30T10:00:00.000Z', new Set(['a', 'gone']))
+    expect(listRestedAt()).toEqual({ gone: '2026-11-30T09:00:00.000Z', a: '2026-11-30T10:00:00.000Z' })
+    setRestedAt('b', '2026-11-30T11:00:00.000Z', new Set(['a', 'b']))
+    expect(listRestedAt()).toEqual({ a: '2026-11-30T10:00:00.000Z', b: '2026-11-30T11:00:00.000Z' })
+    setRestedAt('a', null)
+    expect(listRestedAt()).toEqual({ b: '2026-11-30T11:00:00.000Z' })
+    const before = readFileSync(hqPath, 'utf8')
+    setRestedAt('a', null)
+    expect(readFileSync(hqPath, 'utf8')).toBe(before)
+  })
+
+  it('쉬게 한 시각은 퇴근·다시 출근에는 남고 기록을 지우면 같이 지운다', () => {
+    const at = '2026-11-30T10:00:00.000Z'
+    const rest = (sessionId: string) => setRestedAt(sessionId, at, new Set(['a', 'b', 'c', 'other', sessionId]))
+    for (const sessionId of ['a', 'b', 'c']) {
+      addWebSession({ ...record, sessionId })
+      rest(sessionId)
+    }
+    rest('other')
+    moveToOffDuty('a', end)
+    expect(Object.keys(listRestedAt())).toEqual(['a', 'b', 'c', 'other'])
+    expect(removeOffDuty('a')).toBe(true)
+    expect(discardWebSession('b')).toBe(true)
+    moveToOffDuty('c', { ...end, endedAt: new Date(0).toISOString() })
+    expect(pruneOffDuty()).toEqual(['c'])
+    expect(listRestedAt()).toEqual({ other: at })
   })
 
   it('sets and clears a chosen character', () => {

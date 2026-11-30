@@ -92,6 +92,8 @@ interface HqFile extends Office {
   chatMarks: Record<string, ChatMark[]>
   /** 사람이 Pray 에서 "지운 것" 으로 표시한 claude.ai Artifact 주소 (표시한 순서). 모든 세션에 걸린다. claude.ai 의 것은 건드리지 않는다 */
   deletedArtifacts: DeletedArtifactMark[]
+  /** 사람이 쉬게 한 시각 (세션 ID → ISO). 외부 세션에도 붙일 수 있다. 이름과 같이 지운다 */
+  restedAt: Record<string, string>
 }
 
 /** 지운 것으로 표시한 Artifact 하나. url 은 서버가 꼴을 본 `https://claude.ai/(code/)artifact/<id>` */
@@ -141,6 +143,7 @@ function readHq(): HqFile {
     positions: rest.positions ?? {},
     chatMarks: rest.chatMarks ?? {},
     deletedArtifacts: rest.deletedArtifacts ?? [],
+    restedAt: rest.restedAt ?? {},
     todos: rest.todos ?? [],
     reminders: rest.reminders ?? [],
     scheduledMessages: rest.scheduledMessages ?? [],
@@ -216,7 +219,7 @@ export function removeWebSession(sessionId: string): void {
   writeHq(hq)
 }
 
-/** 다시 출근할 수 없는 웹 세션(대화가 없음)의 기록과 이름·고른 인물·성별·역할·마크를 지운다. webSessions 에 없으면 아무것도 쓰지 않고 false */
+/** 다시 출근할 수 없는 웹 세션(대화가 없음)의 기록과 이름·고른 인물·성별·역할·마크·쉬게 한 시각을 지운다. webSessions 에 없으면 아무것도 쓰지 않고 false */
 export function discardWebSession(sessionId: string): boolean {
   const hq = readHq()
   if (!hq.webSessions.some((s) => s.sessionId === sessionId)) return false
@@ -226,6 +229,7 @@ export function discardWebSession(sessionId: string): boolean {
   delete hq.genders[sessionId]
   delete hq.positions[sessionId]
   delete hq.chatMarks[sessionId]
+  delete hq.restedAt[sessionId]
   writeHq(hq)
   return true
 }
@@ -259,7 +263,7 @@ export function returnFromOffDuty(sessionId: string): WebSessionRecord | null {
   return webSession
 }
 
-/** 퇴근 기록과 그 세션 이름·고른 인물·성별·역할·마크를 지운다. 없으면 false */
+/** 퇴근 기록과 그 세션 이름·고른 인물·성별·역할·마크·쉬게 한 시각을 지운다. 없으면 false */
 export function removeOffDuty(sessionId: string): boolean {
   const hq = readHq()
   if (!hq.offDuty.some((s) => s.sessionId === sessionId)) return false
@@ -269,11 +273,12 @@ export function removeOffDuty(sessionId: string): boolean {
   delete hq.genders[sessionId]
   delete hq.positions[sessionId]
   delete hq.chatMarks[sessionId]
+  delete hq.restedAt[sessionId]
   writeHq(hq)
   return true
 }
 
-/** 이유별 보관 기간이 지난 퇴근 기록과 그 이름·고른 인물·성별·역할·마크를 지운다. 지운 세션 ID 들 (없으면 쓰지 않는다) */
+/** 이유별 보관 기간이 지난 퇴근 기록과 그 이름·고른 인물·성별·역할·마크·쉬게 한 시각을 지운다. 지운 세션 ID 들 (없으면 쓰지 않는다) */
 export function pruneOffDuty(now = Date.now()): string[] {
   const hq = readHq()
   const expired = hq.offDuty.filter((s) => now - Date.parse(s.endedAt) > retentionOf(s.reason)).map((s) => s.sessionId)
@@ -285,6 +290,7 @@ export function pruneOffDuty(now = Date.now()): string[] {
     delete hq.genders[sessionId]
     delete hq.positions[sessionId]
   delete hq.chatMarks[sessionId]
+    delete hq.restedAt[sessionId]
   }
   writeHq(hq)
   return expired
@@ -355,6 +361,27 @@ export function removeChatMark(sessionId: string, key: string): ChatMark[] {
   else delete hq.chatMarks[sessionId]
   writeHq(hq)
   return next
+}
+
+// ---------- 쉬게 한 세션 ----------
+
+export function listRestedAt(): Record<string, string> {
+  return readHq().restedAt
+}
+
+/**
+ * 쉬게 한 시각을 둔다. null 이면 지운다 (없으면 쓰지 않는다). 둘 때 listedIds(지금 세션 목록)에 없는 세션의 것도 지운다 —
+ * 끝난 외부 세션이나 옛 호스트가 퇴근 기록만 지운 세션의 것이 쌓이지 않게
+ */
+export function setRestedAt(sessionId: string, restedAt: string | null, listedIds: ReadonlySet<string> = new Set([sessionId])): void {
+  const hq = readHq()
+  if (restedAt === null) {
+    if (!(sessionId in hq.restedAt)) return
+    delete hq.restedAt[sessionId]
+  } else {
+    hq.restedAt = { ...Object.fromEntries(Object.entries(hq.restedAt).filter(([id]) => listedIds.has(id))), [sessionId]: restedAt }
+  }
+  writeHq(hq)
 }
 
 // ---------- 지운 것으로 표시한 Artifact ----------

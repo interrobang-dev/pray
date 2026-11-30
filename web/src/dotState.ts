@@ -19,14 +19,15 @@ export function turnEndedAtOf(session: Session): number | null {
 
 /**
  * 근무 중이고 작업 중·백그라운드 대기·승인 대기가 아닌 세션은 차례가 끝난 지(turnEndedAt) 8시간부터 라운지, 24시간부터 라운지에서 졸기.
+ * 사람이 쉬게 한 세션(isResting)은 8시간을 기다리지 않고 바로 라운지 (시각을 몰라도. 졸기는 그대로 24시간부터).
  * 그 밖(8시간 미만·시각을 모름·작업 중·waiting·승인 대기)은 책상. 휴식(책상 빈 의자)·퇴근(퇴근 거리)도 desk 로 준다 (라운지와 무관)
  */
 export function seatPlaceOf(session: Session, now: number): SeatPlace {
   if (attendanceOf(session) !== 'present' || session.status === 'working' || session.status === 'waiting' || session.status === 'needs-approval') return 'desk'
   const endedAt = turnEndedAtOf(session)
-  if (endedAt === null) return 'desk'
-  const elapsed = now - endedAt
-  return elapsed >= LOUNGE_DOZE_AFTER_MS ? 'lounge-doze' : elapsed >= LOUNGE_AFTER_MS ? 'lounge' : 'desk'
+  const elapsed = endedAt === null ? 0 : now - endedAt
+  if (elapsed >= LOUNGE_DOZE_AFTER_MS) return 'lounge-doze'
+  return session.isResting || elapsed >= LOUNGE_AFTER_MS ? 'lounge' : 'desk'
 }
 
 /**
@@ -49,9 +50,10 @@ export function seatPlaceKey(sessions: Session[], now: number): string {
     .join(',')
 }
 
-/** 자리 카드의 라운지 줄 "Resting in lounge · last chat 3h ago"·"Dozing in lounge · last chat 2d ago". 책상이면 null */
+/** 자리 카드의 라운지 줄 "Resting in lounge · last chat 3h ago"·"Dozing in lounge · last chat 2d ago" (마지막 대화 시각을 모르면 "Resting in lounge" 만). 책상이면 null */
 export function loungeLabel(session: Session, now: number): string | null {
   const place = seatPlaceOf(session, now)
-  if (place === 'desk' || !session.turnEndedAt) return null
-  return `${place === 'lounge-doze' ? 'Dozing in lounge' : 'Resting in lounge'} · last chat ${formatAgo(session.turnEndedAt, now)}`
+  if (place === 'desk') return null
+  const label = place === 'lounge-doze' ? 'Dozing in lounge' : 'Resting in lounge'
+  return session.turnEndedAt && turnEndedAtOf(session) !== null ? `${label} · last chat ${formatAgo(session.turnEndedAt, now)}` : label
 }

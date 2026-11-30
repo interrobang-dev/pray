@@ -58,4 +58,34 @@ describe('listSessions attendance', () => {
     // 터미널에서 직접 resume 한 퇴근 세션은 근무 중인 외부 세션
     expect(view('off-resumed-in-terminal')).toEqual({ attendance: 'present', kind: 'external', isAlive: true, reason: null })
   })
+
+  it('쉬게 한 세션은 idle·isResting, 새 차례·작업 중·휴식이면 원래 상태 그대로', async () => {
+    const restedAt = '2026-11-30T10:00:00.000Z'
+    const hook = (patch: Partial<HookState>): HookState =>
+      ({ status: 'my-turn', lastAssistantText: 'All done.', lastPromptAt: '2026-11-30T09:00:00.000Z', statusBeforeEnd: null, isInterrupted: false, ...patch }) as HookState
+    const hooks = new Map<string, HookState>([
+      ['rested', hook({})],
+      ['next-turn-ended', hook({ lastPromptAt: '2026-11-30T10:00:01.000Z' })],
+      ['working', hook({ status: 'working' })],
+      // 호스트 재시작으로 끝났다 다시 뜬 세션
+      ['restarted', hook({ status: 'ended', statusBeforeEnd: 'my-turn' })],
+      ['on-break', hook({ status: 'ended', statusBeforeEnd: 'my-turn' })],
+      ['not-rested', hook({})],
+    ])
+    const hostList = new Map(['rested', 'next-turn-ended', 'working', 'restarted', 'not-rested'].map((id) => [id, 'd:/repo']))
+    const rests = Object.fromEntries(['rested', 'next-turn-ended', 'working', 'restarted', 'on-break', 'external-live'].map((id) => [id, restedAt]))
+    const sessions = await listSessions(
+      hooks, hostList, [], {}, new Map(), new Map(), [record('on-break')], [], {}, {}, {}, () => null, () => null, rests,
+    )
+    const view = Object.fromEntries(sessions.map((s) => [s.id, [s.status, s.isResting]]))
+    expect(view).toMatchObject({
+      rested: ['idle', true],
+      'next-turn-ended': ['done', false],
+      working: ['working', false],
+      restarted: ['idle', true],
+      'on-break': ['ended', false],
+      'not-rested': ['done', false],
+      'external-live': ['idle', true],
+    })
+  })
 })

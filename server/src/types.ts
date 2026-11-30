@@ -18,7 +18,7 @@ export type HookStatus =
 /**
  * 세션 목록이 내보내는 표시 상태 (Session.status). 근무 중 세션의 차례가 끝난 상태(훅 my-turn)만 셋으로 가른다 (turnEnd.ts):
  * waiting = 백그라운드 작업(shell·MCP 호출·에이전트)이 끝나기를 기다림, my-turn = 사람의 답이 필요함(물음으로 끝남·중지됨·마지막 말 없음),
- * done = 할 일을 마침 (팀원이 받은 지시를 끝냄 포함). 휴식·퇴근 세션은 훅 상태 그대로다
+ * done = 할 일을 마침 (팀원이 받은 지시를 끝냄 포함). 사람이 쉬게 한 세션은 idle (rest.ts). 휴식·퇴근 세션은 훅 상태 그대로다
  */
 export type SessionStatus = HookStatus | 'waiting' | 'done'
 
@@ -76,6 +76,8 @@ export interface Session {
   suggestion: string | null
   /** Hand over 로 띄운 새 지시자가 인계 글에 답하기 전이면 직전 지시자 이름 (handoffState.ts). 그동안 입력·곁가지 질문은 409. 아니면 null */
   handover: { fromName: string } | null
+  /** 사람이 쉬게 해서 쉬는 중 (rest.ts). 이때 status 는 idle. 새 차례가 생기면 저절로 false, 근무 중이 아니면 늘 false. 바꾸기는 PUT /api/sessions/:id/rest */
+  isResting: boolean
   /** claude 가 백그라운드로 돌리고 있는 shell (시작 순). 근무 중이 아니면 []. 출력은 GET /api/sessions/:id/shells/:shellId/output */
   shells: Shell[]
   /** 도트 사무실 인물 (hq.json characters): 사용자가 고른 것 또는 새 세션에 서버가 배정한 것(isAuto). 없으면 null — 화면이 세션 ID 해시로 고른다. 바꾸기는 PUT /api/sessions/:id/character */

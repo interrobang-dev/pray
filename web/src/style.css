@@ -2131,7 +2131,7 @@ li.group.drop-after::after {
   background: var(--yellow);
 }
 .status-dot.done {
-  background: var(--success);
+  background: color-mix(in srgb, var(--success) 50%, transparent);
 }
 .status-dot.waiting {
   background: var(--blue-dot);
@@ -2225,7 +2225,7 @@ li.group.drop-after::after {
   background-size: 22px 22px;
 }
 /* 목록 세션 줄의 상태 테두리: 아바타 둘레 2px 바깥에 두른 ::after 고리라 칩 크기·줄 높이가 그대로고 머리 그림을 덮지 않으며, 숨쉬기도 테두리만 흐려진다 (그림은 그대로).
-   working 파랑 실선(숨쉬기)·waiting 파랑 점선(움직임 없음)·needs-approval 빨강·my-turn 주황(--yellow)·done 초록·break 회색 점선. 그 밖(idle·unknown·ended·off)은 테두리 없음 */
+   working 파랑 실선(숨쉬기)·waiting 파랑 점선(움직임 없음)·needs-approval 빨강·my-turn 주황(--yellow)·done 흐린 초록(내 차례·승인 대기보다 덜 눈에 띄게)·lounge 회색·break 회색 점선. 그 밖(idle·unknown·ended·off)은 테두리 없음 */
 :is(.session, .home-row, .needs-you-row, .search-row) .avatar {
   position: relative;
 }
@@ -2258,7 +2258,7 @@ li.group.drop-after::after {
   border-color: var(--yellow);
 }
 :is(.session, .home-row, .needs-you-row, .search-row) .avatar.done::after {
-  border-color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 50%, transparent);
 }
 :is(.session, .home-row, .needs-you-row, .search-row) .avatar.lounge::after {
   border-color: var(--line-strong);
@@ -2468,14 +2468,15 @@ li.group.drop-after::after {
   color: var(--caution-text);
   font-size: calc(12px * var(--font-scale));
 }
-/* 좁은 세션 패널(데스크톱만 — 폰은 끝의 폰 블록): 머리를 두 줄로 [이름 ··· 탭 검색 ✎ 종료 ×] / [폴더].
-   한 줄이 모자라는 폭(480px 이하)에서만. 검색·종료 버튼은 없을 때도 있어 칸을 정해 둔다 */
+/* 좁은 세션 패널(데스크톱만 — 폰은 끝의 폰 블록): 머리를 두 줄로 [이름 ··· 탭 검색 ✎ 쉬기 종료 ×] / [폴더].
+   한 줄이 모자라는 폭(480px 이하)에서만. 검색·쉬기·종료 버튼은 없을 때도 있어 칸을 정해 둔다 */
 @media (min-width: 769px) {
   @container panel (max-width: 480px) {
     .panel-header:has(> .tabs) {
       display: grid;
-      grid-template-columns: minmax(0, max-content) 1fr auto auto auto auto auto;
-      gap: 4px 8px;
+      grid-template-columns: minmax(0, max-content) 1fr auto auto auto auto auto auto;
+      /* 버튼 다섯이라 간격을 좁힌다 (360px 에서 이름이 남게) */
+      gap: 4px 2px;
     }
   }
   .panel-header:has(> .tabs) > b {
@@ -2490,11 +2491,14 @@ li.group.drop-after::after {
   .panel-header:has(> .tabs) > .rename {
     grid-area: 1 / 5;
   }
-  .panel-header:has(> .tabs) > .end-session {
+  .panel-header:has(> .tabs) > .rest-toggle {
     grid-area: 1 / 6;
   }
-  .panel-header:has(> .tabs) > .close {
+  .panel-header:has(> .tabs) > .end-session {
     grid-area: 1 / 7;
+  }
+  .panel-header:has(> .tabs) > .close {
+    grid-area: 1 / 8;
   }
   .panel-header:has(> .tabs) > .cwd {
     grid-area: 2 / 1 / 3 / -1;
@@ -2964,18 +2968,19 @@ li.group.drop-after::after {
 .lead-models-empty {
   padding: 8px 10px;
 }
-/* 패널 머리의 아이콘 버튼(검색·이름 바꾸기·종료·닫기, 폰 ⋯): 채운 알약 대신 투명하고 올리면 면 */
-.panel-header :is(.rename, .search-toggle, .end-session, .close),
+/* 패널 머리의 아이콘 버튼(검색·이름 바꾸기·쉬게 하기·종료·닫기, 폰 ⋯): 채운 알약 대신 투명하고 올리면 면 */
+.panel-header :is(.rename, .search-toggle, .rest-toggle, .end-session, .close),
 .panel-header .panel-more .menu > button {
   background: transparent;
 }
-.panel-header :is(.rename, .search-toggle, .close):hover,
+.panel-header :is(.rename, .search-toggle, .rest-toggle:not(:disabled), .close):hover,
 .panel-header .panel-more .menu > button:hover {
   background: var(--surface-2);
   color: var(--text);
 }
-/* 이름 바꾸기 버튼 (App.tsx RenameIcon). 검색·종료 버튼 사이, 같은 크기 */
+/* 이름 바꾸기(App.tsx RenameIcon)·쉬게 하기(RestIcon) 버튼. 검색·종료 버튼 사이, 같은 크기 */
 .panel-header .rename,
+.panel-header .rest-toggle,
 .panel-header .search-toggle {
   display: inline-flex;
   align-items: center;
@@ -2987,10 +2992,11 @@ li.group.drop-after::after {
   color: var(--muted);
 }
 .panel-header .rename svg,
+.panel-header .rest-toggle svg,
 .panel-header .search-toggle svg {
   display: block;
 }
-.panel-header .search-toggle.on {
+.panel-header :is(.search-toggle, .rest-toggle).on {
   background: var(--accent-soft);
   color: var(--accent-text);
 }

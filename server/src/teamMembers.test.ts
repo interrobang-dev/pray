@@ -32,6 +32,7 @@ const session = (fields: Partial<Session>): Session => ({
   question: null,
   suggestion: null,
   handover: null,
+  isResting: false,
   shells: [],
   character: null,
   gender: null,

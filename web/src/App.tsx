@@ -45,6 +45,7 @@ import { modelLabel, nextLabel } from './modelSetting'
 import { LeadModelsButton, LeadModelsModal } from './LeadModelsModal'
 import { DailyButton, DailyModal } from './DailyModal'
 import { sessionMenuEntries } from './sessionMenu'
+import { restActionOf } from './rest'
 import { LEAD_POSITION, MEMBER_POSITION, editableNameOf, modalName, modalPosition, nameOf, positionOf, renamePatch } from './sessionPosition'
 import { PositionChip } from './PositionChip'
 import { CharacterPicker, type CharacterChoice } from './CharacterPicker'
@@ -588,6 +589,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   const selected = snapshot.sessions.find((s) => s.id === selectedId) ?? null
   const modelModalSession = snapshot.sessions.find((s) => s.id === modelModalSessionId) ?? null
   const isSelectedPresent = selected !== null && attendanceOf(selected) === 'present'
+  const selectedRest = selected && restActionOf(selected)
   /** 근무 중인 웹 세션. 터미널·입력·승인·종료는 이때만 (휴식·퇴근 세션 pty 에 키·resize 를 보내지 않게) */
   const isSelectedLiveWeb = isSelectedPresent && selected.kind === 'web'
   const selectedContext = selected ? contextSizeOf(selected.contextTokens) : null
@@ -1397,6 +1399,33 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
     }
   }
 
+  /** 쉬게 하기·되돌리기 (세션 줄 ⋯ 메뉴·패널 머리). claude 에는 아무것도 보내지 않는다. 화면은 세션 목록 SSE 로 바뀐다 */
+  async function setResting(sessionId: string, isResting: boolean) {
+    const actionLabel = isResting ? 'rest' : 'go back to desk'
+    try {
+      const response = await postJson(`/api/sessions/${sessionId}/rest`, 'PUT', { isResting })
+      if (response.ok) return
+      const { message } = (await response.json().catch(() => ({}))) as { message?: string }
+      void alertDialog(`Couldn't ${actionLabel}: ${message ?? `HTTP ${response.status}`}`)
+    } catch {
+      void alertDialog(`Couldn't ${actionLabel}: Network error`)
+    }
+  }
+
+  /** 쉬게 하기·되돌리기 메뉴 항목. 할 수 없는 세션(근무 중이 아님·옛 서버)이면 [] */
+  function restMenuItems(session: Session): MenuItem[] {
+    const action = restActionOf(session)
+    if (!action) return []
+    return [
+      {
+        label: action.label,
+        onClick: () => void setResting(session.id, action.isRestRequested),
+        isDisabled: action.blockReason !== null,
+        title: action.blockReason ?? undefined,
+      },
+    ]
+  }
+
   /** 팀 ⋯ 메뉴의 Open folder. 서버가 이 PC 의 탐색기로 연다 */
   async function openTeamFolder(team: Team) {
     try {
@@ -1829,7 +1858,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
 
   /** 세션 줄 ⋯ 메뉴: 그 세션에서 되는 것만, 패널의 ✎·모델 칩·전원 아이콘·퇴근 막대와 같은 동작을 부른다 */
   function sessionMenuItems(session: Session): MenuItem[] {
-    return sessionMenuEntries(session).map((entry): MenuItem => {
+    return sessionMenuEntries(session).flatMap((entry): MenuItem | MenuItem[] => {
       switch (entry) {
         case 'separator':
           return 'separator'
@@ -1839,6 +1868,8 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
           return restartingIds.has(session.id)
             ? { label: 'Model & effort…', onClick: () => undefined, isDisabled: true, title: 'Restarting…' }
             : { label: 'Model & effort…', onClick: () => setModelModalSessionId(session.id) }
+        case 'rest':
+          return restMenuItems(session)
         case 'end':
           return { label: 'End session', onClick: () => void endSession(session.id) }
         case 'clock-in': {
@@ -1858,7 +1889,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
 
   /**
    * 세션 한 줄: 아바타 · 제목 · (승인 대기·휴식 배지 · 시각). 상태는 아바타 테두리가 나타낸다
-   * (작업 중 파랑 숨쉬기·승인 대기 빨강·내 차례 초록·휴식 회색 점선·라운지(사무실과 같은 seatPlaceOf) 회색 실선, 그 밖은 없음). 아바타의 title·aria-label 이 상태 글자이고
+   * (작업 중 파랑 숨쉬기·승인 대기 빨강·내 차례 주황·끝남 흐린 초록·휴식 회색 점선·라운지(사무실과 같은 seatPlaceOf) 회색 실선, 그 밖은 없음). 아바타의 title·aria-label 이 상태 글자이고
    * 팀장·파트장이면 앞에 "Lead · "·"Part lead · " 이 붙는다. 팀 안에서는 폴더를 숨긴다 (팀 = 폴더). teamName 이 있으면 제목 앞에 붙인다 (퇴근).
    * 퇴근은 시각 대신 퇴근 이유 · 시각 (옛 서버 응답이라 이유가 없으면 시각)
    */
@@ -2382,6 +2413,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
                     items={[
                       ...(shownTab === 'chat' ? [{ label: isChatSearchOpen ? 'Close search' : 'Search conversation', onClick: toggleChatSearch }] : []),
                       { label: 'Rename…', onClick: () => openRename(selected) },
+                      ...restMenuItems(selected),
                       ...(isSelectedLiveWeb ? (['separator', { label: 'End session', onClick: () => void endSession(selected.id) }] as MenuItem[]) : []),
                     ]}
                   />
@@ -2402,6 +2434,18 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
               {!isNarrow && (
                 <button className="rename" title="Rename" aria-label="Rename" onClick={() => openRename(selected)}>
                   <RenameIcon />
+                </button>
+              )}
+              {!isNarrow && selectedRest && (
+                <button
+                  type="button"
+                  className={`rest-toggle${selectedRest.isRestRequested ? '' : ' on'}`}
+                  title={selectedRest.blockReason ?? selectedRest.label}
+                  aria-label={selectedRest.label}
+                  disabled={selectedRest.blockReason !== null}
+                  onClick={() => void setResting(selected.id, selectedRest.isRestRequested)}
+                >
+                  <RestIcon />
                 </button>
               )}
               {!isNarrow && isSelectedLiveWeb && (
@@ -2829,6 +2873,22 @@ function RenameIcon() {
     <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
       <path d="M4 20h4L19 9l-4-4L4 16v4z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
       <path d="M13.5 6.5l4 4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+/** 패널 헤더 쉬게 하기 버튼 아이콘: 김이 나는 컵 */
+function RestIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+      <path
+        d="M5 9.5h11V15a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4V9.5zM16 11h1.5a2.5 2.5 0 0 1 0 5H16M8.5 3.5V6M12.5 3.5V6"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   )
 }

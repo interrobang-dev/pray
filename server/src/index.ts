@@ -16,6 +16,8 @@ import {
   listGenders,
   listOffDuty,
   listPositions,
+  listRestedAt,
+  setRestedAt,
   listSessionNames,
   listTeams,
   listWebSessions,
@@ -103,6 +105,7 @@ import { makeSendCode } from './mail.js'
 import { applyApprovalAnswered, applyApprovalDenied, applyHook, applyInterrupted, applyQuestionDenied, type HookPayload, type HookState } from './hookState.js'
 import { answerInterruptBox, decideInterrupt, isAwaitingFirstResponse, judgeInterrupt, type InterruptBox, type InterruptJudgement } from './interrupt.js'
 import { findLiveSession, findTranscript, findTranscriptAnalysis, findTranscriptFile, findTranscriptSummary, isLiveSession, listSessions, projectsDir, sessionStatus } from './sessions.js'
+import { restConflict } from './rest.js'
 import {
   contentTypeOf,
   findScratchpad,
@@ -456,6 +459,7 @@ async function snapshotPayload() {
         const handover = activeHandover(sessionId)
         return handover ? { fromName: handover.fromName } : null
       },
+      listRestedAt(),
     ),
   }
 }
@@ -1590,6 +1594,38 @@ app.put('/api/sessions/:id/character', async (req, res) => {
     const auto = session ? await autoCharacterFor({ id: sessionId, gender: session.gender, teamId: session.teamId }) : null
     setCharacter(sessionId, auto)
   }
+  res.json({})
+  void broadcast()
+})
+
+/**
+ * 세션 쉬게 하기(Rest)·되돌리기 `{ isResting }`. 화면 표시 상태만 idle 로 바꾸고(rest.ts) claude 에는 아무것도 보내지 않는다 — 외부 세션도 된다.
+ * 시각은 세션 목록을 기다리기 전에 잡는다 — 그 사이 시작된 차례는 쉬게 한 뒤의 새 차례라 저절로 풀린다
+ */
+app.put('/api/sessions/:id/rest', async (req, res) => {
+  const sessionId = req.params.id
+  const isRestRequested = (req.body as { isResting?: unknown } | undefined)?.isResting
+  if (!isSessionId(sessionId)) {
+    res.status(400).json({ message: 'Invalid session ID' })
+    return
+  }
+  if (typeof isRestRequested !== 'boolean') {
+    res.status(400).json({ message: 'isResting must be true or false' })
+    return
+  }
+  const now = new Date().toISOString()
+  const { sessions } = await snapshotPayload()
+  const session = sessions.find((s) => s.id === sessionId)
+  if (!session) {
+    res.status(404).json({ message: 'Session not found' })
+    return
+  }
+  const conflict = restConflict(session, isRestRequested)
+  if (conflict) {
+    res.status(409).json({ message: conflict })
+    return
+  }
+  setRestedAt(sessionId, isRestRequested ? now : null, new Set(sessions.map((s) => s.id)))
   res.json({})
   void broadcast()
 })
@@ -3717,6 +3753,18 @@ app.delete('/api/scheduled-messages/:messageId', (req, res) => {
   broadcastOffice()
 })
 
+/**
+ * 새 차례가 시작되면 쉬게 한 기록을 지운다. 시각 비교(rest.ts)만으로도 풀리지만, 훅에만 남은 차례(jsonl 에 줄이 없는 것)는 서버를 재시작하면
+ * 잊혀 쉬는 표시가 되살아난다. hq.json 을 못 읽거나 못 써도 훅 처리는 계속한다
+ */
+function endRest(sessionId: string): void {
+  try {
+    setRestedAt(sessionId, null)
+  } catch (error) {
+    console.error(`쉬게 한 기록 지우기 실패 (${sessionId.slice(0, 8)}): ${error}`)
+  }
+}
+
 app.post('/api/hook', (req, res) => {
   const payload = req.body as HookPayload
   if (!payload?.session_id || !payload.hook_event_name) {
@@ -3729,6 +3777,7 @@ app.post('/api/hook', (req, res) => {
   updateHandover(payload.session_id, (state) => applyHandoverHook(state, payload.hook_event_name))
   // 질문 도구가 끝났거나(터미널에서 먼저 답한 경우 포함) 차례·세션이 끝나면 붙잡은 질문은 쓸모없다
   const event = payload.hook_event_name
+  if (event === 'UserPromptSubmit') endRest(payload.session_id)
   if ((event === 'PostToolUse' && payload.tool_name === 'AskUserQuestion') || event === 'Stop' || event === 'SessionEnd') {
     releaseQuestion(payload.session_id)
   }

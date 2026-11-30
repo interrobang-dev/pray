@@ -25,6 +25,7 @@ import {
   type BackgroundTask,
 } from './shells.js'
 import { turnEndStatus, type TurnEndFacts } from './turnEnd.js'
+import { isResting } from './rest.js'
 import { readLiveSessions, type LiveSession } from './liveSessions.js'
 import { modelSettingOf } from './memberModel.js'
 import { partOfSession, roleOf, teamOf, type Team } from '@pray/host/team'
@@ -366,6 +367,8 @@ export async function listSessions(
   latestTaskOf: (sessionId: string) => TurnEndFacts['latestTask'] = () => null,
   /** 인계 중이면 직전 지시자 이름 (index.ts 의 handoffState) */
   handoverOf: (sessionId: string) => Session['handover'] = () => null,
+  /** hq.json restedAt (사람이 쉬게 한 시각) */
+  restedAt: Record<string, string> = {},
 ): Promise<Session[]> {
   const live = await readLiveSessions(sessionsDir)
   const recordedById = new Map(recorded.map((r) => [r.sessionId, r]))
@@ -397,6 +400,13 @@ export async function listSessions(
       const heldQuestions = questions.get(id)
       const role = roleOf(id, isWeb, team, part)
       const lastAssistantText = hook?.lastAssistantText ?? transcript?.lastAssistantText ?? null
+      const turnEndedAt = transcript?.turnEndedAt ?? null
+      const status = sessionStatus(hook, attendance, () => ({
+        hasRunningBackground: hasWakingTask(analysis?.backgroundTasks ?? []),
+        latestTask: role === 'member' ? latestTaskOf(id) : null,
+        lastAssistantText,
+      }), transcript?.turn ?? null)
+      const isRestingNow = isResting({ restedAt: restedAt[id], attendance, status, lastPromptAt: hook?.lastPromptAt ?? null, turnEndedAt })
       return {
         id,
         cwd,
@@ -406,17 +416,13 @@ export async function listSessions(
         gender: genders[id] ?? null,
         title: transcript?.title ?? null,
         createdAt: record?.createdAt || (transcript?.startedAt ?? null),
-        status: sessionStatus(hook, attendance, () => ({
-          hasRunningBackground: hasWakingTask(analysis?.backgroundTasks ?? []),
-          latestTask: role === 'member' ? latestTaskOf(id) : null,
-          lastAssistantText,
-        }), transcript?.turn ?? null),
+        status: isRestingNow ? 'idle' : status,
         kind: isWeb ? 'web' : 'external',
         attendance,
         isAlive: attendance === 'present',
         offDuty: off ? { endedAt: off.endedAt, reason: off.reason, exitCode: off.exitCode } : null,
         lastAt: transcript?.lastAt ?? hook?.updatedAt ?? null,
-        turnEndedAt: transcript?.turnEndedAt ?? null,
+        turnEndedAt,
         lastAssistantText,
         model: transcript?.model ?? null,
         effort: transcript?.effort ?? null,
@@ -432,6 +438,7 @@ export async function listSessions(
         question: heldQuestions ? { questions: heldQuestions } : null,
         suggestion: isWeb ? (suggestions.get(id) ?? null) : null,
         handover: handoverOf(id),
+        isResting: isRestingNow,
         // 프로세스가 없으면(휴식·퇴근) 그 프로세스가 띄운 shell 도 없다
         shells: attendance === 'present' ? (analysis?.shells ?? []) : [],
       }

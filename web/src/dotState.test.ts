@@ -45,6 +45,25 @@ describe('seatPlaceOf', () => {
     }
   })
 
+  it('쉬게 한 세션은 바로 라운지 (시각을 몰라도), 졸기는 24시간부터, 되돌리면 책상', () => {
+    const rested = { status: 'idle', isResting: true } as const
+    expect(seatPlaceOf(session({ ...rested, turnEndedAt: ago(0) }), NOW)).toBe('lounge')
+    expect(seatPlaceOf(session({ ...rested, turnEndedAt: ago(LOUNGE_DOZE_AFTER_MS - 1) }), NOW)).toBe('lounge')
+    expect(seatPlaceOf(session({ ...rested, turnEndedAt: ago(LOUNGE_DOZE_AFTER_MS) }), NOW)).toBe('lounge-doze')
+    expect(seatPlaceOf(session({ ...rested, turnEndedAt: null }), NOW)).toBe('lounge')
+    expect(seatPlaceOf(session({ ...rested, turnEndedAt: 'nope' }), NOW)).toBe('lounge')
+    expect(seatPlaceOf(session({ status: 'done', isResting: false, turnEndedAt: ago(0) }), NOW)).toBe('desk')
+    expect(seatPlaceOf(session({ ...rested, attendance: 'break', turnEndedAt: ago(0) }), NOW)).toBe('desk')
+    for (const status of ['working', 'waiting', 'needs-approval'] as const) {
+      expect(seatPlaceOf(session({ status, isResting: true, turnEndedAt: ago(0) }), NOW)).toBe('desk')
+    }
+  })
+
+  it('쉬게 하거나 되돌리면 다시 그리는 키가 바뀐다', () => {
+    const key = (isResting: boolean) => seatPlaceKey([session({ status: 'idle', isResting, turnEndedAt: null })], NOW)
+    expect(key(true)).not.toBe(key(false))
+  })
+
   it('작업 중·승인 대기는 오래됐어도 늘 책상', () => {
     for (const status of ['working', 'waiting', 'needs-approval'] as const) {
       expect(seatPlaceOf(session({ status, turnEndedAt: ago(LOUNGE_DOZE_AFTER_MS * 2) }), NOW)).toBe('desk')
@@ -111,6 +130,12 @@ describe('loungeLabel', () => {
     expect(loungeLabel(session({ turnEndedAt: ago(9 * HOUR + 59 * 60_000) }), NOW)).toBe('Resting in lounge · last chat 9h ago')
     expect(loungeLabel(session({ turnEndedAt: ago(LOUNGE_DOZE_AFTER_MS) }), NOW)).toBe('Dozing in lounge · last chat 1d ago')
     expect(loungeLabel(session({ turnEndedAt: ago(2 * LOUNGE_DOZE_AFTER_MS + HOUR) }), NOW)).toBe('Dozing in lounge · last chat 2d ago')
+  })
+
+  it('쉬게 한 세션은 마지막 대화 시각을 몰라도 깨지지 않는다', () => {
+    expect(loungeLabel(session({ status: 'idle', isResting: true, turnEndedAt: ago(3 * HOUR) }), NOW)).toBe('Resting in lounge · last chat 3h ago')
+    expect(loungeLabel(session({ status: 'idle', isResting: true, turnEndedAt: null }), NOW)).toBe('Resting in lounge')
+    expect(loungeLabel(session({ status: 'idle', isResting: true, turnEndedAt: 'nope' }), NOW)).toBe('Resting in lounge')
   })
 
   it('책상이면 없다', () => {
