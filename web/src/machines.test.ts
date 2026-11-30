@@ -52,7 +52,7 @@ describe('unavailableReason', () => {
 })
 
 describe('machineRows', () => {
-  it('sorts self and available PCs by name together, then unavailable (online first) by name', () => {
+  it('sorts self and available PCs by name together, then unavailable by name', () => {
     const rows = machineRows(
       response([
         office,
@@ -67,8 +67,8 @@ describe('machineRows', () => {
       ['Home', false, null],
       ['laptop', false, null],
       ['office', true, null],
-      ['s26', false, 'Pray not running'],
       ['alpha', false, 'Offline'],
+      ['s26', false, 'Pray not running'],
       ['zeta', false, 'Offline'],
     ])
   })
