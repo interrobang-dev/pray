@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { hasSourceView, isRawOnlyKind, previewKindOf, rawPathUrl } from './filePreview'
+import { hasSourceView, isRawOnlyKind, mediaTime, previewKindOf, rawPathUrl } from './filePreview'
 
 describe('previewKindOf', () => {
   it('picks the kind from the extension, ignoring case and folders', () => {
@@ -61,5 +61,14 @@ describe('rawPathUrl', () => {
 
   it('encodes each segment, not the separators', () => {
     expect(rawPathUrl('abc', '한글 폴더/a#b?c%.html')).toBe('/api/sessions/abc/raw/%ED%95%9C%EA%B8%80%20%ED%8F%B4%EB%8D%94/a%23b%3Fc%25.html')
+  })
+})
+
+describe('mediaTime', () => {
+  it('writes minutes, and hours only when needed', () => {
+    expect(mediaTime(12.9)).toBe('0:12')
+    expect(mediaTime(90)).toBe('1:30')
+    expect(mediaTime(3723)).toBe('1:02:03')
+    expect(mediaTime(NaN)).toBe('0:00')
   })
 })

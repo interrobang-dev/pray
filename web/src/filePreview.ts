@@ -66,3 +66,12 @@ export function isRawOnlyKind(kind: PreviewKind | null): boolean {
 export function rawPathUrl(sessionId: string, path: string): string {
   return `/api/sessions/${encodeURIComponent(sessionId)}/raw/${path.split('/').map(encodeURIComponent).join('/')}`
 }
+
+/** 동영상 시각 글자: 0:12 · 1:30 · 1:02:03 */
+export function mediaTime(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds || 0))
+  const hours = Math.floor(total / 3600)
+  const minutes = Math.floor(total / 60) % 60
+  const rest = String(total % 60).padStart(2, '0')
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`
+}

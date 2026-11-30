@@ -4434,20 +4434,43 @@ li.group.drop-after::after {
   color: var(--muted);
   font-style: italic;
 }
-/* 투명한 그림이 보이게 체크무늬 바탕 (작업 파일 미리보기와 같다) */
-.ws-image {
+/* 그림·동영상 확대 칸 (ZoomStage.tsx. 위 막대는 아래 .ws-paged-bar). 손짓을 모두 받아 브라우저 페이지 확대·스크롤을 막는다.
+   안쪽에 will-change 를 붙이지 않는다 — 확대한 SVG 가 흐려진다 */
+.ws-zoom-stage {
   flex: 1;
   min-height: 0;
+  position: relative;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+}
+.ws-zoom-stage:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.ws-zoom-stage[data-zoomed] {
+  cursor: grab;
+}
+.ws-zoom-stage[data-zoomed]:active {
+  cursor: grabbing;
+}
+.ws-zoom-content {
+  position: absolute;
+  inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 12px;
-  background: repeating-conic-gradient(var(--code-bg) 0 25%, var(--panel) 0 50%) 0 0 / 16px 16px;
 }
-.ws-image img {
+.ws-zoom-content > img,
+.ws-zoom-content > video {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
+}
+/* 투명한 그림이 보이게 체크무늬 바탕 (작업 파일 미리보기와 같다) */
+.ws-image {
+  background: repeating-conic-gradient(var(--code-bg) 0 25%, var(--panel) 0 50%) 0 0 / 16px 16px;
 }
 /* PDF: Chrome 내장 뷰어가 칸 전체를 채운다 (바탕·막대는 뷰어 것) */
 .ws-frame {
@@ -4460,7 +4483,7 @@ li.group.drop-after::after {
   min-width: 0;
   border: 0;
 }
-/* 동영상·소리: 칸 안에 비율대로 맞춘다 */
+/* 소리: 칸 가운데 */
 .ws-media {
   flex: 1;
   min-height: 0;
@@ -4468,10 +4491,6 @@ li.group.drop-after::after {
   align-items: center;
   justify-content: center;
   padding: 12px;
-}
-.ws-media video {
-  max-width: 100%;
-  max-height: 100%;
 }
 .ws-media audio {
   width: min(100%, 480px);
@@ -4512,12 +4531,39 @@ li.group.drop-after::after {
   min-width: 56px;
   font-variant-numeric: tabular-nums;
 }
+/* 확대한 동영상의 재생 막대. 100% 에서도 자리는 지킨다 (VideoPreview.tsx) */
+.ws-video-bar[data-hidden] {
+  visibility: hidden;
+}
+.ws-video-bar button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.ws-video-time {
+  padding: 0 4px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.ws-video-bar input[type='range'] {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
 .ws-paged-scroll {
   flex: 1;
   min-height: 0;
   overflow: auto;
   position: relative;
   background: var(--surface-1);
+  /* 한 손가락 스크롤만 브라우저가, 두 손가락 핀치는 PagedView 가 */
+  touch-action: pan-x pan-y;
+}
+.ws-paged-canvas {
+  width: max-content;
+  min-width: 100%;
 }
 /* 확대해 쪽이 칸보다 넓으면 가로로 스크롤 — 가운데 맞춤(flex center)이면 왼쪽 넘친 부분에 못 간다 */
 .ws-paged-pages {
@@ -4525,6 +4571,7 @@ li.group.drop-after::after {
   width: max-content;
   min-width: 100%;
   padding: 8px;
+  transform-origin: 0 0;
 }
 .ws-paged-page {
   margin: 0 auto 8px;
@@ -10067,6 +10114,9 @@ button.machine-row:hover:not(:disabled) {
   }
   .ws-paged-bar button {
     min-width: 40px;
+    height: 40px;
+  }
+  .ws-video-bar input[type='range'] {
     height: 40px;
   }
   /* 제안 Tab 칩: 폰에서는 손가락 폭 40px 에 보내기와 같은 높이 */

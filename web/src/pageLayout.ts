@@ -23,11 +23,20 @@ export function canvasPixelRatio(cssWidth: number, cssHeight: number, devicePixe
   return Math.sqrt(MAX_CANVAS_PIXELS / cssArea)
 }
 
-/** 다음 확대 단계 (끝이면 그대로) */
-export function nextZoom(zoom: number, direction: 1 | -1): number {
-  const index = ZOOM_STEPS.indexOf(zoom)
-  const next = (index < 0 ? 0 : index) + direction
-  return ZOOM_STEPS[Math.min(Math.max(next, 0), ZOOM_STEPS.length - 1)]
+/** 다음 확대 단계 (끝이면 그대로). 핀치로 단계 사이 값이면 그 값 바로 다음·이전 단계 */
+export function nextZoom(zoom: number, direction: 1 | -1, steps: number[] = ZOOM_STEPS): number {
+  if (direction > 0) return steps.find((step) => step > zoom) ?? steps[steps.length - 1]
+  return steps.filter((step) => step < zoom).pop() ?? steps[0]
+}
+
+/** 쪽이 `ratio` 배가 된 뒤의 문서 위치. `gaps` 는 그 위치 앞에 있는 여백 합 (쪽 사이·가장자리 여백은 커지지 않는다) */
+export function zoomedOffset(offset: number, gaps: number, ratio: number): number {
+  return (offset - gaps) * ratio + gaps
+}
+
+/** 스크롤할 수 있는 범위로 묶는다 */
+export function clampScroll(scroll: number, contentLength: number, viewLength: number): number {
+  return Math.min(Math.max(scroll, 0), Math.max(0, contentLength - viewLength))
 }
 
 export function zoomLabel(zoom: number): string {

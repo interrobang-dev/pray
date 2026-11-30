@@ -35,11 +35,14 @@ import { SearchPanel, EMPTY_SEARCH, type SearchState } from './SearchPanel'
 import { DelimitedTable } from './SheetTable'
 import { delimiterOf } from './tableData'
 import { setUnsavedEdit, whenLeavingAllowed } from './unsavedEdits'
+import { VideoPreview } from './VideoPreview'
 import { WorkbookPreview } from './WorkbookPreview'
 import { apiUrl, fetchJson } from './workspaceApi'
 import { selectionQuery } from './workspaceSearch'
 import { treeMenuEntries, type TreeMenuEntry } from './treeMenu'
 import { ancestorFolders, nameOf, treeRows, type FolderState } from './workspaceTree'
+import { IMAGE_ZOOM_STEPS } from './zoomPan'
+import { ZoomStage } from './ZoomStage'
 
 const FIND_DEBOUNCE_MS = 150
 /** 트리 줄 contextmenu 뒤 이만큼은 그 줄 click 을 무시한다 (폰 길게 누르기 뒤 이어지는 click 으로 파일이 열리지 않게) */
@@ -1246,9 +1249,9 @@ function FileView({
   if (kind === 'image' || (kind === 'svg' && isRendered)) {
     // img 로 그려 SVG 안 스크립트는 돌지 않는다 (서버도 CSP sandbox 로 내보낸다)
     return (
-      <div className="ws-image">
-        <img src={rawUrl} alt={nameOf(path)} />
-      </div>
+      <ZoomStage steps={IMAGE_ZOOM_STEPS} resetKey={rawUrl} className="ws-image">
+        {() => <img src={rawUrl} alt={nameOf(path)} draggable={false} />}
+      </ZoomStage>
     )
   }
   if (kind === 'html' && isRendered) {
@@ -1268,8 +1271,13 @@ function FileView({
       </div>
     )
   }
-  if (kind === 'video' || kind === 'audio') {
-    return <div className="ws-media">{kind === 'video' ? <video src={rawUrl} controls /> : <audio src={rawUrl} controls />}</div>
+  if (kind === 'video') return <VideoPreview key={path} url={rawUrl} />
+  if (kind === 'audio') {
+    return (
+      <div className="ws-media">
+        <audio src={rawUrl} controls />
+      </div>
+    )
   }
   if (kind === 'docx') return <DocxPreview key={path} url={rawUrl} title={nameOf(path)} />
   if (kind === 'sheet') return <WorkbookPreview key={path} url={rawUrl} />
