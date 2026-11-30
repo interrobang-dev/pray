@@ -14,6 +14,8 @@ import {
   isWorkOpen,
   accentVars,
   appearanceBoot,
+  ringVars,
+  toOklch,
   contrast,
   documentState,
   mix,
@@ -238,6 +240,224 @@ describe('강조색', () => {
     expect(contrast(dark.accent, '#1f2228')).toBeGreaterThanOrEqual(4.5)
     // 밝은 강조색은 흰 글자가 3 아래라 ink(다크 바탕색) 글자
     expect(accentVars('#cba6f7', 'dark', { panel: '#1e1e2e', text: '#cdd6f4', ink: '#181825' })['on-accent']).toBe('#181825')
+  })
+})
+
+/** 아바타 테두리·상태 점 (--ring-*). 순위는 앞이 더 눈에 띈다 */
+describe('상태 테두리', () => {
+  const RANK = ['ring-needs-approval', 'ring-my-turn', 'ring-working', 'ring-waiting', 'ring-done', 'ring-rest'] as const
+  const COLORED = RANK.slice(0, 5)
+  const CASES = PALETTES.flatMap((palette) => MODES.map((mode) => ({ label: `${palette.id}/${mode}`, mode, vars: paletteVars(palette.id, mode), palette: palette.id })))
+
+  const toLab = (hex: string) => {
+    const [lightness, chroma, hue] = toOklch(hex)
+    return [lightness, chroma * Math.cos((hue * Math.PI) / 180), chroma * Math.sin((hue * Math.PI) / 180)]
+  }
+  const distance = (a: string, b: string) => {
+    const [p, q] = [toLab(a), toLab(b)]
+    return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])
+  }
+  /** 눈에 띄는 정도: 패널과의 밝기 차이 + 채도 (같은 밝기면 채도 높은 색이 더 튀어 채도를 두 배로 센다) */
+  const strength = (hex: string, panel: string) => {
+    const [lightness, chroma] = toOklch(hex)
+    return Math.hypot(lightness - toOklch(panel)[0], chroma * 2)
+  }
+  /** 적록 색각 이상 흉내 (Machado 2009, 심한 정도 1.0, 선형 sRGB) */
+  const CVD = {
+    protan: [0.152286, 1.052583, -0.204868, 0.114503, 0.786281, 0.099216, -0.003882, -0.048116, 1.051998],
+    deutan: [0.367322, 0.860646, -0.227968, 0.280085, 0.672501, 0.047413, -0.01182, 0.04294, 0.968881],
+  }
+  const simulate = (hex: string, m: number[]) => {
+    const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+    const out = [0, 1, 2].map((row) => Math.min(1, Math.max(0, m[row * 3] * rgb[0] + m[row * 3 + 1] * rgb[1] + m[row * 3 + 2] * rgb[2])))
+    return `#${out.map((v) => Math.round((v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055) * 255).toString(16).padStart(2, '0')).join('')}`
+  }
+
+  it('toOklch', () => {
+    expect(toOklch('#ffffff')[0]).toBeCloseTo(1, 3)
+    const [lightness, chroma, hue] = toOklch('#ff0000')
+    expect([lightness, chroma, hue].map((v) => Number(v.toFixed(2)))).toEqual([0.63, 0.26, 29.23])
+  })
+
+  it('Default 값(style.css)도 같은 계산 결과다', () => {
+    for (const mode of MODES) expect(DEFAULT_VARS[mode]).toMatchObject(ringVars(DEFAULT_VARS[mode], mode))
+  })
+
+  it('휴식을 뺀 테두리의 대비 하한: 다크·승인 대기는 모든 면에서 3, 라이트의 나머지는 패널 2.6·그 밖의 면 2.2', () => {
+    // 라이트를 3 에 맞추면 끝남은 탁한 초록, 내 차례는 갈색이 된다. 사용자가 3 아래를 받아들이고 밝은 쪽을 골랐다 (2026-11).
+    // 상태는 색만으로 전하지 않는다 — 테두리 옆 title·aria-label, 승인 대기·휴식 배지, 대기 점선
+    const result: string[] = []
+    for (const { label, mode, vars, palette } of CASES) {
+      const softs = ['palette', ...ACCENT_PRESETS.map((preset) => preset.id)].map((accent) => ({ ...vars, ...overrideVars({ ...DEFAULT_APPEARANCE, palette, accent }, mode) })['accent-soft'])
+      for (const name of COLORED) {
+        for (const surface of [vars.panel, vars['pop-bg'], vars.bg, vars['surface-1'], vars['surface-2'], ...softs]) {
+          const ratio = contrast(vars[name], surface)
+          const min = mode === 'dark' || name === 'ring-needs-approval' ? 3 : surface === vars.panel ? 2.6 : 2.2
+          if (ratio < min) result.push(`${label} --${name} ${vars[name]} on ${surface} = ${ratio.toFixed(2)}`)
+        }
+      }
+    }
+    expect(result).toEqual([])
+  })
+
+  it('휴식·라운지는 가장 약하되 패널 위에서 보인다 (2 이상)', () => {
+    for (const { label, vars } of CASES) expect(contrast(vars['ring-rest'], vars.panel), label).toBeGreaterThanOrEqual(2)
+  })
+
+  it('눈에 띄는 순위: 승인 대기 > 내 차례 > 작업 중 > 대기 > 끝남 > 휴식', () => {
+    for (const { label, vars } of CASES) {
+      const strengths = RANK.map((name) => strength(vars[name], vars.panel))
+      for (let i = 1; i < strengths.length; i++) expect(strengths[i - 1] - strengths[i], `${label} ${RANK[i - 1]} > ${RANK[i]}`).toBeGreaterThan(0.005)
+    }
+  })
+
+  it('팔레트가 달라도 세기가 비슷하다 (패널 대비 ±4%, 채도 차이 0.04 안)', () => {
+    for (const mode of MODES) {
+      const cases = CASES.filter((item) => item.mode === mode)
+      for (const name of COLORED) {
+        const ratios = cases.map(({ vars }) => contrast(vars[name], vars.panel))
+        const chromas = cases.map(({ vars }) => toOklch(vars[name])[1])
+        expect(Math.max(...ratios) / Math.min(...ratios), `${mode} ${name}`).toBeLessThan(1.04)
+        expect(Math.max(...chromas) - Math.min(...chromas), `${mode} ${name}`).toBeLessThan(0.04)
+      }
+    }
+  })
+
+  it('끝남은 초록·승인 대기는 빨강·내 차례는 주황·작업 중은 파랑으로 읽힌다', () => {
+    const BANDS: [(typeof RANK)[number], number, number][] = [
+      ['ring-needs-approval', 8, 34],
+      ['ring-my-turn', 50, 90],
+      ['ring-working', 235, 270],
+      ['ring-done', 138, 160],
+    ]
+    for (const { label, vars } of CASES) {
+      for (const [name, from, to] of BANDS) {
+        const hue = toOklch(vars[name])[2]
+        expect(hue, `${label} ${name}`).toBeGreaterThanOrEqual(from)
+        expect(hue, `${label} ${name}`).toBeLessThanOrEqual(to)
+      }
+    }
+  })
+
+  it('상태끼리 구별된다 (작업 중·대기는 같은 파랑이라 점선으로 가른다). 적록 색각 이상에서도 밝기·색 차이가 남는다', () => {
+    const SOLID = ['ring-needs-approval', 'ring-my-turn', 'ring-working', 'ring-done', 'ring-rest'] as const
+    const result: string[] = []
+    for (const { label, vars } of CASES) {
+      SOLID.forEach((a, i) =>
+        SOLID.slice(i + 1).forEach((b) => {
+          if (distance(vars[a], vars[b]) < 0.1) result.push(`${label} ${a}~${b} ${distance(vars[a], vars[b]).toFixed(3)}`)
+          for (const [kind, matrix] of Object.entries(CVD)) {
+            const gap = distance(simulate(vars[a], matrix), simulate(vars[b], matrix))
+            if (gap < 0.04) result.push(`${label} ${kind} ${a}~${b} ${gap.toFixed(3)}`)
+          }
+        }),
+      )
+    }
+    expect(result).toEqual([])
+  })
+
+  it('강조색을 바꿔도 테두리는 그대로', () => {
+    for (const palette of PALETTES)
+      for (const mode of MODES) {
+        const base = overrideVars({ ...DEFAULT_APPEARANCE, palette: palette.id }, mode)
+        const pink = overrideVars({ ...DEFAULT_APPEARANCE, palette: palette.id, accent: 'pink' }, mode)
+        for (const name of RANK) expect(pink[name]).toBe(base[name])
+      }
+  })
+})
+
+describe('과한 색을 막는 상한', () => {
+  const CASES = PALETTES.flatMap((palette) => MODES.map((mode) => ({ label: `${palette.id}/${mode}`, mode, vars: paletteVars(palette.id, mode), palette: palette.id })))
+
+  it('대화 마크다운 글자 채도: 제목·인라인 코드·숫자·경로 (노랑·주황이 정체성인 Gruvbox·Solarized 는 1.35배까지)', () => {
+    const CAPS = {
+      light: { 'md-heading': 0.13, 'md-code': 0.12, 'md-number': 0.1, 'md-path': 0.076 },
+      dark: { 'md-heading': 0.1, 'md-code': 0.086, 'md-number': 0.086, 'md-path': 0.076 },
+    }
+    const result: string[] = []
+    for (const { label, mode, vars, palette } of CASES) {
+      const warm = ['gruvbox', 'solarized'].includes(palette) ? 1.35 : 1
+      for (const [name, cap] of Object.entries(CAPS[mode]) as ['md-heading', number][]) {
+        const chroma = toOklch(vars[name])[1]
+        if (chroma > cap * warm + 0.002) result.push(`${label} --${name} ${vars[name]} C${chroma.toFixed(3)}`)
+      }
+    }
+    expect(result).toEqual([])
+  })
+
+  it('채운 빨강은 채도 0.165 까지, 흰 글자 3.5 이상', () => {
+    for (const { label, vars } of CASES) {
+      expect(toOklch(vars['red-fill'])[1], label).toBeLessThanOrEqual(0.165)
+      expect(contrast(vars['on-red'], vars['red-fill']), label).toBeGreaterThanOrEqual(3.5)
+    }
+  })
+
+  it('고른 줄·내 말풍선 면은 어느 강조색이든 패널 대비 라이트 1.18·다크 1.3 까지 (넓은 면이라 그보다 진하면 무겁다)', () => {
+    const result: string[] = []
+    for (const { label, mode, vars, palette } of CASES) {
+      for (const accent of ['palette', ...ACCENT_PRESETS.map((preset) => preset.id), '#ffffff', '#000000', '#ffff00', '#123456']) {
+        const soft = { ...vars, ...overrideVars({ ...DEFAULT_APPEARANCE, palette, accent }, mode) }['accent-soft']
+        const ratio = contrast(soft, vars.panel)
+        if (ratio > (mode === 'dark' ? 1.3 : 1.18)) result.push(`${label}/${accent} ${soft} = ${ratio.toFixed(2)}`)
+      }
+    }
+    expect(result).toEqual([])
+  })
+})
+
+describe('채운 홈 안의 고른 탭 알약', () => {
+  it('글자가 읽히고(4.5), 팔레트 강조색에서 홈(surface-2)과 구별된다', () => {
+    for (const palette of PALETTES) {
+      for (const mode of MODES) {
+        const label = `${palette.id}/${mode}`
+        for (const accent of ['palette', ...ACCENT_PRESETS.map((preset) => preset.id), '#ffffff', '#000000', '#ffff00']) {
+          const vars = { ...paletteVars(palette.id, mode), ...overrideVars({ ...DEFAULT_APPEARANCE, palette: palette.id, accent }, mode) }
+          expect(contrast(vars['accent-text'], vars['accent-pill']), `${label}/${accent}`).toBeGreaterThanOrEqual(4.5)
+        }
+        const vars = paletteVars(palette.id, mode)
+        const [l1, c1, h1] = toOklch(vars['accent-pill'])
+        const [l2, c2, h2] = toOklch(vars['surface-2'])
+        const rad = Math.PI / 180
+        const gap = Math.hypot(l1 - l2, c1 * Math.cos(h1 * rad) - c2 * Math.cos(h2 * rad), c1 * Math.sin(h1 * rad) - c2 * Math.sin(h2 * rad))
+        // 가장 가까운 것은 Nord 라이트 0.0144 (전부터 그랬다)
+        expect(gap, label).toBeGreaterThan(0.014)
+      }
+    }
+  })
+})
+
+describe('코드 강조', () => {
+  const CASES = PALETTES.flatMap((palette) => MODES.map((mode) => ({ label: `${palette.id}/${mode}`, vars: paletteVars(palette.id, mode) })))
+  /** 코드가 놓이는 바탕: 대화·미리보기 코드 블록 / Files 코드 보기·편집기(편집 중 줄) / 화면 바탕 */
+  const CODE_SURFACES = ['pre-bg', 'panel', 'code-bg', 'bg'] as const
+  const TOKENS = ['hl-text', 'hl-keyword', 'hl-entity', 'hl-constant', 'hl-string', 'hl-variable', 'hl-tag', 'hl-section', 'hl-bullet'] as const
+
+  it('토큰은 4.5, 일부러 흐린 주석은 3 이상', () => {
+    const result: string[] = []
+    for (const { label, vars } of CASES) {
+      for (const name of [...TOKENS, 'hl-comment'] as const) {
+        for (const surface of CODE_SURFACES) {
+          const ratio = contrast(vars[name], vars[surface])
+          // 편집 중 줄(code-bg)은 본문 글자만큼이면 된다 (Solarized 다크는 본문도 4.28)
+          const min = name === 'hl-comment' ? 3 : surface === 'code-bg' ? Math.min(4.5, contrast(vars.text, vars['code-bg'])) : 4.5
+          if (ratio < min - 0.001) result.push(`${label} --${name} ${vars[name]} on --${surface} = ${ratio.toFixed(2)}`)
+        }
+      }
+    }
+    expect(result).toEqual([])
+  })
+
+  it('추가·삭제 글자와 그 줄의 본문은 제 바탕 위 4.5 이상', () => {
+    const result: string[] = []
+    for (const { label, vars } of CASES) {
+      for (const kind of ['hl-addition', 'hl-deletion'] as const) {
+        for (const name of [kind, 'text'] as const) {
+          const ratio = contrast(vars[name], vars[`${kind}-bg`])
+          if (ratio < 4.5) result.push(`${label} --${name} on --${kind}-bg = ${ratio.toFixed(2)}`)
+        }
+      }
+    }
+    expect(result).toEqual([])
   })
 })
 

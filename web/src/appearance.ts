@@ -386,6 +386,51 @@ export function ensureContrast(color: string, backgrounds: string[], min: number
   return direction === 'lighter' ? '#ffffff' : '#000000'
 }
 
+/** sRGB → OKLCH [밝기 0~1, 채도, 색조 0~360] */
+export function toOklch(hex: string): [number, number, number] {
+  const [r, g, b] = toRgb(hex).map((channel) => {
+    const value = channel / 255
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+  })
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+  const a = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s
+  const bb = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s
+  return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, Math.hypot(a, bb), ((Math.atan2(bb, a) * 180) / Math.PI + 360) % 360]
+}
+
+/** OKLCH → sRGB. sRGB 밖이면 밝기·색조는 두고 채도만 줄인다 */
+function fromOklch(lightness: number, chroma: number, hue: number): string {
+  for (let c = chroma; c > 0; c -= 0.002) {
+    const a = c * Math.cos((hue * Math.PI) / 180)
+    const b = c * Math.sin((hue * Math.PI) / 180)
+    const l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3
+    const m = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3
+    const s = (lightness - 0.0894841775 * a - 1.291485548 * b) ** 3
+    const linear = [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s]
+    if (linear.every((value) => value >= -0.0005 && value <= 1.0005)) {
+      return toHex(linear.map((value) => 255 * (value <= 0.0031308 ? value * 12.92 : 1.055 * value ** (1 / 2.4) - 0.055)) as Rgb)
+    }
+  }
+  const gray = lightness ** 3
+  return toHex([gray, gray, gray].map((value) => 255 * (value <= 0.0031308 ? value * 12.92 : 1.055 * value ** (1 / 2.4) - 0.055)) as Rgb)
+}
+
+/** 바탕들 모두와 명암비가 min 이상이 될 때까지 OKLCH 밝기만 움직인다 (ensureContrast 는 HSL 이라 색조가 조금 돈다). 이미 넘으면 그대로 */
+export function readableOn(color: string, backgrounds: [string, number][], isDark: boolean): string {
+  const [lightness, chroma, hue] = toOklch(color)
+  const isReadable = (candidate: string) => backgrounds.every(([background, min]) => contrast(candidate, background) >= min)
+  if (isReadable(color)) return color
+  for (let step = 1; step <= 200; step++) {
+    const next = lightness + (isDark ? step : -step) * 0.005
+    if (next <= 0 || next >= 1) break
+    const candidate = fromOklch(next, chroma, hue)
+    if (isReadable(candidate)) return candidate
+  }
+  return isDark ? '#ffffff' : '#000000'
+}
+
 function rgba(hex: string, alpha: number): string {
   const [r, g, b] = toRgb(hex)
   return `rgba(${r}, ${g}, ${b}, ${alpha})`
@@ -394,13 +439,16 @@ function rgba(hex: string, alpha: number): string {
 // ── 강조색 ──────────────────────────────────────────────
 
 /** 강조색에서 파생되는 변수 (style.css 의 --accent*·--on-accent) */
-export const ACCENT_VAR_NAMES = ['accent', 'accent-hover', 'accent-active', 'accent-soft', 'accent-line', 'accent-dash', 'accent-text', 'on-accent'] as const
+export const ACCENT_VAR_NAMES = ['accent', 'accent-hover', 'accent-active', 'accent-soft', 'accent-pill', 'accent-line', 'accent-dash', 'accent-text', 'on-accent'] as const
+
+/** 고른 줄·내 말풍선 면(accent-soft)의 패널 대비 상한 */
+const SOFT_MAX_CONTRAST: Record<Mode, number> = { light: 1.18, dark: 1.3 }
 
 /**
  * 강조색 하나 → 파생 색. 지금 Default 초록의 값들과 같은 비율로 만든다:
  * - accent: 테두리·채운 버튼·작은 글자. 라이트는 패널 대비 3 이상(테두리·채움), 다크는 글자로도 쓰여 4.5 이상이 되게 밝힌다 (Default 초록 3.5 / 4.7 과 같은 기준)
  * - hover·active: 라이트는 검정 쪽으로 11%·22%, 다크는 hover 를 흰색 쪽 8%·active 를 검정 쪽 12%
- * - soft(선택 줄·내 말풍선 바탕)·line(내 말풍선 테두리)·dash(대기 점선): 패널과 섞는다. soft 는 그 위 보통 글자(surface.text)가 4.5 이상이 되게 덜 섞기도 한다
+ * - soft(선택 줄·내 말풍선 바탕)·line(내 말풍선 테두리)·dash(대기 점선): 패널과 섞는다. soft 는 그 위 보통 글자(surface.text)가 4.5 이상, 패널 대비가 SOFT_MAX_CONTRAST 이하가 되게 덜 섞기도 한다
  * - accent-text: soft·패널 위 글자, 둘 다 4.5 이상
  * - on-accent: 채운 버튼 글자. 흰색이 3 이상이면 흰색(Default 초록 버튼과 같게), 아니면 ink(라이트는 글자색, 다크는 바탕색)·흰색 중 더 잘 보이는 것
  */
@@ -411,21 +459,91 @@ export function accentVars(base: string, mode: Mode, surface: { panel: string; t
   // soft 위에 보통 글자(선택 줄 이름·내 말풍선)가 놓이므로 그 대비가 4.5 아래면 강조색을 덜 섞는다 (글자가 흐린 팔레트)
   let softWeight = isDark ? 0.2 : 0.15
   while (softWeight > 0.04 && contrast(bodyText, mix(accent, panel, softWeight)) < 4.5) softWeight -= 0.02
+  // 채운 홈(surface-2) 안의 작은 알약은 이 농도 그대로 — soft 처럼 줄이면 다크(Nord·Rosé Pine·Catppuccin)에서 홈에 묻힌다
+  const pill = mix(accent, panel, softWeight)
+  // 넓은 면이라 패널에서 너무 멀면(밝은 강조색의 다크 줄·흰색 같은 직접 입력) 덜 섞는다
+  while (softWeight > 0.01 && contrast(mix(accent, panel, softWeight), panel) > SOFT_MAX_CONTRAST[mode]) softWeight -= 0.005
   const soft = mix(accent, panel, softWeight)
   const textStart = isDark ? mix(accent, '#ffffff', 0.65) : mix(accent, '#000000', 0.78)
-  const text = ensureContrast(textStart, [panel, soft], 4.5, isDark ? 'lighter' : 'darker')
+  const text = ensureContrast(textStart, [panel, soft, pill], 4.5, isDark ? 'lighter' : 'darker')
   const onAccent = contrast('#ffffff', accent) >= 3 || contrast('#ffffff', accent) >= contrast(ink, accent) ? '#ffffff' : ink
   return {
     accent,
     'accent-hover': isDark ? mix(accent, '#ffffff', 0.92) : mix(accent, '#000000', 0.89),
     'accent-active': mix(accent, '#000000', isDark ? 0.88 : 0.78),
     'accent-soft': soft,
+    'accent-pill': pill,
     'accent-line': mix(accent, panel, isDark ? 0.35 : 0.25),
     'accent-dash': mix(accent, panel, isDark ? 0.6 : 0.5),
     'accent-text': text,
     'on-accent': onAccent,
   }
 }
+
+// ── 상태 테두리 ──────────────────────────────────────────
+
+/**
+ * 아바타 상태 테두리·상태 점(--ring-*)의 목표. 상태 색(--red-dot·--yellow·--blue-dot·--success)은 글자 대비 4.5 에 맞춰 팔레트마다 세기가 달라 따로 둔다.
+ * 색조는 팔레트 색을 hue 범위 안으로(Rosé Pine 끝남은 원래 청록, Gruvbox 작업 중은 청록이라 상태로 안 읽힌다), 채도는 chroma 범위 안으로 당기고,
+ * 밝기는 패널 대비가 ratio 가 되게 정한다 — 그래서 팔레트가 달라도 세기가 같다. 순위: 승인 대기 > 내 차례 > 작업 중 > 대기 > 끝남 > 휴식
+ */
+interface RingTarget {
+  hue: [number, number]
+  chroma: [number, number]
+  ratio: number
+}
+
+const RING_TARGETS: Record<Mode, Record<'needs-approval' | 'my-turn' | 'working' | 'waiting' | 'done', RingTarget>> = {
+  light: {
+    'needs-approval': { hue: [14, 28], chroma: [0.17, 0.19], ratio: 4.6 },
+    'my-turn': { hue: [72, 78], chroma: [0.14, 0.15], ratio: 2.75 },
+    working: { hue: [245, 262], chroma: [0.11, 0.114], ratio: 2.95 },
+    waiting: { hue: [245, 262], chroma: [0.102, 0.104], ratio: 2.9 },
+    done: { hue: [148, 152], chroma: [0.09, 0.098], ratio: 2.75 },
+  },
+  dark: {
+    'needs-approval': { hue: [14, 26], chroma: [0.155, 0.17], ratio: 5.2 },
+    'my-turn': { hue: [66, 78], chroma: [0.12, 0.13], ratio: 5.95 },
+    working: { hue: [245, 262], chroma: [0.115, 0.13], ratio: 5.3 },
+    waiting: { hue: [245, 262], chroma: [0.1, 0.11], ratio: 5.1 },
+    done: { hue: [152, 158], chroma: [0.085, 0.1], ratio: 5 },
+  },
+}
+/** 휴식·라운지: 팔레트 회색(--line-strong) 색조 그대로, 대비만 맞춘다. 상태를 알릴 것이 없는 자리라 3 보다 약하게 둔다 */
+const RING_REST_RATIO: Record<Mode, number> = { light: 2.1, dark: 2.5 }
+
+/** 패널 대비가 ratio 가 되는 밝기 (라이트는 패널보다 어둡게, 다크는 밝게). 색조·채도는 그대로 */
+function atContrast(chroma: number, hue: number, panel: string, ratio: number, isDark: boolean): string {
+  let [near, far] = [toOklch(panel)[0], isDark ? 1 : 0]
+  for (let step = 0; step < 24; step++) {
+    const middle = (near + far) / 2
+    if (contrast(fromOklch(middle, chroma, hue), panel) < ratio) near = middle
+    else far = middle
+  }
+  return fromOklch(far, chroma, hue)
+}
+
+/** 상태 테두리 변수. 팔레트의 상태 색에서 색조·채도를 따온다 (Default 값도 이 계산으로 정해 style.css 에 적었다) */
+export function ringVars(vars: Pick<Vars, 'panel' | 'red-dot' | 'yellow' | 'blue-dot' | 'success' | 'line-strong'>, mode: Mode): Pick<Vars, RingVarName> {
+  const isDark = mode === 'dark'
+  const clamp = (value: number, [min, max]: [number, number]) => Math.min(max, Math.max(min, value))
+  const ring = (state: keyof (typeof RING_TARGETS)['light'], source: string) => {
+    const target = RING_TARGETS[mode][state]
+    const [, chroma, hue] = toOklch(source)
+    return atContrast(clamp(chroma, target.chroma), clamp(hue, target.hue), vars.panel, target.ratio, isDark)
+  }
+  const [, restChroma, restHue] = toOklch(vars['line-strong'])
+  return {
+    'ring-needs-approval': ring('needs-approval', vars['red-dot']),
+    'ring-my-turn': ring('my-turn', vars.yellow),
+    'ring-working': ring('working', vars['blue-dot']),
+    'ring-waiting': ring('waiting', vars['blue-dot']),
+    'ring-done': ring('done', vars.success),
+    'ring-rest': atContrast(restChroma, restHue, vars.panel, RING_REST_RATIO[mode], isDark),
+  }
+}
+
+type RingVarName = 'ring-needs-approval' | 'ring-my-turn' | 'ring-working' | 'ring-waiting' | 'ring-done' | 'ring-rest'
 
 // ── 팔레트 ──────────────────────────────────────────────
 
@@ -437,7 +555,9 @@ export function expandPalette(core: PaletteCore, mode: Mode): Vars {
   const isDark = mode === 'dark'
   const { bg, panel, text } = core
   // 채운 빨강 버튼(흰 글자). 다크의 밝은 빨강은 그대로 채우면 흰 글자가 안 보여 어둡게 한다 (Default 도 다크에서 라이트 빨강을 쓴다)
-  const redFill = ensureContrast(core.red, ['#ffffff'], 3.5, 'darker')
+  // 채도는 0.16 까지 (형광 빨강 버튼·배지)
+  const [redLightness, redChroma, redHue] = toOklch(ensureContrast(core.red, ['#ffffff'], 3.5, 'darker'))
+  const redFill = readableOn(fromOklch(redLightness, Math.min(redChroma, 0.16), redHue), [['#ffffff', 3.5]], false)
   const preBg = isDark ? mix(bg, panel, 0.6) : mix(text, panel, 0.035)
   const relayBg = mix(core.relay, panel, isDark ? 0.15 : 0.1)
   const searchCurrentBg = core.highlight
@@ -446,6 +566,17 @@ export function expandPalette(core: PaletteCore, mode: Mode): Vars {
   const paletteInk = byContrast([text, bg])
   const searchCurrentText = contrast(paletteInk, searchCurrentBg) >= 4.5 ? paletteInk : byContrast(['#000000', '#ffffff'])
   const surfaces = surfaceVars(panel, text, isDark)
+  const codeBg = mix(text, panel, isDark ? 0.08 : 0.06)
+  // 코드 강조: 코드 블록(preBg)·Files 코드 보기(panel)·화면 바탕에서 4.5, 편집 중 줄(codeBg)은 본문 글자보다 더 잘 보일 필요는 없다. 주석은 일부러 흐려 3
+  const token = (color: string, min = 4.5) =>
+    readableOn(color, [[preBg, min], [panel, min], [bg, min], [codeBg, Math.min(min, contrast(text, codeBg))]], isDark)
+  const changeBg = (color: string) => {
+    let weight = isDark ? 0.22 : 0.14
+    while (weight > 0.04 && contrast(text, mix(color, preBg, weight)) < 4.5) weight -= 0.02
+    return mix(color, preBg, weight)
+  }
+  const additionBg = changeBg(core.syntax.addition)
+  const deletionBg = changeBg(core.syntax.deletion)
   return {
     ...DEFAULT_VARS[mode],
     bg,
@@ -471,12 +602,13 @@ export function expandPalette(core: PaletteCore, mode: Mode): Vars {
     'search-current-bg': searchCurrentBg,
     'search-current-text': searchCurrentText,
     'blue-dot': core.blue,
+    ...ringVars({ panel, 'red-dot': core.red, yellow: core.yellow, 'blue-dot': core.blue, success: core.success, 'line-strong': core.lineStrong }, mode),
     link: core.link,
     'relay-bg': relayBg,
     'relay-line': mix(core.relay, panel, isDark ? 0.35 : 0.25),
     'relay-text': ensureContrast(core.relay, [relayBg, panel], 4.5, isDark ? 'lighter' : 'darker'),
     'chip-bg': mix(text, panel, isDark ? 0.1 : 0.07),
-    'code-bg': mix(text, panel, isDark ? 0.08 : 0.06),
+    'code-bg': codeBg,
     'pre-bg': preBg,
     'avatar-bg': mix(text, panel, isDark ? 0.11 : 0.16),
     overlay: isDark ? 'rgba(0, 0, 0, 0.55)' : rgba(text, 0.35),
@@ -487,19 +619,19 @@ export function expandPalette(core: PaletteCore, mode: Mode): Vars {
     'md-number': core.markdown.number,
     'md-path': core.markdown.path,
     'hl-text': text,
-    'hl-keyword': core.syntax.keyword,
-    'hl-entity': core.syntax.entity,
-    'hl-constant': core.syntax.constant,
-    'hl-string': core.syntax.string,
-    'hl-variable': core.syntax.variable,
-    'hl-comment': core.syntax.comment,
-    'hl-tag': core.syntax.tag,
-    'hl-section': core.syntax.section,
-    'hl-bullet': core.syntax.bullet,
-    'hl-addition': core.syntax.addition,
-    'hl-addition-bg': mix(core.syntax.addition, preBg, isDark ? 0.22 : 0.14),
-    'hl-deletion': core.syntax.deletion,
-    'hl-deletion-bg': mix(core.syntax.deletion, preBg, isDark ? 0.22 : 0.14),
+    'hl-keyword': token(core.syntax.keyword),
+    'hl-entity': token(core.syntax.entity),
+    'hl-constant': token(core.syntax.constant),
+    'hl-string': token(core.syntax.string),
+    'hl-variable': token(core.syntax.variable),
+    'hl-comment': token(core.syntax.comment, 3),
+    'hl-tag': token(core.syntax.tag),
+    'hl-section': token(core.syntax.section),
+    'hl-bullet': token(core.syntax.bullet),
+    'hl-addition': readableOn(core.syntax.addition, [[additionBg, 4.5]], isDark),
+    'hl-addition-bg': additionBg,
+    'hl-deletion': readableOn(core.syntax.deletion, [[deletionBg, 4.5]], isDark),
+    'hl-deletion-bg': deletionBg,
     'diff-hunk-bg': mix(core.link, panel, isDark ? 0.16 : 0.1),
     // 노랑은 글자로 쓰기엔 옅어 바탕 대비 4.5 까지 어둡게(다크는 밝게) 한다
     'vcs-modified': ensureContrast(core.yellow, [panel, bg], 4.5, isDark ? 'lighter' : 'darker'),

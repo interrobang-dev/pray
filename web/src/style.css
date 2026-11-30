@@ -18,6 +18,8 @@
   --accent-hover: #388c43;
   --accent-active: #317a3a;
   --accent-soft: #e3f3e5;
+  /* 채운 홈 안의 고른 탭 알약 (.side-tab·.tabs). 다른 팔레트·강조색에서는 accent-soft 보다 진할 수 있다 */
+  --accent-pill: #e3f3e5;
   /* 옅은 강조 선 (대화 입력 상자·곁가지 질문 칸 포커스 링 등) / 대기 중 점선 테두리 */
   --accent-line: #cfe7d2;
   --accent-dash: #9fcca6;
@@ -25,7 +27,7 @@
   --accent-text: #2f7a39;
   /* 강조색 채운 버튼의 글자 */
   --on-accent: #ffffff;
-  /* 상태 초록: 끝남(done) 테두리·연결됨 점·복사됨 / 그 글자 (활성 계정) */
+  /* 상태 초록: 연결됨 점·복사됨 / 그 글자 (활성 계정) */
   --success: #3f9c4b;
   --success-text: #2f7a39;
   /* 빨강 채운 버튼의 글자 */
@@ -46,6 +48,13 @@
   --search-current-bg: #ffc800;
   --search-current-text: #2b2f3a;
   --blue-dot: #3b82d6;
+  /* 상태 테두리·점(아바타 ::after·.status-dot·.status-summary)만의 색. 글자에는 쓰지 않는다. 값은 appearance.ts 의 ringVars 가 위 상태 색에서 계산한 것 (appearance.test.ts 가 같은지 본다) */
+  --ring-needs-approval: #d2413a;
+  --ring-my-turn: #cc9117;
+  --ring-working: #6399db;
+  --ring-waiting: #6a9ad7;
+  --ring-done: #6da976;
+  --ring-rest: #b0b2bc;
   --link: #2f6fd0;
   /* 팀장·파트장 지시 말풍선·지시/보고 한 줄·돌아가기 */
   --relay-bg: #eef1fb;
@@ -64,22 +73,22 @@
   /* 사무실 바닥 (캔버스가 그리기 전 바탕). 캔버스 색과 같아야 해서 다크·팔레트와 관계없이 그대로 */
   --floor: #dcdde6;
   /* 대화 마크다운 기본 글자 색: 제목·인라인 코드·숫자·파일 경로 (.chat-scope, .markdown .num·.path). 설정 창 Chat 탭 Colors 가 --chat-* 로 덮는다 */
-  --md-heading: #6f42c1;
-  --md-code: #b0306a;
-  --md-number: #af5109;
-  --md-path: #0f766e;
-  /* 코드 강조 (아래 .hljs-* 규칙). Default 라이트는 highlight.js 11 styles/github.css, 다크는 github-dark.css 의 색 */
+  --md-heading: #6a51a5;
+  --md-code: #9e486a;
+  --md-number: #9e5d38;
+  --md-path: #27746d;
+  /* 코드 강조 (아래 .hljs-* 규칙). Default 라이트는 highlight.js 11 styles/github.css, 다크는 github-dark.css 의 색을 대비 4.5 까지만 고친 것 */
   --hl-text: #24292e;
-  --hl-keyword: #d73a49;
+  --hl-keyword: #ce3042;
   --hl-entity: #6f42c1;
   --hl-constant: #005cc5;
   --hl-string: #032f62;
-  --hl-variable: #e36209;
+  --hl-variable: #b94d00;
   --hl-comment: #6a737d;
-  --hl-tag: #22863a;
+  --hl-tag: #167e33;
   --hl-section: #005cc5;
   --hl-bullet: #735c0f;
-  --hl-addition: #22863a;
+  --hl-addition: #208439;
   --hl-addition-bg: #f0fff4;
   --hl-deletion: #b31d28;
   --hl-deletion-bg: #ffeef0;
@@ -137,6 +146,7 @@
   --accent-hover: #47a854;
   --accent-active: #368a41;
   --accent-soft: #1d3322;
+  --accent-pill: #1d3322;
   --accent-line: #2c5233;
   --accent-dash: #3f7a4a;
   --accent-text: #7cc987;
@@ -149,6 +159,12 @@
   --error: #ef7b72;
   --yellow: #e3b341;
   --blue-dot: #4c93e6;
+  --ring-needs-approval: #ee6a62;
+  --ring-my-turn: #cc942f;
+  --ring-working: #5898e3;
+  --ring-waiting: #6095d4;
+  --ring-done: #5b9f6e;
+  --ring-rest: #59606d;
   --search-match-bg: #5a4a10;
   --search-current-bg: #b88a00;
   --search-current-text: #ffffff;
@@ -163,10 +179,10 @@
   --overlay: rgba(0, 0, 0, 0.55);
   --scrollbar-thumb: rgba(227, 229, 234, 0.2);
   --scrollbar-thumb-hover: rgba(227, 229, 234, 0.36);
-  --md-heading: #d2a8ff;
-  --md-code: #ff9bb8;
-  --md-number: #ffa657;
-  --md-path: #5ad1c2;
+  --md-heading: #ceadf1;
+  --md-code: #eda7ba;
+  --md-number: #e7b186;
+  --md-path: #81cabf;
   --hl-text: #c9d1d9;
   --hl-keyword: #ff7b72;
   --hl-entity: #d2a8ff;
@@ -175,7 +191,7 @@
   --hl-variable: #ffa657;
   --hl-comment: #8b949e;
   --hl-tag: #7ee787;
-  --hl-section: #1f6feb;
+  --hl-section: #5294fe;
   --hl-bullet: #f2cc60;
   --hl-addition: #aff5b4;
   --hl-addition-bg: #033a16;
@@ -555,7 +571,7 @@ header h1 {
   color: var(--text);
 }
 .side-tab[aria-selected='true'] {
-  background: var(--accent-soft);
+  background: var(--accent-pill);
   color: var(--accent-text);
   font-weight: 600;
 }
@@ -1855,13 +1871,13 @@ header h1 {
   border-radius: 50%;
 }
 .status-summary > .needs-approval::before {
-  background: var(--red-dot);
+  background: var(--ring-needs-approval);
 }
 .status-summary > .my-turn::before {
-  background: var(--yellow);
+  background: var(--ring-my-turn);
 }
 .status-summary > .working::before {
-  background: var(--blue-dot);
+  background: var(--ring-working);
 }
 .count {
   padding: 0 6px;
@@ -2118,7 +2134,7 @@ li.group.drop-after::after {
   background: var(--line-strong);
 }
 .status-dot.working {
-  background: var(--blue-dot);
+  background: var(--ring-working);
   animation: dot-breathe 1.6s ease-in-out infinite;
 }
 /* 작업 중 점의 숨쉬기. opacity 만 바꿔 줄 높이가 흔들리지 않는다 */
@@ -2128,16 +2144,16 @@ li.group.drop-after::after {
   }
 }
 .status-dot.my-turn {
-  background: var(--yellow);
+  background: var(--ring-my-turn);
 }
 .status-dot.done {
-  background: color-mix(in srgb, var(--success) 50%, transparent);
+  background: var(--ring-done);
 }
 .status-dot.waiting {
-  background: var(--blue-dot);
+  background: var(--ring-waiting);
 }
 .status-dot.needs-approval {
-  background: var(--red-dot);
+  background: var(--ring-needs-approval);
 }
 .session .title {
   grid-column: 2;
@@ -2225,7 +2241,7 @@ li.group.drop-after::after {
   background-size: 22px 22px;
 }
 /* 목록 세션 줄의 상태 테두리: 아바타 둘레 2px 바깥에 두른 ::after 고리라 칩 크기·줄 높이가 그대로고 머리 그림을 덮지 않으며, 숨쉬기도 테두리만 흐려진다 (그림은 그대로).
-   working 파랑 실선(숨쉬기)·waiting 파랑 점선(움직임 없음)·needs-approval 빨강·my-turn 주황(--yellow)·done 흐린 초록(내 차례·승인 대기보다 덜 눈에 띄게)·lounge 회색·break 회색 점선. 그 밖(idle·unknown·ended·off)은 테두리 없음 */
+   색은 --ring-* (순위: 승인 대기 > 내 차례 > 작업 중 > 대기 > 끝남 > 라운지·휴식). working 파랑 실선(숨쉬기)·waiting 파랑 점선(움직임 없음)·needs-approval 빨강·my-turn 주황·done 초록·lounge 회색·break 회색 점선. 그 밖(idle·unknown·ended·off)은 테두리 없음 */
 :is(.session, .home-row, .needs-you-row, .search-row) .avatar {
   position: relative;
 }
@@ -2244,28 +2260,28 @@ li.group.drop-after::after {
   pointer-events: none;
 }
 :is(.session, .home-row, .needs-you-row, .search-row) .avatar.working::after {
-  border-color: var(--blue-dot);
+  border-color: var(--ring-working);
   animation: dot-breathe 1.6s ease-in-out infinite;
 }
 :is(.session, .home-row, .needs-you-row, .search-row) .avatar.needs-approval::after {
-  border-color: var(--red-dot);
+  border-color: var(--ring-needs-approval);
 }
 :is(.session, .home-row, .needs-you-row, .search-row) .avatar.waiting::after {
   border-style: dashed;
-  border-color: var(--blue-dot);
+  border-color: var(--ring-waiting);
 }
 :is(.session, .home-row, .needs-you-row, .search-row) .avatar.my-turn::after {
-  border-color: var(--yellow);
+  border-color: var(--ring-my-turn);
 }
 :is(.session, .home-row, .needs-you-row, .search-row) .avatar.done::after {
-  border-color: color-mix(in srgb, var(--success) 50%, transparent);
+  border-color: var(--ring-done);
 }
 :is(.session, .home-row, .needs-you-row, .search-row) .avatar.lounge::after {
-  border-color: var(--line-strong);
+  border-color: var(--ring-rest);
 }
 :is(.session, .home-row, .needs-you-row, .search-row) .avatar.break::after {
   border-style: dashed;
-  border-color: var(--line-strong);
+  border-color: var(--ring-rest);
 }
 @media (prefers-reduced-motion: reduce) {
   :is(.session, .home-row, .needs-you-row, .search-row) .avatar.working::after {
@@ -3039,7 +3055,7 @@ li.group.drop-after::after {
   color: var(--text);
 }
 .tabs button.on {
-  background: var(--accent-soft);
+  background: var(--accent-pill);
   color: var(--accent-text);
 }
 /* 대화·터미널 아이콘 (App.tsx ChatTabIcon·TerminalTabIcon). block 이라 글자 기준선 여백 없이 버튼 높이 = 16 + 위아래 4px */
@@ -9338,7 +9354,7 @@ button.machine-row:hover:not(:disabled) {
     width: 7px;
     height: 7px;
     border-radius: 50%;
-    background: var(--red-dot);
+    background: var(--ring-needs-approval);
   }
   /* 사용량 창 머리 오른쪽 ↻ (상태 표시줄 ↻ 대신). 40px 이지만 음수 여백으로 머리 높이는 그대로 */
   .usage-popover-refresh[hidden] {
