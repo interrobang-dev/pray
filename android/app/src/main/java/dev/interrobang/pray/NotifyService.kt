@@ -68,6 +68,7 @@ class NotifyService : Service(), StreamWorker.Listener {
     private val refreshTask = object : Runnable {
         override fun run() {
             refreshMachines()
+            AppUpdates.check(this@NotifyService)
             handler.postDelayed(this, REFRESH_MS)
         }
     }
@@ -248,7 +249,7 @@ class NotifyService : Service(), StreamWorker.Listener {
             val channels = NoticeChannel.entries.map { channel ->
                 val importance = when (channel) {
                     NoticeChannel.SERVICE -> NotificationManager.IMPORTANCE_LOW
-                    NoticeChannel.TURN -> NotificationManager.IMPORTANCE_DEFAULT
+                    NoticeChannel.TURN, NoticeChannel.UPDATE -> NotificationManager.IMPORTANCE_DEFAULT
                     else -> NotificationManager.IMPORTANCE_HIGH
                 }
                 NotificationChannel(channel.id, channel.label, importance).apply {

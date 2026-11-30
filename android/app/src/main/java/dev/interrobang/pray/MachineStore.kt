@@ -6,7 +6,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** 앱이 기억하는 것 (SharedPreferences `pray`): Pray PC 목록·마지막에 본 PC·권한을 한 번 물었는지 */
+/** 앱이 기억하는 것 (SharedPreferences `pray`): Pray PC 목록·마지막에 본 PC·권한을 한 번 물었는지·업데이트 알림을 띄운 versionCode */
 class MachineStore(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences("pray", Context.MODE_PRIVATE)
 
@@ -22,6 +22,10 @@ class MachineStore(context: Context) {
         get() = preferences.getBoolean(KEY_ASKED_PERMISSIONS, false)
         set(value) = preferences.edit().putBoolean(KEY_ASKED_PERMISSIONS, value).apply()
 
+    var notifiedUpdateCode: Long
+        get() = preferences.getLong(KEY_NOTIFIED_UPDATE, 0)
+        set(value) = preferences.edit().putLong(KEY_NOTIFIED_UPDATE, value).apply()
+
     /** 마지막에 본 PC. 없으면 첫 PC */
     fun lastMachine(): Machine? {
         val list = machines
@@ -32,6 +36,7 @@ class MachineStore(context: Context) {
         const val KEY_MACHINES = "machines"
         const val KEY_LAST_MACHINE = "lastMachine"
         const val KEY_ASKED_PERMISSIONS = "hasAskedPermissions"
+        const val KEY_NOTIFIED_UPDATE = "notifiedUpdateCode"
     }
 }
 

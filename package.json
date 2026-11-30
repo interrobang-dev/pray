@@ -23,7 +23,8 @@
     "postinstall": "node --import tsx scripts/brand-electron.mts",
     "brand:electron": "node --import tsx scripts/brand-electron.mts",
     "package": "node --import tsx scripts/package-app.mts",
-    "android": "android\\gradlew.bat -p android assembleDebug"
+    "android": "android\\gradlew.bat -p android assembleDebug",
+    "android:release": "node --import tsx scripts/release-android.mts"
   },
   "devDependencies": {
     "concurrently": "^9.2.0",

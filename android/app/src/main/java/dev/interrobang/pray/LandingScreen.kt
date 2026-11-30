@@ -18,7 +18,7 @@ import androidx.core.content.ContextCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 
 /**
- * 랜딩 화면 (activity_main.xml 의 `landing`): Tailscale 상태 · PC 카드(Pray 응답·알림 연결·마지막에 본 PC) · Add PC.
+ * 랜딩 화면 (activity_main.xml 의 `landing`): 앱 업데이트 줄 · Tailscale 상태 · PC 카드(Pray 응답·알림 연결·마지막에 본 PC) · Add PC.
  * 보이는 동안([start]~[stop])만 확인하고 네트워크·알림 상태 변화를 따라 다시 그린다. 판정·글자는 [Landing]
  */
 class LandingScreen(
@@ -32,6 +32,7 @@ class LandingScreen(
     private val connectivity = activity.getSystemService(ConnectivityManager::class.java)
     private val refresh = activity.findViewById<SwipeRefreshLayout>(R.id.landing)
     private val list = activity.findViewById<LinearLayout>(R.id.landing_machines)
+    private val updateButton = activity.findViewById<Button>(R.id.landing_update_button)
     private val tailscaleButton = activity.findViewById<Button>(R.id.landing_tailscale_open)
 
     /** PC 이름 → 이번 확인 결과. 확인을 다시 하면 새 회차(generation)가 되어 늦게 온 옛 답은 버린다 */
@@ -62,6 +63,7 @@ class LandingScreen(
         activity.findViewById<Button>(R.id.landing_reload).setOnClickListener { check() }
         activity.findViewById<Button>(R.id.landing_add).setOnClickListener { onAddPc() }
         tailscaleButton.setOnClickListener { openTailscale() }
+        updateButton.setOnClickListener { AppUpdates.update(activity) }
     }
 
     /** 보이기 시작 (랜딩으로 오거나 앱이 앞으로 왔을 때). 이미 보이고 있어도 다시 확인한다 */
@@ -76,7 +78,9 @@ class LandingScreen(
                 // 콜백 수 제한 등. ↻·당기기로 다시 본다
             }
             AppState.onStreamStatesChanged = { if (isActive) render() }
+            AppUpdates.onChanged = { renderUpdate() }
         }
+        renderUpdate()
         check()
     }
 
@@ -92,6 +96,7 @@ class LandingScreen(
             // 등록 실패했던 것
         }
         AppState.onStreamStatesChanged = null
+        AppUpdates.onChanged = null
     }
 
     /** 모든 PC 에 Pray 가 답하는지 동시에 묻고, PC 목록도 다시 받는다 */
@@ -192,6 +197,20 @@ class LandingScreen(
             card.setOnClickListener { onOpen(machine) }
             list.addView(card)
         }
+    }
+
+    /** 새 버전이 있는 동안 맨 위 줄. 받는 중에는 버튼을 막는다 */
+    private fun renderUpdate() {
+        val release = AppUpdates.available
+        activity.findViewById<View>(R.id.landing_update).visibility = if (release == null) View.GONE else View.VISIBLE
+        if (release == null) return
+        val detail = AppUpdate.detail(AppUpdates.status)
+        activity.findViewById<TextView>(R.id.landing_update_title).text = AppUpdate.title(release)
+        activity.findViewById<TextView>(R.id.landing_update_detail).apply {
+            text = detail ?: ""
+            visibility = if (detail == null) View.GONE else View.VISIBLE
+        }
+        updateButton.isEnabled = AppUpdates.status !is UpdateStatus.Downloading
     }
 
     private fun color(id: Int): Int = ContextCompat.getColor(activity, id)

@@ -20,11 +20,13 @@ enum class NoticeChannel(val id: String, val label: String) {
     TURN("turn", "Done / My turn"),
     HAND_OVER("hand-over", "Hand over"),
     REMINDERS("reminders", "Reminders"),
+    UPDATE("app-updates", "App updates"),
 }
 
 /** 알림 글자·채널·여는 주소 (순수) */
 object NoticeText {
     const val ONGOING_NOTIFICATION_ID = 1
+    const val UPDATE_NOTIFICATION_ID = 2
 
     /** kind → 채널. 모르는 kind 는 보통 채널 (서버가 새 종류를 더해도 보이게) */
     fun channelFor(kind: String): NoticeChannel = when (kind) {
@@ -57,10 +59,10 @@ object NoticeText {
     /** data.id 로 정하는 칸. `notice-clear` 가 걷을 때도 쓴다 */
     fun noticeSlotId(machineName: String, noticeId: String): Int = slotId(machineName, "notice:$noticeId")
 
-    /** 상시 알림 ID 는 피한다 */
+    /** 상시 알림·앱 업데이트 알림 ID 는 피한다 */
     private fun slotId(machineName: String, key: String): Int {
         val id = "$machineName|$key".hashCode()
-        return if (id == ONGOING_NOTIFICATION_ID) id + 1 else id
+        return if (id == ONGOING_NOTIFICATION_ID || id == UPDATE_NOTIFICATION_ID) id + 2 else id
     }
 
     /** 상시 알림 제목·본문. 제목 "Connected · 1-home, 2-office"(없으면 "Not connected"), 본문은 PC 별 문제 "2-office: update Pray" (없으면 null) */

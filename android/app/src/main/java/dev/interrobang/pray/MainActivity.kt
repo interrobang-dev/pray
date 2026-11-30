@@ -148,10 +148,12 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         takeRequestedUrl(intent)?.let { openUrl(it) }
+        if (intent.getBooleanExtra(EXTRA_LANDING, false)) showLanding()
     }
 
     override fun onStart() {
         super.onStart()
+        AppUpdates.check(this)
         if (store.machines.isEmpty()) return
         NotifyService.start(this)
         // 랜딩은 보일 때마다 스스로 목록을 다시 받는다
@@ -558,6 +560,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val EXTRA_URL = "dev.interrobang.pray.URL"
+        private const val EXTRA_LANDING = "dev.interrobang.pray.LANDING"
         private const val STATE_WEB_URL = "webUrl"
         private const val BLANK_URL = "about:blank"
 
@@ -565,6 +568,12 @@ class MainActivity : ComponentActivity() {
         fun openIntent(context: Context, url: String): Intent =
             Intent(context, MainActivity::class.java)
                 .putExtra(EXTRA_URL, url)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+
+        /** 업데이트 알림을 누르면 열 화면: 웹을 보고 있었어도 랜딩 (새로 뜨면 onCreate 가 원래 랜딩이다) */
+        fun landingIntent(context: Context): Intent =
+            Intent(context, MainActivity::class.java)
+                .putExtra(EXTRA_LANDING, true)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     }
 }
