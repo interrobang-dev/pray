@@ -1,7 +1,7 @@
-// 트레이 앱 설치 파일(NSIS)을 만든다: npm run package [-- --publish]
+// 트레이 앱 설치 파일(NSIS)을 만든다: npm run package
 // 1) 호스트·서버·MCP·검색 worker 를 esbuild 로 묶어 release/resources/pray/ 에 (node-pty 만 밖에 두고 prebuild 를 같이 복사)
 // 2) 트레이 main 을 electron-updater 까지 묶어 release/app/main.js 에 (package.json 은 의존성 없이 — npm workspaces 의 node_modules 를 모으지 않게)
-// 3) electron-builder 로 release/dist/Pray-Setup-<버전>.exe. --publish 면 GitHub Releases(interrobang-dev/pray)에 올린다 (GH_TOKEN 필요)
+// 3) electron-builder 로 release/dist/Pray-Setup-<버전>.exe. GitHub Releases 에 올리는 것은 .github/workflows/release.yml 이 gh 로 한다
 // 웹 빌드(web/dist)는 먼저 npm run build 로 만들어 둔다.
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -13,7 +13,6 @@ const root = resolve(import.meta.dirname, '..')
 const release = join(root, 'release')
 const appDir = join(release, 'app')
 const prayDir = join(release, 'resources', 'pray')
-const isPublish = process.argv.includes('--publish')
 
 const desktopPackage = JSON.parse(readFileSync(join(root, 'desktop', 'package.json'), 'utf8')) as { version: string }
 const version = desktopPackage.version
@@ -75,7 +74,7 @@ writeFileSync(join(appDir, 'build', 'icon.ico'), appIconIco())
 await buildApp({
   projectDir: appDir,
   targets: Platform.WINDOWS.createTarget('nsis', 1 /* x64 */),
-  publish: isPublish ? 'always' : 'never',
+  publish: 'never', // 올리기는 release.yml. latest.yml 은 아래 publish 설정으로 그대로 만들어진다
   config: {
     appId: 'pray', // 알림 ID(app.setAppUserModelId('pray'))와 같게 — 시작 메뉴 바로가기의 AUMID 가 된다
     productName: 'Pray',
