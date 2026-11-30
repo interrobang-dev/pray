@@ -12,6 +12,7 @@ import {
   NoticeBuffer,
   NoticeStream,
   type NoticeEvent,
+  type NoticeStreamEvent,
 } from './noticeStream.js'
 
 const START = Date.parse('2026-11-26T03:00:00.000Z')
@@ -36,6 +37,8 @@ function session(overrides: Partial<NotifySession> = {}): NotifySession {
 
 const fields = (title: string) => ({ kind: 'done' as const, sessionId: 's1', title, body: '', place: null })
 
+const titles = (events: NoticeStreamEvent[]) => events.map((event) => ('isClear' in event ? null : event.title))
+
 describe('NoticeBuffer', () => {
   let now = START
   const buffer = () => new NoticeBuffer(() => now)
@@ -52,10 +55,10 @@ describe('NoticeBuffer', () => {
   it('Last-Event-ID 뒤 것만 다시 준다', () => {
     const each = buffer()
     for (const title of ['a', 'b', 'c']) each.add(fields(title))
-    expect(each.after('1').map((event) => event.title)).toEqual(['b', 'c'])
-    expect(each.after(' 2 ').map((event) => event.title)).toEqual(['c'])
+    expect(titles(each.after('1'))).toEqual(['b', 'c'])
+    expect(titles(each.after(' 2 '))).toEqual(['c'])
     expect(each.after('3')).toEqual([])
-    expect(each.after('0').map((event) => event.title)).toEqual(['a', 'b', 'c'])
+    expect(titles(each.after('0'))).toEqual(['a', 'b', 'c'])
   })
 
   it('없거나 모르는 id(서버 재시작 전의 큰 번호·정수 아님)는 아무것도 다시 주지 않는다', () => {
@@ -75,9 +78,9 @@ describe('NoticeBuffer', () => {
     now += 60_000
     each.add(fields('new'))
     now = START + NOTICE_BUFFER_MS
-    expect(each.after('0').map((event) => event.title)).toEqual(['old', 'new'])
+    expect(titles(each.after('0'))).toEqual(['old', 'new'])
     now += 1
-    expect(each.after('0').map((event) => event.title)).toEqual(['new'])
+    expect(titles(each.after('0'))).toEqual(['new'])
   })
 
   it('최근 50개까지, 밀려난 id 뒤로도 남은 것을 준다', () => {
@@ -240,15 +243,71 @@ describe('NoticeStream', () => {
     ...overrides,
   })
 
+  /** SSE 덩이의 id·event·data */
+  const parse = (chunk: string) => {
+    const [id, event, data] = chunk.trim().split('\n')
+    return { id: id.slice(4), event: event.slice(7), data: JSON.parse(data.slice(6)) as Record<string, unknown> }
+  }
+  const replayed = () => stream.buffer.after('0').map((each) => parse(formatNoticeEvent(each)))
+
   it('울린 알림(Reminders)은 구독자가 없어도 버퍼에 남고, 대상은 지금 리드', async () => {
-    await stream.publishReminders([reminder(), reminder({ id: 'r2', createdBy: { kind: 'user' }, isLate: true })])
-    const replay = stream.buffer.after('0')
-    expect(replay).toMatchObject([
-      { kind: 'reminder', sessionId: 's1', title: '[Lead] Reminder', body: 'Check the deploy', place: { team: 'Pray', part: null } },
-      { kind: 'reminder', sessionId: null, title: 'Late reminder', place: null },
+    await stream.syncReminders([reminder(), reminder({ id: 'r2', createdBy: { kind: 'user' }, isLate: true })])
+    expect(replayed()).toMatchObject([
+      { id: '1', event: 'notice', data: { id: 'reminder:r1', kind: 'reminder', sessionId: 's1', title: '[Lead] Reminder', body: 'Check the deploy', place: { team: 'Pray', part: null } } },
+      { id: '2', event: 'notice', data: { id: 'reminder:r2', kind: 'reminder', sessionId: null, title: 'Late reminder', place: null } },
     ])
+  })
+
+  it('확인할 때까지 5분마다 다시, data.id 는 알림마다 같고 SSE id 는 는다 — 버퍼에는 마지막 것만', async () => {
+    const one = subscriber()
+    stream.subscribe(one, null)
+    await stream.syncReminders([reminder()])
+    await stream.syncReminders([reminder()])
+    expect(one.events()).toHaveLength(1)
+    vi.setSystemTime(START + 5_000 + 300_000)
+    await stream.syncReminders([reminder()])
+    vi.setSystemTime(START + 5_000 + 600_000)
+    await stream.syncReminders([reminder()])
+    const events = one.events().map(parse)
+    expect(events.map((each) => each.id)).toEqual(['1', '2', '3'])
+    expect(new Set(events.map((each) => each.data.id))).toEqual(new Set(['reminder:r1']))
+    expect(replayed().map((each) => each.id)).toEqual(['3'])
+  })
+
+  it('확인·미루기·삭제하면 notice-clear 를 한 번 보내고, 안 본 알림은 다시 받지 않는다', async () => {
+    const one = subscriber()
+    stream.subscribe(one, null)
+    await stream.syncReminders([reminder(), reminder({ id: 'r2' }), reminder({ id: 'r3' }), reminder({ id: 'r4', firedAt: null })])
+    const after = [reminder({ acknowledgedAt: '2026-11-26T03:01:00.000Z' }), reminder({ id: 'r2', firedAt: null }), reminder({ id: 'r4', firedAt: null })]
+    await stream.syncReminders(after)
+    await stream.syncReminders(after)
+    const clears = one.events().map(parse).filter((each) => each.event === 'notice-clear')
+    expect(clears.map((each) => each.data)).toEqual([{ id: 'reminder:r1' }, { id: 'reminder:r2' }, { id: 'reminder:r3' }])
+    expect(replayed().map((each) => each.event)).toEqual(['notice-clear', 'notice-clear', 'notice-clear'])
+  })
+
+  it('미룬 뒤 다시 울리면 다시 보낸다', async () => {
+    await stream.syncReminders([reminder()])
+    await stream.syncReminders([reminder({ firedAt: null })])
+    await stream.syncReminders([reminder({ firedAt: '2026-11-26T03:00:40.000Z' })])
+    expect(replayed().map((each) => [each.id, each.event])).toEqual([['3', 'notice']])
+  })
+
+  it('꺼 둔 동안 울린 회차는 적기만 — 다시 켜도 그 회차는 안 오고 다음 회차에 온다', async () => {
     settings = { ...settings, reminders: false }
-    await stream.publishReminders([reminder({ id: 'r3' })])
-    expect(stream.buffer.after('0')).toHaveLength(2)
+    await stream.syncReminders([reminder()])
+    settings = { ...settings, reminders: true }
+    await stream.syncReminders([reminder()])
+    expect(replayed()).toEqual([])
+    vi.setSystemTime(START + 5_000 + 300_000)
+    await stream.syncReminders([reminder()])
+    expect(replayed()).toHaveLength(1)
+  })
+
+  it('이름을 읽는 사이 확인되면 보내지 않는다', async () => {
+    const ringing = stream.syncReminders([reminder()])
+    await stream.syncReminders([reminder({ acknowledgedAt: '2026-11-26T03:00:06.000Z' })])
+    await ringing
+    expect(replayed().filter((each) => each.event === 'notice')).toEqual([])
   })
 })

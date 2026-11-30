@@ -29,7 +29,7 @@
 | `toolbar.md` | 목록 툴바(New Group·Reminders·Lead models·Today 줄)와 탭 줄(Sessions·Needs you·All TODOs 사이드바 보기), 팀장·파트장 모델 한꺼번에 바꾸기(Lead models 창), 헤더 돋보기·Ctrl+K 커맨드 팔레트 |
 | `office.md` | 사무실 캔버스(Office.tsx 전문), 배치·섬 밀기·그룹 크기, 고정 꾸미기, 라운지·라운지 휴식, 퇴근 거리 |
 | `office-art.md` | 목록 아바타·인물 고르기·색 바꾸기, 스프라이트 파이프라인·아틀라스 |
-| `reminders.md` | 알림(Reminders): 정한 시각에 사람에게 한 번 울리기 — hq.json `reminders` 저장·`/api/reminders`·30초 울리기·목록 툴바 Reminders 창·트레이 알림 |
+| `reminders.md` | 알림(Reminders): 정한 시각에 사람에게 울리고 확인·미루기까지 5분마다 다시 울리기 — hq.json `reminders` 저장·`/api/reminders`·30초 울리기·목록 툴바 Reminders 창·트레이 알림(Done·Snooze 버튼)·폰 다시 울리기 |
 | `scheduled-messages.md` | 예약 보내기: 정한 시각에 웹 세션 입력으로 글 한 번 — hq.json `scheduledMessages`·`/api/scheduled-messages`·보낼지 미룰지 판정·보내는 동안 입력 잠금·입력 상자 시계 버튼·Reminders 창 Scheduled 구역·실패 트레이 알림 |
 | `theme.md` | 화면 테마(모드·팔레트·강조색·글자 크기)·설정 창 App 탭·대비 규칙·스크롤바·로고·대화 모양(설정 창 Chat 탭) |
 | `daily.md` | 오늘 한 일 API(`GET /api/daily`) — 팀마다 그날 커밋·끝난 task·토큰(jsonl)·끝낸 할 일, 출처별 한계·토큰 기준. 화면(Today 창)은 `toolbar.md` |
@@ -118,12 +118,13 @@ npm run package           # 설치 파일 release/dist/Pray-Setup-<버전>.exe (
 - `android/` — Kotlin 앱 (패키지 `dev.interrobang.pray`): `MainActivity`(WebView·PC 주소 입력·못 붙음 화면)·`MachineStore`(PC 목록)·`NotifyService`·`StreamWorker`(PC 마다 알림 SSE·재연결)와 순수 로직 `Machines`·`Sse`·`NoticeText`
 
 알림 → `reminders.md` · 예약 보내기 → `scheduled-messages.md`
-- `host/src/reminder.ts` — 알림 꼴·시각 검증·울리기 판정 (순수, `@pray/host/reminder`). 저장은 `hq.ts` 의 `reminders`, API·시작 때와 30초마다 울리기는 `server/src/index.ts`
+- `host/src/reminder.ts` — 알림 꼴·시각 검증·울리기·다시 울리기 판정 (순수, `@pray/host/reminder`). 저장은 `hq.ts` 의 `reminders`, API·시작 때와 30초마다 울리기는 `server/src/index.ts`
 - `host/src/scheduledMessage.ts` — 예약 보내기 꼴·글 검증·회차에 볼 것·보관 정리 (순수, `@pray/host/scheduledMessage`). 저장은 `hq.ts` 의 `scheduledMessages` · `server/src/scheduledSend.ts` — 보낼지 미룰지 실패할지 판정·Enter 직전 다시 보기·30초 회차와 보내기·확정(`ScheduledSender`). API·`submitText`·입력 잠금은 `server/src/index.ts`
-- `web/src/RemindersButton.tsx`·`reminders.ts` — 목록 툴바 Reminders 줄·창(등록·울린 것 확인·지우기)와 그 순수 함수
+- `web/src/RemindersButton.tsx`·`reminders.ts` — 목록 툴바 Reminders 줄·창(등록·울린 것 확인·미루기·지우기)와 그 순수 함수 (`reminderRequest.ts` — 알림 API 요청)
+- `web/src/ReminderCards.tsx`·`SnoozeButton.tsx` — 울렸고 확인 전인 알림을 화면 위쪽에 띄우는 카드(Done·Snooze)와 Snooze 버튼·메뉴
 - `web/src/DateTimePicker.tsx`·`dateTimePick.ts` — Reminders 창의 날짜·시각 고르기(빠른 칩·달력 팝오버·15분 시각 목록·직접 친 시각 해석)와 그 순수 함수
 - `web/src/ScheduleMessageModal.tsx`·`scheduledMessages.ts` — 대화 입력 상자 시계 버튼의 예약 보내기 창과, 입력 상자 위 띠·Reminders 창 Scheduled 구역·배지에 쓰는 순수 함수
-- `desktop/src/reminderNotice.ts` — 알림이 울리면 띄우는 트레이 Windows 알림의 고르기·글자·누를 때 열 리드 (띄우기는 `desktop/src/main.ts`)
+- `desktop/src/reminderNotice.ts` — 알림이 울리면 띄우는 트레이 Windows 알림의 고르기(5분마다 다시)·글자·Done/Snooze 버튼·누를 때 열 리드 (띄우기는 `desktop/src/main.ts`)
 - `desktop/src/scheduledNotice.ts` — 예약 보내기가 실패하면 띄우는 트레이 Windows 알림의 고르기·글자 (띄우기는 `desktop/src/main.ts`)
 
 웹 → `web-app.md` · `toolbar.md` · `chat.md` · `workspace.md` · `office.md` · `office-art.md` · `accounts.md`

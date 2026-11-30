@@ -1,4 +1,4 @@
-/** 알림(Reminders): 정한 시각에 사람에게 한 번 울리는 알림. 저장은 hq.ts (최상위 `reminders`), 여기는 꼴·시각 판정 순수 함수 */
+/** 알림(Reminders): 정한 시각에 사람에게 울리고 확인하거나 미룰 때까지 5분마다 다시 울리는 알림. 저장은 hq.ts (최상위 `reminders`), 여기는 꼴·시각 판정 순수 함수 */
 
 /** 등록한 쪽. 사람(화면) 또는 지휘 단위의 리드(MCP). 리드 세션 ID 는 등록할 때 서버가 그 단위의 leadSessionId 로 찾는다 */
 export type ReminderCreator = { kind: 'user' } | { kind: 'lead'; teamId: string; partId: string | null; sessionId: string | null }
@@ -12,7 +12,7 @@ export interface Reminder {
   at: string
   createdAt: string
   createdBy: ReminderCreator
-  /** 서버가 울린 시각. 아직이면 null */
+  /** 서버가 울린 시각. 아직이면(미룬 것 포함) null */
   firedAt: string | null
   /** 울린 시각이 at 보다 REMINDER_LATE_MS 넘게 늦었다 (서버가 꺼져 있던 사이 지남). 울릴 때 정하고, 울리기 전에는 키가 없다 */
   isLate?: boolean
@@ -73,4 +73,36 @@ export function fireDue(reminders: Reminder[], now: Date): { reminders: Reminder
     return firedReminder
   })
   return { reminders: next, fired, prunedCount: reminders.length - kept.length }
+}
+
+/** 확인하거나 미룰 때까지 이 간격으로 다시 울린다 (횟수 상한 없음) */
+export const REMINDER_RING_MS = 5 * 60_000
+
+/** 몇 번째 울림인지: 0 = 첫 울림, 그 뒤 5분마다 1씩. 저장하지 않고 firedAt 으로 센다 */
+export function reminderRound(firedAt: string, now: number): number {
+  return Math.max(0, Math.floor((now - Date.parse(firedAt)) / REMINDER_RING_MS))
+}
+
+/** 알림 ID → 마지막으로 울린(꺼 둬서 적기만 한 것 포함) firedAt 과 회차 */
+export type RungMap = ReadonlyMap<string, { firedAt: string; round: number }>
+
+/**
+ * 이번에 울릴 것: 울렸고 확인 전인 것 중 (firedAt, 회차)가 rung 보다 새로운 것 (넣은 순서). 놓친 여러 회차는 한 번만 울리고,
+ * 미룬 뒤 다시 울린 것은 firedAt 이 달라 울린다. 돌려주는 rung 은 due 를 적고 목록에 없는 것을 뺀 새 Map (넘긴 것은 안 바꾼다).
+ * rung 은 메모리에만 있어 처음(빈 Map)에는 확인 전인 것을 모두 한 번 울린다
+ */
+export function dueRings<T extends Pick<Reminder, 'id' | 'firedAt' | 'acknowledgedAt'>>(rung: RungMap, reminders: readonly T[], now: number): { due: T[]; rung: RungMap } {
+  const next = new Map<string, { firedAt: string; round: number }>()
+  const due: T[] = []
+  for (const reminder of reminders) {
+    const last = rung.get(reminder.id)
+    if (last) next.set(reminder.id, last)
+    const { firedAt } = reminder
+    if (firedAt === null || reminder.acknowledgedAt !== null || Number.isNaN(Date.parse(firedAt))) continue
+    const round = reminderRound(firedAt, now)
+    if (last && last.firedAt === firedAt && round <= last.round) continue
+    next.set(reminder.id, { firedAt, round })
+    due.push(reminder)
+  }
+  return { due, rung: next }
 }

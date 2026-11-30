@@ -1060,6 +1060,148 @@ header h1 {
   background: var(--surface-2);
   color: var(--text);
 }
+/* Fired 줄의 Snooze: × 왼쪽 작은 채운 알약 */
+.reminders-snooze {
+  flex-shrink: 0;
+  padding: 1px 10px;
+  font-size: calc(12px * var(--font-scale));
+  line-height: 20px;
+}
+/* Snooze 메뉴 (SnoozeButton.tsx): body 에 fixed. 자리는 잰 뒤 정하고 그때 보인다. 모달(10) 위 */
+.menu-list.snooze-menu {
+  position: fixed;
+  right: auto;
+  z-index: 15;
+  visibility: hidden;
+  /* 카드와 같은 면(--pop-bg) 위에 뜨므로 상태 표시줄 팝업처럼 테두리를 둔다 */
+  box-shadow: 0 0 0 1px var(--pop-ring), var(--shadow-pop);
+}
+/* 울린 알림 카드 (ReminderCards.tsx): 머리·막대 아래 오른쪽 위에 쌓는다. 자리(top·right·max-*)는 잰 값이 인라인.
+   z-index 4 = 메뉴·검색 막대(5)·모달(10)보다 아래. 넘치면 쌓은 칸 안에서 스크롤.
+   안쪽 여백은 그림자·포커스 링이 스크롤 칸에 잘리지 않을 자리다 */
+.reminder-cards {
+  position: fixed;
+  z-index: 4;
+  box-sizing: border-box;
+  width: 364px;
+  padding: 8px 12px 20px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+/* display 로 숨기면 다시 보일 때 등장 움직임이 또 나온다 */
+.reminder-cards.is-hidden {
+  visibility: hidden;
+}
+.reminder-cards-list {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.reminder-card {
+  display: flex;
+  gap: 10px;
+  padding: 12px;
+  background: var(--pop-bg);
+  border: 2px solid var(--accent);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pop);
+  pointer-events: auto;
+  animation: reminder-card-in 0.28s ease-out;
+}
+@keyframes reminder-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .reminder-card {
+    animation: none;
+  }
+}
+.reminder-card-icon {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.reminder-card-body {
+  flex: 1;
+  min-width: 0;
+}
+.reminder-card-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: calc(14px * var(--font-scale));
+  font-weight: 600;
+  line-height: 1.4;
+}
+.reminder-card-meta {
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: calc(12px * var(--font-scale));
+  font-variant-numeric: tabular-nums;
+}
+.reminder-card-error {
+  margin-top: 4px;
+  color: var(--error);
+  font-size: calc(12px * var(--font-scale));
+  overflow-wrap: anywhere;
+}
+.reminder-card-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+.reminder-card-actions button {
+  padding: 4px 14px;
+  font-size: calc(12px * var(--font-scale));
+}
+/* Snooze: 카드 면(--pop-bg)이 다크에서 --surface-2 와 거의 같아 메뉴 줄 hover 처럼 글자색을 섞는다 */
+.reminder-card-actions button {
+  background: color-mix(in srgb, var(--text) 10%, var(--pop-bg));
+}
+.reminder-card-actions button:hover {
+  background: color-mix(in srgb, var(--text) 16%, var(--pop-bg));
+}
+.reminder-card-actions .reminder-done {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+.reminder-card-actions .reminder-done:hover {
+  background: var(--accent-hover);
+}
+/* 요청을 기다리는 동안 (disabled 버튼과 같은 흐림) */
+.reminder-card-actions button[aria-disabled='true'],
+.reminders-snooze[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: default;
+}
+.reminder-more {
+  flex-shrink: 0;
+  padding: 4px 14px;
+  background: var(--pop-bg);
+  box-shadow: var(--shadow-pop);
+  font-size: calc(12px * var(--font-scale));
+  pointer-events: auto;
+}
 /* Reminders 창 Scheduled 구역 (예약 보내기): 실패 이유 빨간 한 줄, 보내는 중 강조색, 보냄은 접은 details 안 흐린 글자 */
 .scheduled-failure {
   overflow-wrap: anywhere;
@@ -9050,6 +9192,26 @@ button.machine-row:hover:not(:disabled) {
   .reminders-remove {
     min-width: 44px;
     min-height: 44px;
+  }
+  /* 알림 카드는 폭 전체·글 두 줄, 버튼은 폭을 나눠 40px. Snooze 메뉴 줄·Fired 줄 Snooze·+N more 도 40px */
+  .reminders-snooze,
+  .menu-list.snooze-menu button,
+  .reminder-card-actions button,
+  .reminder-more {
+    min-height: 40px;
+  }
+  .reminder-cards {
+    width: 100%;
+  }
+  .reminder-card {
+    padding: 10px;
+  }
+  .reminder-card-text {
+    -webkit-line-clamp: 2;
+  }
+  .reminder-card-actions button {
+    flex: 1;
+    font-size: calc(13px * var(--font-scale));
   }
   /* 예약 보내기 창: "Schedule" 이 "Add" 보다 넓어 시각 칸이 잘려서 버튼을 아래 한 줄로 */
   .schedule-modal .reminders-form-row {

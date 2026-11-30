@@ -12,6 +12,9 @@ class StreamWorker(val machine: Machine, private val listener: Listener) : Threa
     interface Listener {
         fun onState(machine: Machine, state: StreamState)
         fun onNotice(machine: Machine, notice: Notice)
+
+        /** 확인·미루기·삭제된 알림을 걷는다 */
+        fun onClear(machine: Machine, noticeId: String)
     }
 
     @Volatile
@@ -85,8 +88,10 @@ class StreamWorker(val machine: Machine, private val listener: Listener) : Threa
                     failures = 0
                     val event = parser.line(line) ?: continue
                     lastEventId = event.id ?: lastEventId
-                    if (event.event != "notice") continue
-                    Notices.parse(event.data)?.let { listener.onNotice(machine, it) }
+                    when (event.event) {
+                        "notice" -> Notices.parse(event.data)?.let { listener.onNotice(machine, it) }
+                        "notice-clear" -> Notices.parseClear(event.data)?.let { listener.onClear(machine, it) }
+                    }
                 }
             }
         } catch (error: IOException) {

@@ -1,18 +1,22 @@
 import { describe, expect, it } from 'vitest'
 import type { NotifySession } from './notify'
 import {
-  newlyFiredReminders,
+  bundleActions,
+  dueRings,
+  isStillRinging,
+  parseReminderActivation,
+  reminderActions,
+  REMINDER_RING_MS,
   reminderBundleLine,
   reminderBundleToast,
   reminderSession,
   reminderTarget,
   reminderTitle,
   reminderToast,
+  snoozeUntil,
   type NotifyReminder,
   type ReminderOffice,
 } from './reminderNotice'
-
-const TRAY_STARTED = Date.parse('2026-11-12T06:00:00.000Z')
 
 function reminder(overrides: Partial<NotifyReminder> = {}): NotifyReminder {
   return {
@@ -61,24 +65,81 @@ const office: ReminderOffice = {
   ],
 }
 
-describe('newlyFiredReminders', () => {
-  it('트레이를 켠 뒤 울렸고 확인 전이고 아직 알리지 않은 것만, 넣은 순서대로', () => {
+describe('dueRings', () => {
+  const fired = Date.parse('2026-11-12T06:30:10.000Z')
+
+  it('첫 폴링에서도 확인 전인 것을 모두 한 번 울리고(켜기 전에 울린 것 포함) 넣은 순서를 지킨다', () => {
     const reminders = [
-      reminder({ id: 'fired' }),
+      reminder({ id: 'old', firedAt: '2026-11-10T00:00:00.000Z' }),
       reminder({ id: 'upcoming', firedAt: null }),
       reminder({ id: 'acknowledged', acknowledgedAt: '2026-11-12T06:31:00.000Z' }),
-      reminder({ id: 'notified' }),
-      reminder({ id: 'before-start', firedAt: '2026-11-12T05:59:59.999Z' }),
-      reminder({ id: 'at-start', firedAt: '2026-11-12T06:00:00.000Z' }),
+      reminder({ id: 'fresh' }),
       reminder({ id: 'broken', firedAt: 'not a time' }),
     ]
-    const ids = newlyFiredReminders(new Set(['notified']), TRAY_STARTED, reminders).map((each) => each.id)
-    expect(ids).toEqual(['fired', 'at-start'])
+    const first = dueRings(new Map(), reminders, fired)
+    expect(first.due.map((each) => each.id)).toEqual(['old', 'fresh'])
+    expect(dueRings(first.rung, reminders, fired + 1000).due).toEqual([])
   })
 
-  it('첫 폴링에서도 고른다 — 서버가 켜지자마자 늦음으로 울린 것', () => {
-    const late = reminder({ at: '2026-11-11T09:00:00.000Z', firedAt: '2026-11-12T06:00:20.000Z', isLate: true })
-    expect(newlyFiredReminders(new Set(), TRAY_STARTED, [late])).toEqual([late])
+  it('5분마다 다시, 미룬 뒤 다시 울린 것도', () => {
+    const { rung } = dueRings(new Map(), [reminder()], fired)
+    expect(dueRings(rung, [reminder()], fired + REMINDER_RING_MS - 1).due).toEqual([])
+    expect(dueRings(rung, [reminder()], fired + REMINDER_RING_MS).due).toHaveLength(1)
+    const again = reminder({ firedAt: '2026-11-12T06:31:00.000Z' })
+    expect(dueRings(rung, [again], fired + 60_000).due).toEqual([again])
+  })
+})
+
+describe('isStillRinging', () => {
+  it('울렸고 확인 전이고 그때 울린 그대로일 때만', () => {
+    const firedAt = reminder().firedAt!
+    expect(isStillRinging([reminder()], 'r1', firedAt)).toBe(true)
+    expect(isStillRinging([], 'r1', firedAt)).toBe(false)
+    expect(isStillRinging([reminder({ acknowledgedAt: '2026-11-12T06:31:00.000Z' })], 'r1', firedAt)).toBe(false)
+    expect(isStillRinging([reminder({ firedAt: null })], 'r1', firedAt)).toBe(false)
+    expect(isStillRinging([reminder({ firedAt: '2026-11-12T07:00:00.000Z' })], 'r1', firedAt)).toBe(false)
+  })
+})
+
+describe('토스트 버튼', () => {
+  it('Done·Snooze 버튼의 arguments 가 되읽힌다 (미룰 시간은 selection 값)', () => {
+    const { buttons, select } = reminderActions('ab12cd34')
+    expect(buttons.map((each) => each.content)).toEqual(['Snooze', 'Done'])
+    expect(select!.choices.map((each) => each.content)).toEqual(['10 min', '1 hour', 'Tomorrow 9:00'])
+    expect(select!.defaultId).toBe('10m')
+    // Electron 44 는 type=action 이 있어야 action 활성화로 보낸다
+    for (const each of buttons) expect(each.argument).toContain('type=action')
+    expect(buttons[0].inputId).toBe(select!.id)
+    expect(parseReminderActivation(buttons[1].argument, {})).toEqual({ kind: 'done', reminderId: 'ab12cd34' })
+    for (const choice of ['10m', '1h', 'tomorrow'] as const) {
+      expect(parseReminderActivation(buttons[0].argument, { [select!.id]: choice })).toEqual({ kind: 'snooze', reminderId: 'ab12cd34', choice })
+    }
+  })
+
+  it('고른 값이 안 왔거나 모르는 값이면 기본 10분', () => {
+    const { buttons } = reminderActions('r1')
+    expect(parseReminderActivation(buttons[0].argument, undefined)).toEqual({ kind: 'snooze', reminderId: 'r1', choice: '10m' })
+    expect(parseReminderActivation(buttons[0].argument, { snooze: 'x' })).toEqual({ kind: 'snooze', reminderId: 'r1', choice: '10m' })
+  })
+
+  it('묶음은 Open 버튼 하나', () => {
+    const { buttons } = bundleActions()
+    expect(buttons.map((each) => each.content)).toEqual(['Open'])
+    expect(parseReminderActivation(buttons[0].argument, {})).toEqual({ kind: 'open' })
+  })
+
+  it('다른 활성화(본문 클릭·세션 알림·꼴이 다름)는 null', () => {
+    for (const each of ['open', '', 'type=action&action=0', 'type=action&action=0&reminder=done', 'reminder=done&id=r1', 'type=action&action=0&reminder=toString&id=r1']) {
+      expect(parseReminderActivation(each, {})).toBeNull()
+    }
+  })
+
+  it('미룰 시각: 10분·1시간 뒤, 내일(이 PC 날짜) 오전 9시', () => {
+    const now = new Date(2026, 10, 30, 23, 50, 12, 345)
+    expect(snoozeUntil('10m', now)).toBe(new Date(now.getTime() + 600_000).toISOString())
+    expect(snoozeUntil('1h', now)).toBe(new Date(now.getTime() + 3_600_000).toISOString())
+    expect(snoozeUntil('tomorrow', now)).toBe(new Date(2026, 11, 1, 9, 0).toISOString())
+    expect(snoozeUntil('tomorrow', new Date(2026, 10, 30, 0, 5))).toBe(new Date(2026, 11, 1, 9, 0).toISOString())
   })
 })
 

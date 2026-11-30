@@ -77,6 +77,7 @@ import { hasTitleBar } from './TitleBar'
 import { UpdateBand } from './UpdateBand'
 import { NeedsYouTab, NeedsYouView } from './NeedsYouButton'
 import { AllTodosTab, AllTodosView } from './AllTodosButton'
+import { ReminderCards } from './ReminderCards'
 import { RemindersButton, RemindersModal } from './RemindersButton'
 import { CommandPalette } from './CommandPalette'
 import { isCommandPaletteShortcut, type CommandId, type SearchItem } from './commandPaletteItems'
@@ -2528,6 +2529,14 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
           />
         )}
       </main>
+      <ReminderCards
+        office={office}
+        sessions={snapshot.sessions}
+        now={now}
+        isHidden={isRemindersOpen}
+        onOpenReminders={() => setIsRemindersOpen(true)}
+        onChangeReminders={changeReminders}
+      />
       {/* 화면 아래 상태 표시줄: 왼쪽 지금 PC 칩·사용량, 오른쪽 세션 집계·연결 상태와 재시작 ↻ (폰은 목록 화면에서만. style.css) */}
       <footer className="status-bar">
         <MachineSwitcher machines={machines} onRefresh={refreshMachines} />

@@ -685,6 +685,13 @@ export class ReminderNotFiredError extends Error {
   }
 }
 
+/** 이미 확인한 알림은 미룰 수 없다 */
+export class ReminderAcknowledgedError extends Error {
+  constructor() {
+    super('이미 확인한 알림')
+  }
+}
+
 export function listReminders(): Reminder[] {
   return readHq().reminders
 }
@@ -706,6 +713,20 @@ export function acknowledgeReminder(reminderId: string, isAcknowledged: boolean,
   if (!reminder.firedAt) throw new ReminderNotFiredError()
   if (isAcknowledged === (reminder.acknowledgedAt !== null)) return reminder
   reminder.acknowledgedAt = isAcknowledged ? now.toISOString() : null
+  writeHq(hq)
+  return reminder
+}
+
+/** 울렸고 확인 전인 알림을 at(UTC ISO) 으로 미룬다: 안 울린 것으로 돌아가 그 시각에 다시 울린다. 시각은 부른 쪽이 parseReminderAt 으로 거른다 */
+export function snoozeReminder(reminderId: string, at: string): Reminder {
+  const hq = readHq()
+  const reminder = hq.reminders.find((r) => r.id === reminderId)
+  if (!reminder) throw new ReminderNotFoundError()
+  if (!reminder.firedAt) throw new ReminderNotFiredError()
+  if (reminder.acknowledgedAt) throw new ReminderAcknowledgedError()
+  reminder.at = at
+  reminder.firedAt = null
+  delete reminder.isLate
   writeHq(hq)
   return reminder
 }

@@ -70,6 +70,25 @@ describe('toastXml', () => {
     expect(toastXml(content())).not.toContain('<audio')
   })
 
+  it('isReminder 면 scenario="reminder" 와 선택 칸·버튼 (버튼이 있어야 남는다)', () => {
+    const xml = toastXml(content(), {
+      isReminder: true,
+      actions: {
+        select: { id: 'snooze', defaultId: 'a', choices: [{ id: 'a', content: '10 min' }, { id: 'b', content: '<b>' }] },
+        buttons: [{ content: 'Snooze', argument: 'x=1&y=2', inputId: 'snooze' }, { content: 'Done', argument: 'z' }],
+      },
+    })
+    expect(xml.startsWith('<toast launch="open" activationType="foreground" scenario="reminder">')).toBe(true)
+    expect(xml).toContain(
+      '</visual><actions>' +
+        '<input id="snooze" type="selection" defaultInput="a"><selection id="a" content="10 min"/><selection id="b" content="&lt;b&gt;"/></input>' +
+        '<action content="Snooze" arguments="x=1&amp;y=2" activationType="foreground" hint-inputId="snooze"/>' +
+        '<action content="Done" arguments="z" activationType="foreground"/>' +
+        '</actions></toast>',
+    )
+    expect(toastXml(content(), { isReminder: true, isSilent: true })).toContain('<audio silent="true"/>')
+  })
+
   it('클릭 arguments 는 Electron 이 action·reply 로 가르는 글자를 담지 않는다', () => {
     expect(TOAST_OPEN_ARGUMENT).not.toMatch(/type=|tag=/)
   })

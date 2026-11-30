@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as trayNotify from '../../desktop/src/notify.js'
 import * as trayReminder from '../../desktop/src/reminderNotice.js'
-import type { Reminder } from './reminder.js'
+import { dueRings, REMINDER_RING_MS, type Reminder, type RungMap } from './reminder.js'
 import {
   CONTEXT_WARN_TOKENS,
   diffSessions,
@@ -238,6 +238,29 @@ describe('트레이 사본(desktop/src/notify.ts·reminderNotice.ts)과 같은 �
     }
     for (const place of [{ teamId: 't1', partId: 'p1' }, { teamId: 't2', partId: null }, { teamId: null }])
       expect(placeOf(place, office)).toEqual(trayNotify.placeOf(place, office))
+  })
+
+  it('알림(Reminders) 다시 울리기 판정', () => {
+    const firedAt = Date.parse('2026-11-12T06:30:10.000Z')
+    const iso = (ms: number) => new Date(firedAt + ms).toISOString()
+    expect(trayReminder.REMINDER_RING_MS).toBe(REMINDER_RING_MS)
+    const lists = [
+      [reminder({ firedAt: iso(0) }), reminder({ id: 'r2', firedAt: null })],
+      [reminder({ firedAt: iso(0), acknowledgedAt: iso(1) }), reminder({ id: 'r2', firedAt: iso(250_000) })],
+      [reminder({ firedAt: iso(0) }), reminder({ id: 'r3', firedAt: 'nope' })],
+      [],
+    ]
+    let host: RungMap = new Map()
+    let tray: RungMap = new Map()
+    for (const ms of [0, 5_000, 299_999, 300_000, 650_000, 640_000, 86_400_000]) {
+      for (const list of lists) {
+        const hostResult = dueRings(host, list, firedAt + ms)
+        const trayResult = trayReminder.dueRings(tray, list, firedAt + ms)
+        expect(trayResult).toEqual(hostResult)
+        host = hostResult.rung
+        tray = trayResult.rung
+      }
+    }
   })
 
   it('알림(Reminders) 제목·대상', () => {

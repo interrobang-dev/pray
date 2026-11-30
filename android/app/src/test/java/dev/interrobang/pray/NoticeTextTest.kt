@@ -44,6 +44,23 @@ class NoticeTextTest {
     }
 
     @Test
+    fun reminderKeepsItsOwnSlot() {
+        val first = NoticeText.notificationId("2-office", notice("reminder", "s1", "reminder:r1"))
+        assertEquals(first, NoticeText.notificationId("2-office", notice("reminder", "s2", "reminder:r1")))
+        assertEquals(first, NoticeText.noticeSlotId("2-office", "reminder:r1"))
+        assertNotEquals(first, NoticeText.notificationId("2-office", notice("done", "s1", "9")))
+        assertNotEquals(first, NoticeText.notificationId("2-office", notice("reminder", "s1", "reminder:r2")))
+        assertNotEquals(first, NoticeText.noticeSlotId("1-home", "reminder:r1"))
+    }
+
+    @Test
+    fun clearNeedsId() {
+        assertEquals("reminder:r1", Notices.parseClear("{\"id\":\"reminder:r1\"}"))
+        assertNull(Notices.parseClear("{}"))
+        assertNull(Notices.parseClear("nope"))
+    }
+
+    @Test
     fun ongoingListsConnectedPcsAndIssues() {
         val (title, text) = NoticeText.ongoing(
             mapOf("2-office" to StreamState.CONNECTED, "1-home" to StreamState.CONNECTED, "4-old" to StreamState.OUTDATED),

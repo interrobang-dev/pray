@@ -2,6 +2,7 @@ import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'reac
 import { DateField, TimeField } from './DateTimePicker'
 import { confirmText, dateOf, formatTime, isSameDate, parseTimeText, QUICK_CHOICES, quickChoice, toIso, type LocalDate, type QuickChoiceKind } from './dateTimePick'
 import { Modal } from './Modal'
+import { requestReminder } from './reminderRequest'
 import {
   applyReminder,
   creatorLabel,
@@ -10,7 +11,9 @@ import {
   reminderSections,
   remindersOf,
   removeReminder,
+  snoozeUntil,
   unacknowledgedCount,
+  type SnoozeKind,
 } from './reminders'
 import {
   applyScheduled,
@@ -22,10 +25,11 @@ import {
   targetLabel,
   unacknowledgedFailureCount,
 } from './scheduledMessages'
+import { SnoozeButton } from './SnoozeButton'
 import { formatDateTime, type Office, type Reminder, type ScheduledMessage, type Session } from './types'
 
 /** 툴바 Reminders 아이콘: 알람시계 */
-function RemindersIcon() {
+export function RemindersIcon() {
   return (
     <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round" strokeLinecap="round">
       <circle cx="8" cy="9" r="5" />
@@ -53,21 +57,6 @@ export function RemindersButton({ office, onOpen }: { office: Office; onOpen: ()
       {firedCount > 0 && <span className="needs-you-count urgent">{firedCount}</span>}
     </button>
   )
-}
-
-/** 알림 API 요청. 성공이면 응답의 reminder(DELETE 는 없음), 실패면 서버 message (TeamTodosModal 의 requestTodo 와 같은 꼴) */
-async function requestReminder(url: string, method: string, body?: unknown): Promise<{ reminder?: Reminder; failure: string | null }> {
-  try {
-    const response = await fetch(url, {
-      method,
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    })
-    const data = (await response.json().catch(() => ({}))) as { reminder?: Reminder; message?: string }
-    return response.ok ? { reminder: data.reminder, failure: null } : { failure: data.message ?? `HTTP ${response.status}` }
-  } catch {
-    return { failure: 'Network error' }
-  }
 }
 
 interface ViewProps {
@@ -99,7 +88,7 @@ async function requestScheduled(url: string, method: string, body?: unknown): Pr
 
 /**
  * Reminders 창 (툴바 Reminders 줄이 연다).
- * 맨 위 등록 칸(글 + 빠른 칩 + 날짜·시각 + Add + 확인 한 줄), 그 아래 "Fired"(울렸고 확인 전: 체크 = 확인, × = 지우기), "Upcoming"(아직: × = 지우기). 확인한 것은 보이지 않는다
+ * 맨 위 등록 칸(글 + 빠른 칩 + 날짜·시각 + Add + 확인 한 줄), 그 아래 "Fired"(울렸고 확인 전: 체크 = 확인, Snooze = 미루기, × = 지우기), "Upcoming"(아직: × = 지우기). 확인한 것은 보이지 않는다
  */
 export function RemindersModal({ office, sessions, now, onClose, onChangeReminders, onChangeScheduled }: ViewProps) {
   const [draft, setDraft] = useState('')
@@ -170,13 +159,16 @@ export function RemindersModal({ office, sessions, now, onClose, onChangeReminde
     void add()
   }
 
-  /** 확인(PATCH)·지우기(DELETE). 기다리는 동안 그 줄의 버튼을 막는다 */
-  async function act(reminder: Reminder, kind: 'acknowledge' | 'delete') {
+  /** 확인·미루기(PATCH)·지우기(DELETE). 기다리는 동안 그 줄의 버튼을 막는다 */
+  async function act(reminder: Reminder, kind: 'acknowledge' | 'delete' | { snooze: SnoozeKind }) {
     if (pendingIds.has(reminder.id)) return
     setErrorMessage(null)
     setPending(reminder.id, true)
     const url = `/api/reminders/${encodeURIComponent(reminder.id)}`
-    const result = kind === 'acknowledge' ? await requestReminder(url, 'PATCH', { isAcknowledged: true }) : await requestReminder(url, 'DELETE')
+    const result =
+      kind === 'delete'
+        ? await requestReminder(url, 'DELETE')
+        : await requestReminder(url, 'PATCH', kind === 'acknowledge' ? { isAcknowledged: true } : { snoozeUntil: snoozeUntil(kind.snooze, Date.now()) })
     setPending(reminder.id, false)
     if (result.failure !== null) {
       setErrorMessage(result.failure)
@@ -273,6 +265,9 @@ export function RemindersModal({ office, sessions, now, onClose, onChangeReminde
             {creatorLabel(reminder.createdBy, sessions, office.teams)}
           </span>
         </span>
+        {isFired && (
+          <SnoozeButton className="reminders-snooze" text={reminder.text} isDisabled={isPending} onSnooze={(kind) => void act(reminder, { snooze: kind })} />
+        )}
         <button
           className="reminders-remove"
           onClick={() => void act(reminder, 'delete')}

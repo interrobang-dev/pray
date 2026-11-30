@@ -86,6 +86,13 @@ object Notices {
         )
     }
 
+    /** notice-clear 의 data `{"id"}` → 걷을 알림의 id. 없으면 null */
+    fun parseClear(data: String): String? = try {
+        JSONObject(data).optString("id", "").ifEmpty { null }
+    } catch (error: Exception) {
+        null
+    }
+
     /** at 이 ms 수든 ISO 글이든 ms 로 */
     private fun timeOf(value: Any?): Long? = when (value) {
         is Number -> value.toLong()

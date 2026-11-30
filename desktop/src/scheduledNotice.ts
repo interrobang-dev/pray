@@ -21,7 +21,7 @@ export interface NotifyScheduled {
 
 /**
  * 새로 알릴 것: 트레이를 켠 시각(notifyFrom, ms) 이후에 실패했고, 확인 전이고, 아직 알리지 않은 것 (넣은 순서 그대로).
- * 알림(Reminders)의 newlyFiredReminders 와 같은 방식 — 서버가 켜지자마자 실패로 적은 것(missed·interrupted)도 켠 뒤라 알린다
+ * 첫 폴링에서 기준만 잡지 않는다 — 서버가 켜지자마자 실패로 적은 것(missed·interrupted)도 켠 뒤라 알린다
  */
 export function newlyFailedScheduled(notifiedIds: ReadonlySet<string>, notifyFrom: number, items: NotifyScheduled[]): NotifyScheduled[] {
   return items.filter((item) => {

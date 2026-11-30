@@ -53,6 +53,8 @@ class StreamWorkerTest {
         }.apply { isDaemon = true }.start()
     }
 
+    private val clears = CopyOnWriteArrayList<String>()
+
     private fun startWorker(states: MutableList<StreamState>, notices: MutableList<Notice>, until: StreamState): CountDownLatch {
         val latch = CountDownLatch(1)
         worker = StreamWorker(Machine("test", url), object : StreamWorker.Listener {
@@ -63,6 +65,10 @@ class StreamWorkerTest {
 
             override fun onNotice(machine: Machine, notice: Notice) {
                 notices.add(notice)
+            }
+
+            override fun onClear(machine: Machine, noticeId: String) {
+                clears.add(noticeId)
             }
         }).also { it.isDaemon = true; it.start() }
         return latch
@@ -76,7 +82,8 @@ class StreamWorkerTest {
             if (index == 0) {
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n" +
                     ": ping\n\nid: 41\nevent: notice\n" +
-                    "data: {\"id\":41,\"kind\":\"needs-approval\",\"sessionId\":\"s-1\",\"title\":\"Sujin · Needs approval\",\"body\":\"Bash\",\"place\":null,\"at\":1}\n\n"
+                    "data: {\"id\":41,\"kind\":\"needs-approval\",\"sessionId\":\"s-1\",\"title\":\"Sujin · Needs approval\",\"body\":\"Bash\",\"place\":null,\"at\":1}\n\n" +
+                    "id: 42\nevent: notice-clear\ndata: {\"id\":\"reminder:r1\"}\n\n"
             } else {
                 "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             }
@@ -91,7 +98,8 @@ class StreamWorkerTest {
         assertEquals("needs-approval", notices[0].kind)
         assertEquals("s-1", notices[0].sessionId)
         assertNull(lastEventIds[0])
-        assertEquals("41", lastEventIds[1])
+        assertEquals("42", lastEventIds[1])
+        assertEquals(listOf("reminder:r1"), clears.toList())
     }
 
     @Test

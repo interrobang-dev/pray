@@ -1,4 +1,4 @@
-/** 세션 알림의 Windows 토스트 XML (Electron Notification 의 toastXml). Electron 을 쓰지 않는 순수 함수 */
+/** Windows 토스트 XML (Electron Notification 의 toastXml). Electron 을 쓰지 않는 순수 함수 */
 
 export interface ToastContent {
   title: string
@@ -42,16 +42,58 @@ function text(content: string, placement?: string): string {
 export interface ToastOptions {
   /** true 면 `<audio silent="true"/>` 로 소리 없이 (알림 설정 sound false) */
   isSilent?: boolean
+  /** true 면 scenario="reminder": 사람이 누르거나 닫을 때까지 화면에 남는다. 버튼이 하나도 없으면 Windows 가 이 값을 무시한다 */
+  isReminder?: boolean
+  actions?: ToastActions
 }
 
-/** ToastGeneric 한 장: 제목 · 본문 · 작은 회색 줄 · 왼쪽 원 그림. 버튼·머리줄은 없고 누르면 launch 로 click 이 온다 */
+export interface ToastButton {
+  content: string
+  /**
+   * 누르면 앱으로 오는 글. `type=action` 이 들어 있어야 Electron 44 가 click 이 아니라 Notification.handleActivation 으로(userInputs 와 함께) 준다
+   * (windows_toast_notification.cc `ToastEventHandler::Invoke` → `HandleToastActivation`)
+   */
+  argument: string
+  /** 이 선택 칸 옆에 붙인다 */
+  inputId?: string
+}
+
+export interface ToastActions {
+  /** 선택 칸 (값은 userInputs[id] 로 온다) */
+  select?: { id: string; defaultId: string; choices: { id: string; content: string }[] }
+  buttons: ToastButton[]
+}
+
+function attributes(values: Record<string, string | undefined>): string {
+  return Object.entries(values)
+    .filter(([, value]) => value !== undefined)
+    .map(([name, value]) => ` ${name}="${escapeAttribute(value!)}"`)
+    .join('')
+}
+
+function actionsXml({ select, buttons }: ToastActions): string {
+  const parts = ['<actions>']
+  if (select) {
+    parts.push(`<input${attributes({ id: select.id, type: 'selection', defaultInput: select.defaultId })}>`)
+    for (const choice of select.choices) parts.push(`<selection${attributes({ id: choice.id, content: choice.content })}/>`)
+    parts.push('</input>')
+  }
+  for (const button of buttons) {
+    parts.push(`<action${attributes({ content: button.content, arguments: button.argument, activationType: 'foreground', 'hint-inputId': button.inputId })}/>`)
+  }
+  parts.push('</actions>')
+  return parts.join('')
+}
+
+/** ToastGeneric 한 장: 제목 · 본문 · 작은 회색 줄 · 왼쪽 원 그림. 머리줄은 없고 누르면 launch 로 click 이 온다. 버튼은 options.actions 가 있을 때만 (세션 알림에는 없다) */
 export function toastXml(content: ToastContent, options: ToastOptions = {}): string {
-  const parts = [`<toast launch="${escapeAttribute(TOAST_OPEN_ARGUMENT)}" activationType="foreground">`]
+  const parts = [`<toast launch="${escapeAttribute(TOAST_OPEN_ARGUMENT)}" activationType="foreground"${options.isReminder ? ' scenario="reminder"' : ''}>`]
   parts.push('<visual><binding template="ToastGeneric">', text(content.title))
   if (content.body) parts.push(text(content.body))
   if (content.attribution) parts.push(text(content.attribution, 'attribution'))
   if (content.iconUrl) parts.push(`<image placement="appLogoOverride" hint-crop="circle" src="${escapeAttribute(content.iconUrl)}"/>`)
   parts.push('</binding></visual>')
+  if (options.actions) parts.push(actionsXml(options.actions))
   if (options.isSilent) parts.push('<audio silent="true"/>')
   parts.push('</toast>')
   return parts.join('')

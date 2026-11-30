@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import {
   applyReminder,
+  cardArea,
   creatorLabel,
   formatDue,
   formatFiredDue,
+  reminderCards,
   reminderSections,
   remindersOf,
   removeReminder,
+  snoozeUntil,
   unacknowledgedCount,
 } from './reminders'
 import type { Reminder, Session, Team } from './types'
@@ -116,5 +119,60 @@ describe('creatorLabel', () => {
   it('세션을 못 찾으면 팀 이름, 팀도 없으면 역할만', () => {
     expect(creatorLabel({ kind: 'lead', teamId: 't1', partId: 'p1', sessionId: 'gone' }, [lead], [team])).toBe('[Part lead] Pray › Web')
     expect(creatorLabel({ kind: 'lead', teamId: 'gone', partId: null, sessionId: null }, [], [team])).toBe('[Lead]')
+  })
+})
+
+describe('snoozeUntil', () => {
+  it('10 min·1 hour 는 지금부터 그만큼 뒤', () => {
+    const now = local(2026, 11, 30, 14, 3) + 12_345
+    expect(Date.parse(snoozeUntil('10m', now))).toBe(now + 10 * 60_000)
+    expect(Date.parse(snoozeUntil('1h', now))).toBe(now + 60 * 60_000)
+  })
+  it('UTC ISO(Z 꼴)로 준다', () => {
+    expect(snoozeUntil('tomorrow', local(2026, 11, 12, 10, 0))).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/)
+  })
+  it('Tomorrow 는 이 기기 달력의 다음 날 09:00 (저녁·이른 아침 모두)', () => {
+    expect(Date.parse(snoozeUntil('tomorrow', local(2026, 11, 12, 23, 59)))).toBe(local(2026, 11, 13, 9, 0))
+    expect(Date.parse(snoozeUntil('tomorrow', local(2026, 11, 12, 8, 0)))).toBe(local(2026, 11, 13, 9, 0))
+  })
+  it('자정 직후는 그날이 아니라 다음 날 09:00', () => {
+    expect(Date.parse(snoozeUntil('tomorrow', local(2026, 11, 13, 0, 0)))).toBe(local(2026, 11, 14, 9, 0))
+    expect(Date.parse(snoozeUntil('tomorrow', local(2026, 11, 13, 0, 1)))).toBe(local(2026, 11, 14, 9, 0))
+  })
+  it('월말·윤일·연말을 넘긴다', () => {
+    expect(Date.parse(snoozeUntil('tomorrow', local(2026, 11, 30, 15, 0)))).toBe(local(2026, 12, 1, 9, 0))
+    expect(Date.parse(snoozeUntil('tomorrow', local(2028, 2, 28, 15, 0)))).toBe(local(2028, 2, 29, 9, 0))
+    expect(Date.parse(snoozeUntil('tomorrow', local(2026, 12, 31, 23, 30)))).toBe(local(2027, 1, 1, 9, 0))
+  })
+})
+
+describe('reminderCards', () => {
+  const fired = (n: number) => reminder(`f${n}`, { firedAt: `2026-11-12T0${n}:00:00.000Z` })
+  it('없으면 빈 목록', () => {
+    expect(reminderCards([reminder('up')])).toEqual({ cards: [], moreCount: 0 })
+  })
+  it('최근 울린 것부터 3개까지, 나머지는 개수', () => {
+    const { cards, moreCount } = reminderCards([fired(1), fired(5), reminder('up'), fired(2), fired(4), fired(3)])
+    expect(cards.map((card) => card.id)).toEqual(['f5', 'f4', 'f3'])
+    expect(moreCount).toBe(2)
+  })
+  it('딱 3개면 나머지 없음, 확인한 것은 뺀다', () => {
+    const acked = { ...fired(6), acknowledgedAt: '2026-11-12T07:00:00.000Z' }
+    const { cards, moreCount } = reminderCards([fired(1), acked, fired(2), fired(3)])
+    expect(cards.map((card) => card.id)).toEqual(['f3', 'f2', 'f1'])
+    expect(moreCount).toBe(0)
+  })
+})
+
+describe('cardArea', () => {
+  const viewport = { top: 0, right: 1600, bottom: 878, left: 300 }
+  it('머리들 중 맨 아래부터 바닥까지', () => {
+    expect(cardArea(viewport, [46, 90])).toEqual({ top: 90, right: 1600, bottom: 878, left: 300 })
+  })
+  it('머리가 없으면 그 칸 그대로', () => {
+    expect(cardArea(viewport, [])).toEqual(viewport)
+  })
+  it('머리가 칸보다 아래면 바닥을 넘지 않는다', () => {
+    expect(cardArea({ ...viewport, bottom: 60 }, [90]).top).toBe(60)
   })
 })

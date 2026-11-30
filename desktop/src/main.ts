@@ -57,14 +57,21 @@ import {
   type StatusBaseline,
 } from './notify'
 import {
-  newlyFiredReminders,
+  bundleActions,
+  dueRings,
+  isStillRinging,
+  parseReminderActivation,
+  reminderActions,
   reminderBundleLine,
   reminderBundleToast,
   reminderSession,
   reminderTarget,
   reminderToast,
+  snoozeUntil,
   type NotifyReminder,
+  type ReminderActivation,
   type ReminderOffice,
+  type RungMap,
 } from './reminderNotice'
 import {
   newlyFailedScheduled,
@@ -75,7 +82,7 @@ import {
   type NotifyScheduled,
 } from './scheduledNotice'
 import { DEFAULT_SYMBOL_COLORS, followTitleBarColor, titleBarOverlay } from './titleBar'
-import { toastXml, type ToastContent } from './toast'
+import { toastXml, type ToastActions, type ToastContent } from './toast'
 
 const SERVER_URL = 'http://127.0.0.1:4710'
 /** 저장소 실행(electron desktop)일 때의 저장소 폴더. 설치판에서는 쓰지 않는다 (__dirname 이 app.asar 안이다) */
@@ -103,10 +110,12 @@ let settings: { sourceDir: string | null } = { sourceDir: null }
  * 알림을 띄우기 직전·메뉴를 만들 때 매번 읽는다 (작은 파일)
  */
 let notificationsPath = ''
-/** 이 시각(트레이를 켠 때) 이후에 울린 알림(Reminders)만 Windows 알림으로 띄운다. 켜기 전에 울린 것은 화면 배지로 본다 */
-const REMINDER_NOTIFY_FROM = Date.now()
-/** 이미 알린(알림을 꺼 둬서 건너뛴 것 포함) 알림 ID. 폴링이 실패해도 그대로 둔다 */
-const notifiedReminderIds = new Set<string>()
+/** 알린(알림을 꺼 둬서 건너뛴 것 포함) 알림(Reminders)의 회차. 폴링이 실패해도 그대로 둔다. 켠 뒤 첫 폴링은 확인 전인 것을 모두 한 번 알린다 */
+let rungReminders: RungMap = new Map()
+/** 띄운 알림(Reminders) 토스트: 알림 ID → 토스트와 그때 firedAt. 확인·미루기·삭제되거나 다음 회차에 바꿔 띄울 때 닫는다 */
+const reminderToasts = new Map<string, { notification: Notification; firedAt: string }>()
+/** 띄운 묶음 토스트와 거기 든 알림 ID → firedAt. 하나도 안 남으면 닫는다 */
+let reminderBundle: { notification: Notification; items: Map<string, string> } | null = null
 /** 이 시각(트레이를 켠 때) 이후에 실패한 예약 보내기만 Windows 알림으로 띄운다. 켜기 전에 실패한 것은 화면 배지로 본다 */
 const SCHEDULED_NOTIFY_FROM = Date.now()
 /** 이미 알린(알림을 꺼 둬서 건너뛴 것 포함) 예약 보내기 ID. 폴링이 실패해도 그대로 둔다 */
@@ -437,24 +446,34 @@ async function sessionFace(session: NotifySession | undefined): Promise<{ key: s
   return look && face ? { key: faceFileKey(look), ...face } : null
 }
 
+/** 알림(Reminders)처럼 남는 토스트의 값 */
+interface StickyToast {
+  tag: string
+  actions: ToastActions
+  onCreate: (notification: Notification) => void
+}
+
 /**
  * toastXml 로 띄우고, XML 을 못 만들거나 failed 가 오면 평범한 title·body 알림으로 한 번 다시 띄운다.
  * 토스트(본문) 클릭은 click 이벤트다 (Electron 44 windows_toast_notification.cc).
- * 누르면 target 세션을 연다 — 함수면 누를 때 불러 정한다 (알림(Reminders)의 지금 리드). 없거나 null 이면 창만
+ * 누르면 target 세션을 연다 — 함수면 누를 때 불러 정한다 (알림(Reminders)의 지금 리드). 없거나 null 이면 창만.
+ * sticky 는 알림(Reminders)용: 누르거나 닫을 때까지 남고(scenario="reminder") 버튼이 있다. tag 가 같으면 Windows 가 앞 토스트를 바꾼다.
+ * 버튼 누름은 Notification.handleActivation 으로 온다. onCreate 는 띄우기 직전의 Notification 을 준다 (평범한 알림으로 다시 띄우면 또)
  */
-function showNotification(content: ToastContent, target?: string | (() => Promise<string | null>), isPlain = false): void {
+function showNotification(content: ToastContent, target?: string | (() => Promise<string | null>), sticky?: StickyToast, isPlain = false): void {
   const isSilent = !notificationSettings().sound
   let xml: string | null = null
   if (!isPlain) {
     try {
-      xml = toastXml(content, { isSilent })
+      xml = toastXml(content, { isSilent, isReminder: sticky !== undefined, actions: sticky?.actions })
     } catch (error) {
       console.warn(`알림 XML 을 못 만들어 평범한 알림으로 띄운다: ${String(error)}`)
     }
   }
+  const id = sticky?.tag
   const notification = xml
-    ? new Notification({ toastXml: xml })
-    : new Notification({ title: content.title, body: content.body, icon: nativeImage.createFromBuffer(trayIconPng(false)), silent: isSilent })
+    ? new Notification({ id, toastXml: xml })
+    : new Notification({ id, title: content.title, body: content.body, icon: nativeImage.createFromBuffer(trayIconPng(false)), silent: isSilent })
   shownNotifications.add(notification)
   const release = () => shownNotifications.delete(notification)
   notification.on('click', () => {
@@ -466,8 +485,9 @@ function showNotification(content: ToastContent, target?: string | (() => Promis
     release()
     if (!xml) return
     console.warn(`토스트 XML 알림이 실패해 평범한 알림으로 다시 띄운다: ${error}`)
-    showNotification(content, target, true)
+    showNotification(content, target, sticky, true)
   })
+  sticky?.onCreate(notification)
   notification.show()
   // Electron 은 알림을 띄울 때 시작 메뉴 Pray.lnk 를 인자 없이 만들 수 있다 — 바로 다시 고친다
   setTimeout(fixLaunchShortcuts, 3000)
@@ -508,26 +528,64 @@ async function notify(notices: SessionNotice[], sessions: NotifySession[]): Prom
   }
 }
 
+function closeToast(notification: Notification): void {
+  shownNotifications.delete(notification)
+  notification.close()
+}
+
+/** 그 알림의 떠 있는 토스트를 닫는다. 묶음에서는 빼기만 하고, 하나도 안 남으면 묶음도 닫는다 */
+function closeReminderToast(reminderId: string): void {
+  const shown = reminderToasts.get(reminderId)
+  if (shown) {
+    reminderToasts.delete(reminderId)
+    closeToast(shown.notification)
+  }
+  if (reminderBundle?.items.delete(reminderId) && reminderBundle.items.size === 0) {
+    closeToast(reminderBundle.notification)
+    reminderBundle = null
+  }
+}
+
+/** 확인·미루기·삭제된(화면·폰 등 다른 곳에서도) 알림의 토스트를 닫는다 */
+function closeStaleReminderToasts(reminders: NotifyReminder[]): void {
+  const shown = [...[...reminderToasts].map(([id, each]) => [id, each.firedAt] as const), ...(reminderBundle?.items ?? [])]
+  for (const [id, firedAt] of shown) if (!isStillRinging(reminders, id, firedAt)) closeReminderToast(id)
+}
+
 /**
- * 새로 울린 알림(Reminders)을 띄운다. 창이 앞에 있어도 띄운다 (화면에는 배지뿐이라). 많으면 한 장으로 묶고 누르면 창만 연다.
- * 하나짜리를 누르면 그때 /api/office 를 다시 받아 그 지휘 단위의 지금 리드를 연다 (Hand over 로 바뀌었을 수 있다)
+ * 울릴 알림(Reminders)을 띄운다 (첫 울림과 5분마다 다시). 창이 앞에 있어도 띄운다 (화면에는 배지뿐이라). 같은 알림의 앞 토스트는 닫고 바꿔 띄운다.
+ * 많으면 한 장으로 묶고 누르면(Open 버튼도) 창만 연다. 하나짜리를 누르면 그때 /api/office 를 다시 받아 그 지휘 단위의 지금 리드를 연다 (Hand over 로 바뀌었을 수 있다)
  */
 async function notifyReminders(reminders: NotifyReminder[], sessions: NotifySession[]): Promise<void> {
   if (reminders.length === 0 || !Notification.isSupported() || !isNoticeAllowed(notificationSettings(), 'reminders')) return
   if (reminders.length > MAX_SEPARATE_NOTICES) {
     const lines = reminders.map((reminder) => reminderBundleLine(reminder, sessions))
-    showNotification(reminderBundleToast(lines, noticeIconUrl('reminder')))
+    for (const reminder of reminders) closeReminderToast(reminder.id)
+    if (reminderBundle) closeToast(reminderBundle.notification)
+    const items = new Map(reminders.map((reminder) => [reminder.id, reminder.firedAt ?? '']))
+    showNotification(reminderBundleToast(lines, noticeIconUrl('reminder')), undefined, {
+      tag: 'reminder-bundle',
+      actions: bundleActions(),
+      onCreate: (notification) => {
+        reminderBundle = { notification, items }
+      },
+    })
     return
   }
   const office = await fetchOffice()
   for (const reminder of reminders) {
     const face = await sessionFace(reminderSession(reminder, sessions))
     const target = async () => reminderTarget(reminder, await fetchOffice())
-    showNotification(reminderToast(reminder, sessions, office, noticeIconUrl('reminder', face)), target)
+    closeReminderToast(reminder.id)
+    showNotification(reminderToast(reminder, sessions, office, noticeIconUrl('reminder', face)), target, {
+      tag: `reminder-${reminder.id}`,
+      actions: reminderActions(reminder.id),
+      onCreate: (notification) => reminderToasts.set(reminder.id, { notification, firedAt: reminder.firedAt ?? '' }),
+    })
   }
 }
 
-/** 알림 목록을 받아 새로 울린 것을 고른다. 고른 것은 바로 알린 것으로 적는다 (알림(전체·reminders)을 꺼 뒀으면 띄우지 않고 적기만 — 다시 켤 때 몰아서 안 뜨게) */
+/** 알림 목록을 받아 울릴 것을 고른다. 고른 회차는 바로 알린 것으로 적는다 (알림(전체·reminders)을 꺼 뒀으면 띄우지 않고 적기만 — 다시 켤 때 몰아서 안 뜨게) */
 async function pollReminders(sessions: NotifySession[]): Promise<void> {
   let reminders: NotifyReminder[]
   try {
@@ -537,9 +595,37 @@ async function pollReminders(sessions: NotifySession[]): Promise<void> {
   } catch {
     return
   }
-  const fired = newlyFiredReminders(notifiedReminderIds, REMINDER_NOTIFY_FROM, reminders)
-  for (const reminder of fired) notifiedReminderIds.add(reminder.id)
-  await notifyReminders(fired, sessions)
+  closeStaleReminderToasts(reminders)
+  const { due, rung } = dueRings(rungReminders, reminders, Date.now())
+  rungReminders = rung
+  await notifyReminders(due, sessions)
+}
+
+const REMINDER_ANSWER_TIMEOUT_MS = 10_000
+
+/** 토스트 버튼 Done·Snooze 를 서버에 보낸다. 실패하면 로그만 — 확인 전이라 다음 회차(5분 안)에 다시 울린다 */
+async function answerReminder(activation: Exclude<ReminderActivation, { kind: 'open' }>): Promise<void> {
+  const body = activation.kind === 'done' ? { isAcknowledged: true } : { snoozeUntil: snoozeUntil(activation.choice, new Date()) }
+  try {
+    const response = await fetch(`${SERVER_URL}/api/reminders/${encodeURIComponent(activation.reminderId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(REMINDER_ANSWER_TIMEOUT_MS),
+    })
+    if (!response.ok) throw new Error(`HTTP ${response.status} ${await response.text()}`)
+    closeReminderToast(activation.reminderId)
+  } catch (error) {
+    console.warn(`알림 ${activation.reminderId} ${activation.kind} 실패 (다음 회차에 다시 울린다): ${String(error)}`)
+  }
+}
+
+/** 토스트 버튼. Notification 객체의 action 이벤트 대신 이것을 쓴다 — 객체가 없어진(알림 센터에 남은·트레이를 다시 켠 뒤) 토스트에서도 온다 */
+function handleToastActivation(details: Electron.ActivationArguments): void {
+  const activation = parseReminderActivation(details.arguments, details.userInputs)
+  if (!activation) return
+  if (activation.kind === 'open') void showWindow()
+  else void answerReminder(activation)
 }
 
 /**
@@ -900,6 +986,9 @@ if (!app.requestSingleInstanceLock()) {
   })
   app.on('before-quit', () => {
     isQuitting = true
+    // 남는 토스트라 닫지 않으면 트레이가 없는데 버튼이 남는다 (다시 켜면 확인 전인 것은 다시 울린다)
+    for (const { notification } of reminderToasts.values()) closeToast(notification)
+    if (reminderBundle) closeToast(reminderBundle.notification)
   })
 
   void app.whenReady().then(async () => {
@@ -937,6 +1026,7 @@ if (!app.requestSingleInstanceLock()) {
     }
     children.host.start()
     children.server.start()
+    Notification.handleActivation(handleToastActivation)
     refreshTray()
     setInterval(() => void pollStatus(), 5000)
     setupUpdater()

@@ -1,3 +1,4 @@
+import { addDays, dateOf, toIso } from './dateTimePick'
 import { nameOf } from './sessionPosition'
 import type { Office, Reminder, ReminderCreator, Session, Team } from './types'
 
@@ -19,6 +20,42 @@ export function reminderSections(reminders: readonly Reminder[]): { fired: Remin
   const fired = reminders.filter(isUnacknowledgedFired).sort((a, b) => timeOf(b.firedAt) - timeOf(a.firedAt))
   const upcoming = reminders.filter((reminder) => reminder.firedAt === null).sort((a, b) => timeOf(a.at) - timeOf(b.at))
   return { fired, upcoming }
+}
+
+/** 화면 위 알림 카드로 따로 쌓는 수. 나머지는 "+N more" */
+const MAX_REMINDER_CARDS = 3
+
+/** 알림 카드로 보일 것: 울렸고 확인 전을 최근 울린 것부터 3개(MAX_REMINDER_CARDS), 나머지는 개수만 */
+export function reminderCards(reminders: readonly Reminder[]): { cards: Reminder[]; moreCount: number } {
+  const { fired } = reminderSections(reminders)
+  return { cards: fired.slice(0, MAX_REMINDER_CARDS), moreCount: Math.max(0, fired.length - MAX_REMINDER_CARDS) }
+}
+
+export type SnoozeKind = '10m' | '1h' | 'tomorrow'
+
+export const SNOOZE_CHOICES: readonly { kind: SnoozeKind; label: string }[] = [
+  { kind: '10m', label: '10 min' },
+  { kind: '1h', label: '1 hour' },
+  { kind: 'tomorrow', label: 'Tomorrow 9:00' },
+]
+
+/** 미룬 알림이 다시 울릴 시각 (서버에 보낼 UTC ISO). Tomorrow 는 이 기기 달력의 다음 날 09:00 — 자정 직후에도 그날이 아니라 다음 날이다 */
+export function snoozeUntil(kind: SnoozeKind, now: number): string {
+  if (kind === 'tomorrow') return toIso(addDays(dateOf(now), 1), 9 * 60)
+  return new Date(now + (kind === '10m' ? 10 : 60) * 60_000).toISOString()
+}
+
+/** 화면 좌표의 칸 */
+export interface CardArea {
+  top: number
+  right: number
+  bottom: number
+  left: number
+}
+
+/** 알림 카드를 놓을 자리: 칸에서 머리·막대들(아래 끝 좌표)이 차지한 위쪽을 뺀 것 */
+export function cardArea(region: CardArea, headBottoms: readonly number[]): CardArea {
+  return { ...region, top: Math.min(region.bottom, Math.max(region.top, ...headBottoms)) }
 }
 
 /** 툴바 배지 개수: 울렸고 확인 전인 것만 (예정은 세지 않는다) */

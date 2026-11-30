@@ -183,6 +183,10 @@ class NotifyService : Service(), StreamWorker.Listener {
         post(id, notification)
     }
 
+    override fun onClear(machine: Machine, noticeId: String) {
+        NotificationManagerCompat.from(this).cancel(NoticeText.noticeSlotId(machine.name, noticeId))
+    }
+
     private fun publishStates() {
         AppState.streamStates = HashMap(states)
         AppState.onStreamStatesChanged?.invoke()

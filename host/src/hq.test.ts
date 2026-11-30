@@ -61,6 +61,8 @@ import {
   fireDueReminders,
   listReminders,
   removeReminder,
+  snoozeReminder,
+  ReminderAcknowledgedError,
   ReminderNotFiredError,
   ReminderNotFoundError,
   acknowledgeScheduledMessage,
@@ -737,6 +739,26 @@ describe('reminders', () => {
     writeFileSync(hqPath, before.replace('"가"', '"가" '))
     fireDueReminders(now)
     expect(readFileSync(hqPath, 'utf8')).toBe(before.replace('"가"', '"가" '))
+  })
+
+  it('snoozes a fired reminder back to upcoming and fires it again', () => {
+    const lead = { kind: 'lead' as const, teamId: 't1', partId: 'p1', sessionId: 's1' }
+    const a = addReminder('가', now.toISOString(), lead, now)
+    const until = later(700_000).toISOString()
+    expect(() => snoozeReminder('nope', until)).toThrow(ReminderNotFoundError)
+    expect(() => snoozeReminder(a.id, until)).toThrow(ReminderNotFiredError)
+    fireDueReminders(later(100_000))
+    expect(listReminders()[0].isLate).toBe(true)
+    const snoozed = snoozeReminder(a.id, until)
+    expect(snoozed).toEqual({ id: a.id, text: '가', at: until, createdAt: a.createdAt, createdBy: lead, firedAt: null, acknowledgedAt: null })
+    expect('isLate' in listReminders()[0]).toBe(false)
+    expect(() => snoozeReminder(a.id, until)).toThrow(ReminderNotFiredError)
+    expect(fireDueReminders(later(699_999)).fired).toEqual([])
+    expect(fireDueReminders(later(700_000)).fired).toMatchObject([{ id: a.id, firedAt: until, isLate: false }])
+    acknowledgeReminder(a.id, true, later(700_001))
+    expect(() => snoozeReminder(a.id, until)).toThrow(ReminderAcknowledgedError)
+    acknowledgeReminder(a.id, false)
+    expect(snoozeReminder(a.id, later(900_000).toISOString()).firedAt).toBeNull()
   })
 
   it('keeps keys it does not know when writing reminders', () => {

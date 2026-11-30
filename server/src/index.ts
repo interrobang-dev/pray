@@ -65,6 +65,8 @@ import {
   fireDueReminders,
   listReminders,
   removeReminder,
+  snoozeReminder,
+  ReminderAcknowledgedError,
   ReminderNotFiredError,
   ReminderNotFoundError,
   acknowledgeScheduledMessage,
@@ -3433,7 +3435,7 @@ addTodoRoutes('/api/team/:teamId/todos', (req) => teamScope(req.params.teamId as
 /** 팀과 무관한 내 할 일 (화면 All TODOs 의 "My desk"). hq.json 최상위 todos */
 addTodoRoutes('/api/todos', () => DESK_SCOPE)
 
-// ---------- 알림 (hq.json 최상위 reminders. 한 번 울리고 사람에게만 알린다 — 규칙은 @pray/host/reminder) ----------
+// ---------- 알림 (hq.json 최상위 reminders. 울리면 확인하거나 미룰 때까지 사람에게만 알린다 — 규칙은 @pray/host/reminder) ----------
 
 const REMINDER_AT_MESSAGES = {
   format: 'Time must be a date and time like 2026-11-12T15:30 (this PC time) or an ISO time with Z or an offset',
@@ -3485,15 +3487,27 @@ app.post('/api/team/:teamId/reminders', (req, res) => {
   broadcastOffice()
 })
 
-/** 확인·확인 취소. 아직 울리지 않은 것은 409 (지우기는 DELETE) */
+/** 확인·확인 취소 `{ isAcknowledged }` 또는 미루기 `{ snoozeUntil }` (하나만). 아직 울리지 않은 것은 409 (지우기는 DELETE), 미루기는 이미 확인한 것도 409 */
 app.patch('/api/reminders/:reminderId', (req, res) => {
-  const { isAcknowledged } = (req.body ?? {}) as { isAcknowledged?: unknown }
-  if (typeof isAcknowledged !== 'boolean') {
+  const { isAcknowledged, snoozeUntil } = (req.body ?? {}) as { isAcknowledged?: unknown; snoozeUntil?: unknown }
+  if ((isAcknowledged === undefined) === (snoozeUntil === undefined)) {
+    res.status(400).json({ message: 'Send either isAcknowledged or snoozeUntil' })
+    return
+  }
+  let until: string | null = null
+  if (snoozeUntil !== undefined) {
+    const parsed = parseReminderAt(snoozeUntil, new Date())
+    if ('error' in parsed) {
+      res.status(400).json({ message: REMINDER_AT_MESSAGES[parsed.error] })
+      return
+    }
+    until = parsed.at
+  } else if (typeof isAcknowledged !== 'boolean') {
     res.status(400).json({ message: 'isAcknowledged must be true or false' })
     return
   }
   try {
-    res.json({ reminder: acknowledgeReminder(req.params.reminderId, isAcknowledged) })
+    res.json({ reminder: until === null ? acknowledgeReminder(req.params.reminderId, isAcknowledged === true) : snoozeReminder(req.params.reminderId, until) })
   } catch (error) {
     if (error instanceof ReminderNotFoundError) {
       res.status(404).json({ message: 'Reminder not found' })
@@ -3503,9 +3517,14 @@ app.patch('/api/reminders/:reminderId', (req, res) => {
       res.status(409).json({ message: "This reminder hasn't fired yet" })
       return
     }
+    if (error instanceof ReminderAcknowledgedError) {
+      res.status(409).json({ message: 'This reminder is already done' })
+      return
+    }
     throw error
   }
   broadcastOffice()
+  syncReminderNotices()
 })
 
 /** 울렸든 아니든 지운다 */
@@ -3521,7 +3540,17 @@ app.delete('/api/reminders/:reminderId', (req, res) => {
   }
   res.json({})
   broadcastOffice()
+  syncReminderNotices()
 })
+
+/** 알림 스트림(폰)에 지금 알림 목록을 넘긴다: 새 회차를 알리고, 확인·미루기·삭제된 것을 걷는다. 던지지 않는다 (hq 를 못 읽으면 다음 30초 회차에) */
+function syncReminderNotices(): void {
+  try {
+    void noticeStream.syncReminders(listReminders())
+  } catch {
+    // 다음 회차에
+  }
+}
 
 /** 알림 울리기 간격. 화면 입력이 분 단위라 30초면 충분하고 hq.json 읽기를 줄인다 */
 const REMINDER_TICK_MS = 30_000
@@ -3530,6 +3559,7 @@ let isReminderTickFailing = false
 
 /**
  * 시각이 된 알림을 울리고(firedAt) 확인한 지 7일 지난 것을 지운다. 울린 것이 있으면 화면에 office 를 다시 보낸다 (트레이는 /api/reminders 를 폴링한다).
+ * 5분마다 다시 울리기는 저장 없이 firedAt 으로 센다 — 폰은 여기서(syncReminderNotices), 트레이는 자기 폴링에서.
  * 요청 처리 밖(시작·주기)에서 불리므로 던지지 않는다 — hq.json 을 못 읽으면 그 회차만 건너뛴다
  */
 function fireReminders(): void {
@@ -3540,7 +3570,7 @@ function fireReminders(): void {
     for (const reminder of fired) console.log(`알림 ${reminder.id} 울림${reminder.isLate ? ' (늦음)' : ''} (예정 ${reminder.at})`)
     if (prunedCount > 0) console.log(`확인한 지 보관 기간이 지난 알림 ${prunedCount}개를 지움`)
     if (fired.length > 0) broadcastOffice()
-    if (fired.length > 0) void noticeStream.publishReminders(fired)
+    syncReminderNotices()
   } catch (error) {
     if (!isReminderTickFailing) console.error(`알림 울리기 실패 (${REMINDER_TICK_MS / 1000}초 뒤 다시): ${error}`)
     isReminderTickFailing = true

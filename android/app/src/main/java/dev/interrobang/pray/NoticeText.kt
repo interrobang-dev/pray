@@ -45,10 +45,21 @@ object NoticeText {
         return "${machine.url}/#session=$encoded"
     }
 
-    /** 알림 ID: 같은 PC·같은 세션은 한 칸을 바꿔 쓴다 (승인 대기 뒤 Done 이 오면 Done 만 남게). 세션 없는 알림은 그 알림마다. 상시 알림 ID 는 피한다 */
+    /**
+     * 알림 ID: 같은 PC·같은 세션은 한 칸을 바꿔 쓴다 (승인 대기 뒤 Done 이 오면 Done 만 남게). 세션 없는 알림은 그 알림마다.
+     * reminder 는 세션이 있어도 data.id(알림마다 고정) 칸을 쓴다 — 다시 울리면 바뀌고, 그 세션의 Done 과 서로 덮지 않는다
+     */
     fun notificationId(machineName: String, notice: Notice): Int {
-        val key = machineName + "|" + (notice.sessionId ?: "notice:${notice.id}")
-        val id = key.hashCode()
+        if (notice.kind == "reminder" || notice.sessionId == null) return noticeSlotId(machineName, notice.id)
+        return slotId(machineName, notice.sessionId)
+    }
+
+    /** data.id 로 정하는 칸. `notice-clear` 가 걷을 때도 쓴다 */
+    fun noticeSlotId(machineName: String, noticeId: String): Int = slotId(machineName, "notice:$noticeId")
+
+    /** 상시 알림 ID 는 피한다 */
+    private fun slotId(machineName: String, key: String): Int {
+        val id = "$machineName|$key".hashCode()
         return if (id == ONGOING_NOTIFICATION_ID) id + 1 else id
     }
 
