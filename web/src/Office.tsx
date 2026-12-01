@@ -2639,7 +2639,7 @@ export function Office(props: Props) {
     }
   }, [])
 
-  // 세션 목록 SSE 는 몇 초마다 새 배열을 준다. 그리는 값이 그대로면(장면 키) 다시 그리지 않는다
+  // 세션 목록 SSE 는 바뀔 때마다 새 배열을 준다. 그리는 값이 그대로면(장면 키) 다시 그리지 않는다
   useEffect(() => {
     requestRedrawRef.current()
   }, [office, sessions, selectedId])

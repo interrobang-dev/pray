@@ -564,7 +564,8 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
     }
   }, [sessionForm])
 
-  // 다시 출근을 기다리던 세션이 근무로 바뀌었거나, 다시 퇴근했거나(퇴근 시각이 바뀜), 목록에서 빠지면 기다림을 끝낸다
+  // 다시 출근을 기다리던 세션이 근무로 바뀌었거나, 다시 퇴근했거나(퇴근 시각이 바뀜), 목록에서 빠지면 기다림을 끝낸다.
+  // 기다림을 넣을 때도 본다 — 세션 목록은 바뀔 때만 와서, 근무로 바뀐 목록이 응답보다 먼저 왔으면 다음 목록이 오지 않을 수 있다
   useEffect(() => {
     setReturningSessions((prev) => {
       const ids = Object.keys(prev).filter((id) => {
@@ -573,14 +574,14 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
       })
       return ids.length === Object.keys(prev).length ? prev : Object.fromEntries(ids.map((id) => [id, prev[id]]))
     })
-  }, [snapshot])
+  }, [snapshot, returningSessions])
 
   const handleQueuedChange = useCallback(
     (sessionId: string, hasQueuedMessage: boolean) => setQueuedSessionId((previous) => (hasQueuedMessage ? sessionId : previous === sessionId ? null : previous)),
     [],
   )
   const { restartingIds, beginRestart } = useRestartingSessions()
-  // 대화 탭에 넘기는 세션 이름·역할. 세션 목록 SSE 는 몇 초마다 새 배열을 주므로 글로 비교해 내용이 바뀔 때만 새 객체를 만든다
+  // 대화 탭에 넘기는 세션 이름·역할. 세션 목록 SSE 는 바뀔 때마다 새 배열을 주므로 글로 비교해 내용이 바뀔 때만 새 객체를 만든다
   // (새 객체면 대화 탭이 지시·보고 줄을 모두 다시 만든다)
   const sessionNamesJson = JSON.stringify(snapshot.sessions.map((s) => [s.id, displayName(s)]))
   const sessionPositionsJson = JSON.stringify(snapshot.sessions.map((s) => [s.id, positionOf(s)]))
@@ -1949,7 +1950,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
           {isPresent && session.status === 'needs-approval' && <span className="badge needs-approval">{statusLabel[session.status]}</span>}
           {attendance === 'break' && <span className="badge">Break</span>}
           {/* 시각(퇴근은 이유 · 시각)과 ⋯ 는 한 칸에 겹쳐 있어 줄 폭이 안 바뀐다. 마우스를 올리면 시각이 숨고 ⋯ 가 보인다 */}
-          <span className="session-tail">
+          <SessionTail menuItems={!isNarrow && !isTouch ? sessionMenuItems(session) : null}>
             {offDuty ? (
               <span className={offDuty.isError ? 'off-duty-reason error' : 'off-duty-reason'} title={offDuty.title}>
                 {offDuty.text}
@@ -1959,12 +1960,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
                 {elapsed.text}
               </span>
             )}
-            {!isNarrow && !isTouch && (
-              <span className="session-more" onClick={(event) => event.stopPropagation()}>
-                <MoreMenu items={sessionMenuItems(session)} />
-              </span>
-            )}
-          </span>
+          </SessionTail>
         </div>
         {hasCwd && <div className="cwd">{session.cwd}</div>}
       </div>
@@ -2723,10 +2719,31 @@ function OffDutyBar({
 /** 드롭다운 항목. 'separator' 는 구분선, isDisabled 는 흐리게 두고 누를 수 없다 (이유는 title) */
 type MenuItem = { label: string; onClick: () => void; isDisabled?: boolean; title?: string } | 'separator'
 
-/** "⋯" 버튼 + 작은 드롭다운. 바깥 클릭·Esc 로 닫힌다 */
-function MoreMenu({ items }: { items: MenuItem[] }) {
+/** 세션 줄 오른쪽 끝: 시각(children)과 ⋯ 메뉴(menuItems, null 이면 없음)를 한 칸에 겹친다. 메뉴가 열려 있으면 is-menu-open (style.css) */
+function SessionTail({ menuItems, children }: { menuItems: MenuItem[] | null; children: ReactNode }) {
+  const [isMenuOpen, setIsMenuOpen] = useState(false)
+  return (
+    <span className={isMenuOpen ? 'session-tail is-menu-open' : 'session-tail'}>
+      {children}
+      {menuItems && (
+        <span className="session-more" onClick={(event) => event.stopPropagation()}>
+          <MoreMenu items={menuItems} onOpenChange={setIsMenuOpen} />
+        </span>
+      )}
+    </span>
+  )
+}
+
+/** "⋯" 버튼 + 작은 드롭다운. 바깥 클릭·Esc 로 닫힌다. 열고 닫히면 onOpenChange (열린 채 사라져도 닫힘으로 알린다) */
+function MoreMenu({ items, onOpenChange }: { items: MenuItem[]; onOpenChange?: (isOpen: boolean) => void }) {
   const [isOpen, setIsOpen] = useState(false)
   const rootRef = useRef<HTMLSpanElement>(null)
+
+  useLayoutEffect(() => {
+    if (!isOpen || !onOpenChange) return
+    onOpenChange(true)
+    return () => onOpenChange(false)
+  }, [isOpen, onOpenChange])
 
   useEffect(() => {
     if (!isOpen) return

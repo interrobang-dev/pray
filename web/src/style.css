@@ -2135,9 +2135,9 @@ li.group.drop-after::after {
 }
 .status-dot.working {
   background: var(--ring-working);
-  animation: dot-breathe 1.6s ease-in-out infinite;
+  animation: dot-breathe 1.6s steps(8) infinite;
 }
-/* 작업 중 점의 숨쉬기. opacity 만 바꿔 줄 높이가 흔들리지 않는다 */
+/* 작업 중 점의 숨쉬기. opacity 만 바꿔 줄 높이가 흔들리지 않는다. steps(8) = 반 주기를 8단계(초당 10번)로 — 매 프레임 바꾸면 작업 중인 동안 GPU·렌더러를 한 코어의 약 10% 쓴다 */
 @keyframes dot-breathe {
   50% {
     opacity: 0.35;
@@ -2177,7 +2177,8 @@ li.group.drop-after::after {
   color: var(--muted);
 }
 /* 시각(퇴근은 이유 · 시각)과 ⋯ 를 한 칸에 겹친다: 칸 폭은 둘 중 넓은 쪽이라 마우스를 올려도 줄 폭·제목 말줄임이 안 바뀐다.
-   ⋯ 는 마우스 기기에서만 렌더된다 (App.tsx). 메뉴가 열려 있는 동안은 마우스가 벗어나도 ⋯ 를 보인다 */
+   ⋯ 는 마우스 기기에서만 렌더된다 (App.tsx). 메뉴가 열려 있는 동안은 마우스가 벗어나도 ⋯ 를 보인다.
+   열림은 :has(.menu.open) 이 아니라 SessionTail 이 붙이는 is-menu-open 으로 본다 — :has 면 대화 입력칸에 글자를 칠 때마다 스타일 재계산이 커진다 (폰 4배 느림 흉내에서 글자당 약 50ms) */
 .session-tail {
   display: inline-grid;
   justify-items: end;
@@ -2202,11 +2203,11 @@ li.group.drop-after::after {
   color: var(--text);
 }
 .session:hover .session-more,
-.session:has(.menu.open) .session-more {
+.session-tail.is-menu-open > .session-more {
   opacity: 1;
 }
 .session:hover .session-tail > :not(.session-more),
-.session:has(.menu.open) .session-tail > :not(.session-more) {
+.session-tail.is-menu-open > :not(.session-more) {
   visibility: hidden;
 }
 .session .time {
@@ -2261,7 +2262,7 @@ li.group.drop-after::after {
 }
 :is(.session, .home-row, .needs-you-row, .search-row) .avatar.working::after {
   border-color: var(--ring-working);
-  animation: dot-breathe 1.6s ease-in-out infinite;
+  animation: dot-breathe 1.6s steps(8) infinite;
 }
 :is(.session, .home-row, .needs-you-row, .search-row) .avatar.needs-approval::after {
   border-color: var(--ring-needs-approval);

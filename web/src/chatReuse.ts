@@ -38,7 +38,7 @@ export function reuseMessages(previous: ChatMessage[], next: ChatMessage[]): Cha
   let isChanged = previous.length !== next.length
   const merged = next.map((message, index) => {
     const old = byId.get(message.id)
-    if (old && isSameMessage(old, message)) {
+    if (old && (old === message || isSameMessage(old, message))) {
       if (previous[index] !== old) isChanged = true
       return old
     }

@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useMemo, useRef, type CSSProperties } from 'react'
-import hljs from 'highlight.js/lib/common'
+import hljs from './highlight'
 import { CodeFindBar } from './CodeFindBar'
 import { codeLinesHtml, normalizeText, plainLines, splitHighlightedLines } from './codeLines'
 import type { LineRange } from './codeSelection'

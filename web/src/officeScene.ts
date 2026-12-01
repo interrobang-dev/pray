@@ -3,7 +3,7 @@ import { nameOf } from './sessionPosition'
 import { attendanceOf, type Office, type Session } from './types'
 
 /**
- * 사무실 캔버스(Office.tsx redraw)가 세션에서 읽는 값만 뽑은 것 (순수). 세션 목록 SSE 는 몇 초마다 새 배열을 주지만
+ * 사무실 캔버스(Office.tsx redraw)가 세션에서 읽는 값만 뽑은 것 (순수). 세션 목록 SSE 는 바뀔 때마다 새 배열을 주지만
  * 그리기에 안 쓰는 값(lastAt·문맥 크기·shells·마지막 말·승인 도구 등 — 마지막 말·도구는 HTML 자리 카드가 props 로 바로 그린다)만 바뀌면 같다.
  * 시간이 흘러 바뀌는 곳(책상·라운지·라운지 졸기, 거리 장소, 시간대)은 여기 없다 — Office.tsx 가 seatPlaceKey·streetPlaceKey·시간대를 붙인다
  */
