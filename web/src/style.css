@@ -3072,6 +3072,34 @@ li.group.drop-after::after {
   font-family: inherit;
   color: var(--text);
 }
+/* 첫 JS 에서 떼어 낸 조각(lazyPart.tsx)을 받는 동안: 0.3s 안에 받으면 안 보이게 늦게 나타난다 */
+.part-loading {
+  margin: 0;
+  opacity: 0;
+  animation: office-loading-in 0.15s ease-out 0.3s forwards;
+}
+/* 조각을 못 받았을 때: 그 자리에만 안내와 버튼 */
+.part-failed {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 16px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: calc(13px * var(--font-scale));
+  text-align: center;
+}
+.part-failed p {
+  margin: 0;
+}
+.part-failed > div {
+  display: flex;
+  gap: 8px;
+}
 /* 터미널 탭은 테마와 관계없이 어두우므로 스크롤바 손잡이도 늘 다크 값 */
 /* 바깥 틀: 패널 바탕 위 둥근 검은 카드. 바탕은 xterm 기본 바탕(#000)과 같게 해 안쪽 여백이 테두리처럼 보이지 않게 한다 */
 .terminal {
@@ -10307,7 +10335,11 @@ button.machine-row:hover:not(:disabled) {
     flex-shrink: 0;
     gap: 2px;
     padding: 0 4px 4px;
+    min-height: 40px; /* 터미널 조각을 받는 동안(버튼 없음)에도 같은 높이 */
     overflow-x: auto;
+  }
+  .part-failed button {
+    min-height: 40px;
   }
   .terminal-keys button {
     flex: 1 0 auto;

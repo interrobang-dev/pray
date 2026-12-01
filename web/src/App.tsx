@@ -12,8 +12,8 @@ import {
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { Terminal } from './Terminal'
-import { FilesTab } from './FilesTab'
+import { lazyPart, PartLoading, preloadWhenIdle } from './lazyPart'
+import { loadCodeHighlight } from './codeHighlight'
 import { Chat, type Jump, type JumpTarget } from './Chat'
 import type { RowView } from './chatWindow'
 import { addToComposerDraft } from './composerDraft'
@@ -23,7 +23,7 @@ import { useSwipeBack } from './useSwipeBack'
 import { PANEL_STATE, isPanelState, panelHistoryStep, shouldClosePanelOnPop } from './panelHistory'
 import { parseCollapsedGroupIds, statusSummary, summaryLabel, toggleCollapsedGroup, type StatusCount } from './listCollapse'
 import { isBtwShortcut } from './composerText'
-import { Office, type OfficeFocus } from './Office'
+import type { OfficeFocus } from './Office'
 import { layoutOffice, spotForNewGroup, spotForNewTeam } from './officeLayout'
 import { UsagePanel } from './UsagePanel'
 import { MachineSwitcher, openMachine, useMachines } from './MachineSwitcher'
@@ -130,6 +130,43 @@ function readRestoreSessionId(): string | null {
   if (!shouldRestoreLastSession(window.location.hash, navigation?.type)) return null
   return readStored(LAST_SESSION_KEY)
 }
+
+// 첫 JS 에서 떼어 낸 조각 (lazyPart.tsx). 정적으로 import 하면 다시 첫 JS 에 들어간다
+const Office = lazyPart(() => import('./Office').then((module) => module.Office), {
+  name: 'the office',
+  // Office.tsx 의 첫 로딩 표시와 같은 모양이라 이어져 보인다
+  placeholder: (
+    <div className="office">
+      <div className="office-loading" role="status">
+        <span className="reconnect-spinner" aria-hidden="true" />
+        Loading office
+      </div>
+    </div>
+  ),
+  failedClassName: 'office',
+})
+const Terminal = lazyPart(() => import('./Terminal').then((module) => module.Terminal), {
+  name: 'the terminal',
+  placeholder: (
+    <>
+      <div className="terminal">
+        <PartLoading />
+      </div>
+      <div className="terminal-keys" />
+    </>
+  ),
+})
+const FilesTab = lazyPart(() => import('./FilesTab').then((module) => module.FilesTab), {
+  name: 'Files',
+  placeholder: (
+    <div className="ws">
+      <PartLoading />
+    </div>
+  ),
+})
+// 첫 화면에 바로 쓸 조각은 인증 응답을 기다리지 않고 받기 시작한다: 사무실이 보이는 화면, 세션을 바로 열 화면(새로고침·알림 링크)의 코드 강조
+if (!window.matchMedia(NARROW_QUERY).matches && !readIsOfficeHidden()) void Office.preload()
+if (sessionIdFromHash(window.location.hash) !== null || readRestoreSessionId() !== null) void loadCodeHighlight()
 
 /** 저장된 값. 읽지 못하면(저장소가 막힌 브라우저 등) null — 기본값으로 본다 */
 function readStored(key: string): string | null {
@@ -407,6 +444,13 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
       isCurrent = false
     }
   }, [])
+
+  // 첫 목록이 그려진 뒤 한가할 때 나머지 조각을 미리 받는다 (탭을 처음 여는 기다림과 웹 업데이트 뒤 못 받는 일을 줄인다). 사무실은 보일 때만 받는다
+  const isListLoaded = snapshot.sessions.length > 0
+  useEffect(() => {
+    if (!isListLoaded) return
+    return preloadWhenIdle([loadCodeHighlight, FilesTab.preload, Terminal.preload])
+  }, [isListLoaded])
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000)

@@ -1,7 +1,6 @@
 import { useEffect, useRef, type SyntheticEvent } from 'react'
 import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
-import '@xterm/xterm/css/xterm.css'
 import { TERMINAL_KEYS, terminalKeyData, type TerminalKeyId } from './terminalKeys'
 
 interface Props {

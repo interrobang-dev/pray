@@ -1,20 +1,18 @@
 import { createContext, memo, useContext, type MouseEvent, type ReactNode } from 'react'
 import Markdown, { defaultUrlTransform, type Components, type Options, type UrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import rehypeHighlight from 'rehype-highlight'
 import { ChatImage, MarkdownSource } from './ChatImage'
 import { ChatLink } from './ChatLink'
 import { ChatInlineCode, ChatPathSpan, IsPlainInlineCode } from './ChatPath'
 import { CopyButton } from './CopyButton'
+import { useCodeHighlight } from './codeHighlight'
 import { codeBlockText, type HastNode } from './codeText'
 import { docLinkKind, headingSlug } from './markdownDoc'
 import { rehypeHighlightTokens } from './markdownHighlight'
 
 const REMARK_PLUGINS: Options['remarkPlugins'] = [remarkGfm]
-// 언어가 표시된 코드 블록만 칠한다. 자동 추측(detect)은 엉뚱한 언어로 칠하기 쉬워 끈다
-const REHYPE_PLUGINS: Options['rehypePlugins'] = [[rehypeHighlight, { detect: false }]]
 // 대화에서만: 일반 글의 숫자·파일 경로를 span 으로 나눈다 (Chat 탭 Colors 의 Numbers·Paths 스위치는 CSS 가 색을 끄고 켠다 — 플러그인을 끄면 memo 된 모든 말풍선을 다시 파싱해서)
-const REHYPE_CHAT_PLUGINS: Options['rehypePlugins'] = [[rehypeHighlight, { detect: false }], rehypeHighlightTokens]
+const REHYPE_CHAT_PLUGINS: Options['rehypePlugins'] = [rehypeHighlightTokens]
 const MARKDOWN_COMPONENTS: Components = {
   a: ({ href, title, children }) => (
     <a href={href} title={title} target="_blank" rel="noreferrer">
@@ -64,10 +62,11 @@ const chatUrlTransform: UrlTransform = (url, key, node) =>
  *  isChat: 대화(claude 답·작업 묶음 설명 글·지시 말풍선·곁가지 질문 답·설정 창 미리보기)일 때만 숫자·경로 강조와 대화 그림(ChatImage). 작업 파일 미리보기는 끈다.
  *  memo: 입력칸에 칠 때마다 대화 전체를 다시 파싱하지 않게 */
 export const MarkdownText = memo(function MarkdownText({ text, isChat = false }: { text: string; isChat?: boolean }) {
+  const codeHighlight = useCodeHighlight(text)
   if (!isChat) {
     return (
       <div className="markdown">
-        <Markdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={MARKDOWN_COMPONENTS}>
+        <Markdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={codeHighlight ? [codeHighlight] : undefined} components={MARKDOWN_COMPONENTS}>
           {text}
         </Markdown>
       </div>
@@ -76,7 +75,12 @@ export const MarkdownText = memo(function MarkdownText({ text, isChat = false }:
   return (
     <div className="markdown">
       <MarkdownSource.Provider value={text}>
-        <Markdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_CHAT_PLUGINS} components={CHAT_MARKDOWN_COMPONENTS} urlTransform={chatUrlTransform}>
+        <Markdown
+          remarkPlugins={REMARK_PLUGINS}
+          rehypePlugins={codeHighlight ? [codeHighlight, rehypeHighlightTokens] : REHYPE_CHAT_PLUGINS}
+          components={CHAT_MARKDOWN_COMPONENTS}
+          urlTransform={chatUrlTransform}
+        >
           {text}
         </Markdown>
       </MarkdownSource.Provider>
@@ -172,9 +176,10 @@ export function MarkdownDocument({ text, links }: { text: string; links: DocLink
 }
 
 const MarkdownDocumentBody = memo(function MarkdownDocumentBody({ text }: { text: string }) {
+  const codeHighlight = useCodeHighlight(text)
   return (
     <div className="markdown md-doc-body">
-      <Markdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={DOC_MARKDOWN_COMPONENTS}>
+      <Markdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={codeHighlight ? [codeHighlight] : undefined} components={DOC_MARKDOWN_COMPONENTS}>
         {text}
       </Markdown>
     </div>
