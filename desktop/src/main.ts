@@ -720,6 +720,23 @@ async function pollStatus(): Promise<void> {
 
 let children: { host: Child; server: Child } | null = null
 
+/** 로그인 자동 실행 값을 다시 읽는 간격. Electron 의 getLoginItemSettings 는 부를 때마다 핸들이 하나 새서 5초 폴링마다 읽지 않는다 */
+const LAUNCH_ITEMS_READ_MS = 60_000
+let launchItems: { items: Electron.LaunchItems[]; readAt: number } | null = null
+
+function readLaunchItems(): Electron.LaunchItems[] {
+  if (!launchItems || Date.now() - launchItems.readAt >= LAUNCH_ITEMS_READ_MS) {
+    launchItems = { items: app.getLoginItemSettings(loginItemOptions()).launchItems, readAt: Date.now() }
+  }
+  return launchItems.items
+}
+
+/** 로그인 자동 실행을 켜고 끈다. 읽어 둔 값은 버린다 (다음에 새로 읽는다) */
+function setLaunchAtLogin(openAtLogin: boolean): void {
+  app.setLoginItemSettings({ ...loginItemOptions(), name: LOGIN_ITEM_NAME, openAtLogin })
+  launchItems = null
+}
+
 function refreshTray(): void {
   if (!tray || !children) return
   const isAlert = status.needsApproval > 0
@@ -755,8 +772,8 @@ function refreshTray(): void {
       {
         label: 'Launch at login',
         type: 'checkbox',
-        checked: isLaunchAtLogin(app.getLoginItemSettings(loginItemOptions()).launchItems, loginItemOptions().args ?? []),
-        click: (item) => app.setLoginItemSettings({ ...loginItemOptions(), name: LOGIN_ITEM_NAME, openAtLogin: item.checked }),
+        checked: isLaunchAtLogin(readLaunchItems(), loginItemOptions().args ?? []),
+        click: (item) => setLaunchAtLogin(item.checked),
       },
       {
         label: 'Troubleshoot',
@@ -863,8 +880,8 @@ function fixLaunchShortcuts(): void {
     }
   }
   try {
-    if (hasArgLessLoginItem(app.getLoginItemSettings(loginItemOptions()).launchItems)) {
-      app.setLoginItemSettings({ ...loginItemOptions(), name: LOGIN_ITEM_NAME, openAtLogin: true })
+    if (hasArgLessLoginItem(readLaunchItems())) {
+      setLaunchAtLogin(true)
       console.log('로그인 자동 실행 값에 앱 폴더 인자를 넣었다')
     }
   } catch (error) {
