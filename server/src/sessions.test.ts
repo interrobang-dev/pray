@@ -6,7 +6,9 @@ import { isBusy } from './switchImpact.js'
 import type { TurnEndFacts } from './turnEnd.js'
 import { summarizeTranscript, type TurnOutcome } from './transcript.js'
 import { runningBackgroundTasks, runningShells } from './shells.js'
-import { compareByCreatedAt, displayStatus, sessionStatus, TranscriptCache } from './sessions.js'
+import { compareByCreatedAt, displayStatus, PREVIEW_TEXT_LIMIT, previewText, sessionStatus, TranscriptCache } from './sessions.js'
+import { clipStatusText } from './teamMembers.js'
+import { noticeBody, type NotifySession } from '@pray/host/sessionNotice'
 import type { HookState } from './hookState.js'
 
 const SESSION = 'a56abbde-182b-475e-ab39-c3cf9c7933a7'
@@ -283,6 +285,39 @@ describe('TranscriptCache appends', () => {
     appendFileSync(path, text.slice(beforeNotification))
     expect((await cache.analyze(SESSION))?.backgroundTasks).toEqual([])
     expect(earlier).toEqual(snapshot)
+  })
+})
+
+describe('previewText', () => {
+  /** 쓰는 곳이 만드는 글: 자리 카드(Office.tsx 300자)·team_status·알림 첫 줄(desktop/src/notify.ts 도 같은 규칙) */
+  const outputs = (lastAssistantText: string | null) => {
+    const text = lastAssistantText ?? ''
+    return {
+      card: text && (text.length > 300 ? `${text.slice(0, 300).trimEnd()}…` : text),
+      status: clipStatusText(lastAssistantText),
+      notice: noticeBody({ lastAssistantText } as NotifySession, 'done'),
+    }
+  }
+
+  it('gives the same output everywhere the list text is used', () => {
+    const long = '가나다 라마 '.repeat(300)
+    const samples = [
+      null, '', ' \n ', '짧은 글', long, 'a'.repeat(5000), '🙂'.repeat(1000), `a${'🙂'.repeat(1000)}`,
+      `\n\n  \r\n${long}`, `${' \n'.repeat(2000)}첫 줄\n${long}`, `${'#\n**\n'.repeat(1000)}## **결과**\n${long}`,
+      `${'**가**'.repeat(1000)}`, `${'a'.repeat(100)}${' '.repeat(3000)}b${long}`, `첫 줄\r\n${long}`, '*'.repeat(3000), `${'***'.repeat(900)}${long}`,
+    ]
+    // 경계 길이를 하나씩
+    for (let length = 110; length < 420; length++) samples.push('a'.repeat(length), `**${'a'.repeat(length)}** b\n뒤`, `${'a'.repeat(length)}🙂🙂 ${long}`)
+    for (const text of samples) expect(outputs(previewText(text))).toEqual(outputs(text))
+  })
+
+  it('cuts long text and never splits a surrogate pair', () => {
+    expect(previewText('a'.repeat(5000))).toBe('a'.repeat(PREVIEW_TEXT_LIMIT))
+    for (const head of ['', 'a']) {
+      const preview = previewText(head + '🙂'.repeat(1000))!
+      expect(preview.length).toBeLessThanOrEqual(PREVIEW_TEXT_LIMIT + 1)
+      expect(Buffer.from(preview).toString()).toBe(preview)
+    }
   })
 })
 

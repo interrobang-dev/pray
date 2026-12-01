@@ -45,7 +45,7 @@ export interface TranscriptAnalysis {
 /** 덧붙은 것만 읽을 때 앞부분이 그대로인지(다른 파일로 바뀌지 않았는지) 보려고 같이 다시 읽는, 지난번에 넣은 끝 바로 앞 바이트 수 */
 const GUARD_BYTES = 256
 /** 한 번에 읽는 바이트. 조각 사이에 이벤트 루프가 돈다 (처음 읽는 큰 jsonl 이 다른 요청을 오래 막지 않게) */
-const READ_CHUNK_BYTES = 4 * 1024 * 1024
+export const READ_CHUNK_BYTES = 4 * 1024 * 1024
 const NEWLINE = 0x0a
 
 interface CachedSummary {
@@ -61,14 +61,18 @@ interface CachedSummary {
   analysis: TranscriptAnalysis
 }
 
-/** 파일의 [start, end) 를 조각으로 읽어 끝난 줄마다 onLine. 반환: 마지막 줄바꿈 다음 위치와 그 뒤 남은 바이트, 실제로 읽은 끝 */
-async function readLines(
+/**
+ * 파일의 [start, end) 를 조각으로 읽어 끝난 줄마다 onLine. guard = start 바로 앞 최대 GUARD_BYTES 바이트.
+ * 반환: 마지막 줄바꿈 다음 위치(committedBytes)와 그 바로 앞 guard, 그 뒤 남은 바이트, 실제로 읽은 끝
+ */
+export async function readLines(
   handle: FileHandle,
   start: number,
   end: number,
+  guard: Buffer,
   chunkBytes: number,
   onLine: (line: string) => void,
-): Promise<{ committedBytes: number; tail: Buffer; readEnd: number }> {
+): Promise<{ committedBytes: number; guard: Buffer; tail: Buffer; readEnd: number }> {
   let position = start
   /** 아직 줄바꿈을 못 본 앞 조각들 (한 줄이 조각보다 길 수 있다) */
   let pending: Buffer[] = []
@@ -85,12 +89,14 @@ async function readLines(
       continue
     }
     // 줄바꿈은 UTF-8 여러 바이트 글자 안에 나오지 않아 줄바꿈 바이트로 잘라 풀면 글자가 깨지지 않는다
-    const lines = Buffer.concat([...pending, bytes.subarray(0, lastNewline)]).toString('utf8')
-    for (const line of lines.split('\n')) onLine(line)
+    const finished = Buffer.concat([...pending, bytes.subarray(0, lastNewline + 1)])
+    for (const line of finished.toString('utf8', 0, finished.length - 1).split('\n')) onLine(line)
+    // 복사한다 (subarray 는 읽은 조각 전체를 붙잡는다)
+    guard = Buffer.from(Buffer.concat([guard, finished.subarray(-GUARD_BYTES)]).subarray(-GUARD_BYTES))
     committedBytes = position - bytesRead + lastNewline + 1
     pending = [Buffer.from(bytes.subarray(lastNewline + 1))]
   }
-  return { committedBytes, tail: Buffer.concat(pending), readEnd: position }
+  return { committedBytes, guard, tail: Buffer.concat(pending), readEnd: position }
 }
 
 /**
@@ -197,18 +203,14 @@ export class TranscriptCache {
   /** entry.committedBytes 부터 size 까지 읽어 끝난 줄은 상태에 넣고, 덜 쓰인 마지막 줄은 복사본에만 넣어 결과를 만든다 */
   private async append(handle: FileHandle, entry: CachedSummary, size: number, mtimeMs: number): Promise<CachedSummary> {
     const { transcript, background } = entry
-    const { committedBytes, tail, readEnd } = await readLines(handle, entry.committedBytes, size, this.readChunkBytes, (line) => {
+    const { committedBytes, guard, tail, readEnd } = await readLines(handle, entry.committedBytes, size, entry.guard, this.readChunkBytes, (line) => {
       const record = parseRecord(line)
       if (!record) return
       applyTranscriptRecord(transcript, record)
       applyBackgroundRecord(background, record)
     })
-    if (committedBytes > entry.committedBytes) {
-      const guard = Buffer.alloc(Math.min(GUARD_BYTES, committedBytes))
-      const { bytesRead } = await handle.read(guard, 0, guard.length, committedBytes - guard.length)
-      entry.guard = guard.subarray(0, bytesRead)
-    }
     entry.committedBytes = committedBytes
+    entry.guard = guard
     const lastRecord = parseRecord(tail.toString('utf8'))
     let finalTranscript = transcript
     let finalBackground = background
@@ -344,6 +346,25 @@ export function sessionStatus(
   return turnEndStatus({ ...facts(), lastPromptAt: hook.lastPromptAt, isInterrupted: hook.isInterrupted })
 }
 
+/** 목록에 싣는 마지막 말의 글자 수 (공백·`#`·`*` 빼고). 쓰는 곳 중 가장 긴 것(화면 자리 카드 300자)보다 길어야 한다 */
+export const PREVIEW_TEXT_LIMIT = 400
+
+/**
+ * 마지막 말의 앞부분: 공백·`#`·`*` 가 아닌 글자가 PREVIEW_TEXT_LIMIT 개 나올 때까지 (앞 공백은 세지 않고 그대로 둔다).
+ * 쓰는 곳이 앞을 글자 수로 자르거나(자리 카드 300자·team_status 200자) 줄 머리 `#`·`**`·공백을 떼고 빈 줄을 건너뛴 첫 줄 120자를 쓰므로(알림)
+ * 떼이는 글자를 세지 않으면 어느 쪽도 전문과 결과가 같다. 서로게이트 쌍은 가르지 않는다
+ */
+export function previewText(text: string | null): string | null {
+  if (text === null) return null
+  let count = 0
+  for (let index = 0; index < text.length; index++) {
+    if (/[\s#*]/.test(text[index]) || ++count < PREVIEW_TEXT_LIMIT) continue
+    const isPair = (text.codePointAt(index) ?? 0) > 0xffff
+    return text.slice(0, index + (isPair ? 2 : 1))
+  }
+  return text
+}
+
 export async function listSessions(
   hookStates: Map<string, HookState>,
   webSessions: Map<string, string>,
@@ -423,7 +444,8 @@ export async function listSessions(
         offDuty: off ? { endedAt: off.endedAt, reason: off.reason, exitCode: off.exitCode } : null,
         lastAt: transcript?.lastAt ?? hook?.updatedAt ?? null,
         turnEndedAt,
-        lastAssistantText,
+        // 상태 판정(위)은 전문으로 한다
+        lastAssistantText: previewText(lastAssistantText),
         model: transcript?.model ?? null,
         effort: transcript?.effort ?? null,
         modelSetting: isWeb ? modelSettingOf(record?.extraArgs ?? []) : null,

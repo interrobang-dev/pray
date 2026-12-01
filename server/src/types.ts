@@ -46,6 +46,7 @@ export interface Session {
   lastAt: string | null
   /** 마지막 대화 줄(사람 쪽 user·claude 응답) 시각 (jsonl). 대화가 없으면 null. 화면이 차례가 끝나고 오래된 세션을 졸게 그린다 */
   turnEndedAt: string | null
+  /** 마지막 claude 말의 앞부분 (sessions.ts previewText). 전문이 아니다 */
   lastAssistantText: string | null
   /** 마지막 claude 응답(jsonl)의 모델 ID. 응답이 아직 없으면 null */
   model: string | null

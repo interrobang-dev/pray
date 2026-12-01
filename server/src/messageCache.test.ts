@@ -119,6 +119,57 @@ describe('TranscriptMessageCache', () => {
     expect((await expectSameAsFull()).map((m) => m.text)).toEqual(['바꿈', '세 번째 줄입니다'])
   })
 
+  it('reads in chunks smaller than a line or a character and still matches a full parse', async () => {
+    const text = '한글🙂'.repeat(30)
+    const full = Buffer.from(user('u1', text) + assistant('a1', 'm1', [toolUse('t1')]) + '\n' + toolResult('u2', 't1', text) + user('u3', text).slice(0, -1))
+    for (const chunkBytes of [1, 2, 3, 7, 300]) {
+      cache = new TranscriptMessageCache(2, chunkBytes)
+      writeFileSync(path, '')
+      for (let end = 0; end < full.length; end += 131) {
+        appendFileSync(path, full.subarray(end, end + 131))
+        await expectSameAsFull()
+      }
+    }
+  })
+
+  it('reads from the start when the file turns out shorter than its stat size while reading appended bytes', async () => {
+    writeFileSync(path, user('u1', '안녕'))
+    await read()
+    appendFileSync(path, user('u2', '두 번째'))
+    const full = parseMessages(readFileSync(path, 'utf8'))
+    // stat 뒤에 파일이 줄어든 것과 같다 (실제보다 큰 크기를 넘긴다)
+    expect(await cache.read(path, statSync(path).size + 100, 1)).toEqual(full)
+    await expectSameAsFull()
+    appendFileSync(path, user('u3', '세 번째'))
+    await expectSameAsFull()
+  })
+
+  it('parses a file once when reads overlap and never goes back to a shorter size', async () => {
+    cache = new TranscriptMessageCache(2, 16)
+    writeFileSync(path, user('u1', '안녕') + user('u2', '두 번째'))
+    const before = statSync(path)
+    const [first, second] = await Promise.all([read(), read()])
+    expect(second).toBe(first)
+    // 읽는 동안 덧붙으면 먼저 시작한 것은 그때 크기까지, 뒤의 것은 새 크기까지. 옛 stat 을 가진 요청도 기다렸다 지금 크기로 본다
+    appendFileSync(path, user('u3', '세 번째'))
+    const growing = read()
+    const stale = cache.read(path, before.size, before.mtimeMs)
+    appendFileSync(path, user('u4', '네 번째'))
+    const latest = read()
+    expect((await growing)!.map((m) => m.text)).toEqual(['안녕', '두 번째', '세 번째'])
+    const full = parseMessages(readFileSync(path, 'utf8'))
+    expect(await latest).toEqual(full)
+    expect(await stale).toEqual(full)
+  })
+
+  it('lets a waiting read go on when the one before it fails, and throws a parse failure', async () => {
+    writeFileSync(path, 'null\n')
+    const results = await Promise.allSettled([read(), read()])
+    expect(results.map((result) => result.status)).toEqual(['rejected', 'rejected'])
+    writeFileSync(path, user('u1', '안녕'))
+    await expectSameAsFull()
+  })
+
   it('returns null when the file is gone and keeps only maxEntries files', async () => {
     expect(await cache.read(join(dir, 'none.jsonl'), 10, 0)).toBeNull()
     const files = ['a', 'b', 'c'].map((name) => join(dir, `${name}.jsonl`))

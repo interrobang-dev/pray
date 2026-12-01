@@ -59,6 +59,16 @@ describe('listSessions attendance', () => {
     expect(view('off-resumed-in-terminal')).toEqual({ attendance: 'present', kind: 'external', isAlive: true, reason: null })
   })
 
+  it('목록의 마지막 말은 앞부분이고 상태(끝 물음표)는 전문으로 판정한다', async () => {
+    const text = '가'.repeat(3000)
+    const hook = (lastAssistantText: string) =>
+      ({ status: 'my-turn', lastAssistantText, lastPromptAt: null, statusBeforeEnd: null, isInterrupted: false }) as unknown as HookState
+    const hooks = new Map([['asks', hook(`${text}\n진행할까요?`)], ['ends', hook(text)], ['asks-first', hook(`할까요?\n${'줄\n'.repeat(3000)}`)]])
+    const sessions = await listSessions(hooks, new Map([...hooks.keys()].map((id) => [id, 'd:/repo'])))
+    const view = Object.fromEntries(sessions.map((s) => [s.id, [s.status, (s.lastAssistantText?.length ?? 0) < 1000]]))
+    expect(view).toMatchObject({ asks: ['my-turn', true], ends: ['done', true], 'asks-first': ['done', true] })
+  })
+
   it('쉬게 한 세션은 idle·isResting, 새 차례·작업 중·휴식이면 원래 상태 그대로', async () => {
     const restedAt = '2026-11-30T10:00:00.000Z'
     const hook = (patch: Partial<HookState>): HookState =>

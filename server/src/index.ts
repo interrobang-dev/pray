@@ -93,7 +93,7 @@ import { parseReminderAt } from '@pray/host/reminder'
 import { parseScheduledText } from '@pray/host/scheduledMessage'
 import { parseNotificationPatch } from '@pray/host/notificationSettings'
 import { readNotificationSettings, saveNotificationSettings } from './notificationSettings.js'
-import { NoticeStream } from './noticeStream.js'
+import { NOTICE_PING, NOTICE_PING_MS, NoticeStream } from './noticeStream.js'
 import { ScheduledSender, type SessionActivity, type SubmitOutcome } from './scheduledSend.js'
 import { setupFileLog } from '@pray/host/runtime'
 import { dataDir } from '@pray/host/dataDir'
@@ -204,6 +204,8 @@ setupFileLog()
 const PORT = 4710
 const hookStates = new Map<string, HookState>()
 const subscribers = new Set<Response>()
+/** 구독자 → 마지막으로 보낸 `sessions` JSON 글. 방금 붙은 구독자는 없어서 내용이 그대로여도 전체를 받는다 */
+const sentSessions = new WeakMap<Response, string>()
 const host = new HostClient()
 /**
  * 팀 task. `~/.claude/pray/team-tasks.json` 에 저장해 서버 재시작에도 남는다 (teamTaskFile.ts).
@@ -432,8 +434,12 @@ function openSse(res: Response): void {
   res.flushHeaders()
 }
 
+function writeSse(res: Response, event: string, json: string): void {
+  res.write(`event: ${event}\ndata: ${json}\n\n`)
+}
+
 function sendSse(res: Response, event: string, data: unknown): void {
-  res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+  writeSse(res, event, JSON.stringify(data))
 }
 
 async function snapshotPayload() {
@@ -490,7 +496,7 @@ let isBroadcastFailing = false
  */
 const broadcast = serialRunner(broadcastOnce, (error) => console.error(`세션 목록 보내기 실패: ${error}`))
 
-/** hq.json 을 못 읽으면 그 회차만 건너뛴다 */
+/** hq.json 을 못 읽으면 그 회차만 건너뛴다. 구독자마다 마지막에 보낸 것과 내용이 같으면 보내지 않는다 (창마다 시간당 수십 MB 였다) */
 async function broadcastOnce(): Promise<void> {
   if (subscribers.size === 0) return
   const payload = await snapshotPayload().catch((error: unknown) => {
@@ -501,7 +507,12 @@ async function broadcastOnce(): Promise<void> {
   if (!payload) return
   if (isBroadcastFailing) console.log('갱신 복구')
   isBroadcastFailing = false
-  for (const res of subscribers) sendSse(res, 'sessions', payload)
+  const json = JSON.stringify(payload)
+  for (const res of subscribers) {
+    if (sentSessions.get(res) === json) continue
+    sentSessions.set(res, json)
+    writeSse(res, 'sessions', json)
+  }
 }
 
 /** Tailscale 로 이어진 PC 목록 (이 PC 맨 앞, 온라인 PC 는 4710 에 Pray 가 있는지 물어 hasPray) */
@@ -3989,6 +4000,10 @@ async function reconcileRestoredTasks(): Promise<void> {
 void reconcileRestoredTasks()
 
 setInterval(() => void broadcast(), 5000)
+// 목록이 그대로면 보내는 것이 없어, 죽은 연결을 알아채고 프록시·OS 가 유휴 연결을 끊지 않게 주석 줄을 보낸다 (흔한 유휴 한도 60초보다 짧게, 알림 스트림과 같은 15초)
+setInterval(() => {
+  for (const res of subscribers) res.write(NOTICE_PING)
+}, NOTICE_PING_MS)
 setInterval(() => void reconcileRestoredTasks(), 5000)
 setInterval(() => tasks.expireUnacknowledged(), 1000)
 
