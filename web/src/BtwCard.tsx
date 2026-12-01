@@ -1,6 +1,6 @@
 import { useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent, type Ref } from 'react'
 import { btwBlockReason, composerRows, MAX_BTW_ROWS } from './composerText'
-import { CopyButton } from './CopyButton'
+import { RichCopyButton } from './CopyMenu'
 import { MarkdownText } from './Markdown'
 import type { BtwItem } from './types'
 
@@ -258,7 +258,7 @@ export function BtwCard({ ref, sessionId, version, isAsking, isApprovalNeeded, i
           )}
           {view.status === 'answered' && view.answer !== null && (
             <div className="btw-answer">
-              <CopyButton text={view.answer} />
+              <RichCopyButton markdown={view.answer} />
               <MarkdownText text={view.answer} isChat />
             </div>
           )}

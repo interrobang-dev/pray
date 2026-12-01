@@ -22,6 +22,7 @@ import { runningToolNames, shortToolName } from './runningTools'
 import { isTeamWaitSummary, teamToolOf } from './teamTools'
 import { FilesButton } from './Files'
 import { CopyButton } from './CopyButton'
+import { RichCopyButton } from './CopyMenu'
 import { isMarkableMessage, withMark, withoutMark, type ChatMark } from './chatMarks'
 import { MarkButton, MarksButton } from './MarksButton'
 import { MarkdownText } from './Markdown'
@@ -503,7 +504,7 @@ function WorkParts({ work, highlightKey, searchKey }: { work: Work; highlightKey
         >
           {part.text && (
             <>
-              <CopyButton text={part.text} />
+              <RichCopyButton markdown={part.text} />
               <MarkdownText text={part.text} isChat />
             </>
           )}
@@ -558,7 +559,7 @@ function WorkLine({
           (part) =>
             part.text && (
               <div key={part.message.id} className={`msg assistant${markClasses(part.message.id, highlightKey, searchKey)}`} data-jump-key={part.message.id}>
-                <CopyButton text={part.text} />
+                <RichCopyButton markdown={part.text} />
                 <MarkdownText text={part.text} isChat />
               </div>
             ),
@@ -1123,7 +1124,7 @@ const ChatRowView = memo(function ChatRowView({
     return (
       <div className={`msg assistant${isMarked ? ' marked' : ''}${highlightClass(row.message.id)}`} data-jump-key={row.message.id}>
         {onQuote && <QuoteButton message={row.message} onQuote={onQuote} />}
-        <CopyButton text={row.message.text} />
+        <RichCopyButton markdown={row.message.text} />
         <MarkButton messageKey={row.message.id} isMarked={isMarked} onSetMark={onSetMark} />
         <MarkdownText text={row.message.text} isChat />
         {onSignIn && (
@@ -1157,7 +1158,7 @@ const ChatRowView = memo(function ChatRowView({
   if (message.from) {
     return (
       <div className={`msg user relay${highlightClass(message.id)}`} data-jump-key={message.id}>
-        <CopyButton text={message.text} />
+        <RichCopyButton markdown={message.text} />
         <div className="relay-label">Instruction from {message.from.name}</div>
         <MarkdownText text={message.text} isChat />
         {time && <MessageTime time={time} at={message.timestamp} />}

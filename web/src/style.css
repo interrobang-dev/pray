@@ -4149,6 +4149,20 @@ li.group.drop-after::after {
 .copy-menu > .menu-list button {
   white-space: nowrap;
 }
+/* 말풍선 복사 메뉴: body 에 portal 로 뜬다 (자리는 CopyMenu 가 잰 뒤 인라인, 그때 보인다). 곁가지 질문 카드·모달(10) 위.
+   말풍선과 같은 톤의 면 위에 뜨므로 테두리를 둔다 (Snooze 메뉴와 같다) */
+.menu-list.floating-copy-menu {
+  position: fixed;
+  right: auto;
+  top: 0;
+  left: 0;
+  z-index: 15;
+  visibility: hidden;
+  box-shadow: 0 0 0 1px var(--pop-ring), var(--shadow-pop);
+}
+.floating-copy-menu button {
+  white-space: nowrap;
+}
 /* Files 탭 트리 우클릭 메뉴: body 에 portal 로 마우스 자리에 뜬다 (left·top 은 ContextMenu 가 잰 뒤 인라인) */
 .menu-list.context-menu {
   position: fixed;
@@ -6026,6 +6040,7 @@ li.group.drop-after::after {
   .code-block:hover > .copy-button,
   .tool summary:hover > .copy-button,
   .copy-button:focus-visible,
+  .copy-button[aria-expanded='true'],
   .copy-button[data-status='copied'],
   .copy-button[data-status='failed'] {
     opacity: 1;
@@ -6906,6 +6921,7 @@ li.group.drop-after::after {
   }
   .btw-answer:hover > .copy-button,
   .btw-answer > .copy-button:focus-visible,
+  .btw-answer > .copy-button[aria-expanded='true'],
   .btw-answer > .copy-button[data-status='copied'],
   .btw-answer > .copy-button[data-status='failed'] {
     opacity: 1;

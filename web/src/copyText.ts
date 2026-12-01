@@ -15,6 +15,38 @@ export async function copyText(text: string): Promise<boolean> {
   return copyWithTextarea(text)
 }
 
+/**
+ * 서식(html)과 글(text)을 함께 넣는다. 성공하면 true. 클립보드 API 가 없거나 막히면 copy 이벤트에 둘 다 실어 넣고, 그것도 안 되면 글만이라도.
+ * 누른 클릭 안에서 바로 부른다
+ */
+export async function copyRich(html: string, text: string): Promise<boolean> {
+  if (window.isSecureContext && typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+    try {
+      await navigator.clipboard.write([
+        new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) }),
+      ])
+      return true
+    } catch {
+      // 권한 거부 등 — 예비 경로로
+    }
+  }
+  const onCopy = (event: ClipboardEvent) => {
+    event.stopImmediatePropagation()
+    if (!event.clipboardData) return
+    event.clipboardData.setData('text/html', html)
+    event.clipboardData.setData('text/plain', text)
+    // 여기까지 왔을 때만 기본 복사(textarea 의 글)를 대신한다
+    event.preventDefault()
+  }
+  window.addEventListener('copy', onCopy, true)
+  try {
+    if (copyWithTextarea(text)) return true
+  } finally {
+    window.removeEventListener('copy', onCopy, true)
+  }
+  return copyText(text)
+}
+
 function copyWithTextarea(text: string): boolean {
   const textarea = document.createElement('textarea')
   textarea.value = text
