@@ -77,7 +77,8 @@ export async function runClaudeAuth(args: string[], configDir: string | null, co
 interface Login {
   id: string
   url: string
-  state: string
+  /** 로그인 URL 의 state. URL 에 없으면(2.1.333 짧은 꼴) null 이고 붙여 넣은 코드는 꼴만 본다 */
+  state: string | null
   /** 임시 설정 폴더 (CLAUDE_CONFIG_DIR). 로그인이 끝나면 여기 .credentials.json·.claude.json 이 생긴다 */
   dir: string
   child: ChildProcess
@@ -184,7 +185,7 @@ export function makeLoginManager(options: LoginManagerOptions) {
       const login: Login = {
         id: randomUUID(),
         url: '',
-        state: '',
+        state: null,
         dir,
         child,
         output: '',
@@ -217,14 +218,13 @@ export function makeLoginManager(options: LoginManagerOptions) {
       // claude 가 먼저 끝났을 때 stdin 쓰기 오류(EPIPE)로 서버가 죽지 않게
       child.stdin?.on('error', () => {})
       const url = await waitFor(login, () => parseLoginUrl(login.output), urlWaitMs)
-      const state = url ? stateOfUrl(url) : null
-      if (!url || !state) {
+      if (!url) {
         const reason = spawnError ?? loginFailureOf(login.output) ?? (login.hasExited ? `claude exited with code ${login.exitCode}` : 'no sign-in address')
         await end(login)
         throw new AccountError(500, `Couldn't start the sign-in (${reason})`)
       }
       login.url = url
-      login.state = state
+      login.state = stateOfUrl(url)
       login.timer = setTimeout(() => {
         console.log('계정 로그인 대기 시간이 지나 끝냄')
         void end(login)

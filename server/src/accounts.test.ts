@@ -204,6 +204,13 @@ describe('login output', () => {
     expect(stateOfUrl('not a url')).toBeNull()
   })
 
+  it('finds the short address on the next line, which has no state (2.1.333)', () => {
+    const short = 'https://claude.ai/oauth/authorize?z-6eLGH06nQc'
+    const output = `Opening browser to sign in…\nIf the browser didn't open, visit:\n${short}\nPaste code here if prompted > `
+    expect(parseLoginUrl(output)).toBe(short)
+    expect(stateOfUrl(short)).toBeNull()
+  })
+
   it('reads the address through terminal hyperlinks and colors', () => {
     const output = `\x1b[2mIf the browser didn't open, visit: \x1b]8;;${url}\x07${url}\x1b]8;;\x07\x1b[22m\n`
     expect(parseLoginUrl(output)).toBe(url)
@@ -215,6 +222,9 @@ describe('login output', () => {
     for (const bad of ['abc123', '#st4te', 'abc123#', 'abc 123#st4te', 'abc\n123#st4te', '', 42, null]) {
       expect(checkAuthCode(bad, 'st4te')).toEqual({ ok: false, reason: 'format' })
     }
+    // 로그인 URL 에 state 가 없으면 꼴만 본다
+    expect(checkAuthCode('abc123#anything', null)).toEqual({ ok: true, line: 'abc123#anything' })
+    expect(checkAuthCode('abc123', null)).toEqual({ ok: false, reason: 'format' })
   })
 
   it('takes the last failure reason', () => {

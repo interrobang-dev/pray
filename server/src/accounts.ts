@@ -262,7 +262,7 @@ export function parseLoginUrl(output: string): string | null {
   return match ? match[1] : null
 }
 
-/** 로그인 URL 의 state. 붙여 넣은 코드가 이 로그인 것인지 맞춰 본다 */
+/** 로그인 URL 의 state. 붙여 넣은 코드가 이 로그인 것인지 맞춰 본다. 2.1.333 의 짧은 `authorize?<토큰>` 꼴에는 없어 null */
 export function stateOfUrl(url: string): string | null {
   try {
     return new URL(url).searchParams.get('state') || null
@@ -275,15 +275,16 @@ export type AuthCodeCheck = { ok: true; line: string } | { ok: false; reason: 'f
 
 /**
  * 붙여 넣은 `code#state` 확인. claude 는 꼴(`#` 앞뒤가 비지 않음)만 보고 state 는 보지 않은 채 바로 토큰 교환을 해서,
- * 다른 로그인의 코드를 넣으면 교환에 실패하고 종료한다 (2.1.310 실측). 그래서 state 는 여기서 먼저 맞춘다
+ * 다른 로그인의 코드를 넣으면 교환에 실패하고 종료한다 (2.1.310 실측). 그래서 state 는 여기서 먼저 맞춘다.
+ * 로그인 URL 에 state 가 없으면(2.1.333 의 짧은 `authorize?<토큰>` 꼴) expectedState 가 null 이라 꼴만 본다
  */
-export function checkAuthCode(input: unknown, expectedState: string): AuthCodeCheck {
+export function checkAuthCode(input: unknown, expectedState: string | null): AuthCodeCheck {
   if (typeof input !== 'string') return { ok: false, reason: 'format' }
   const trimmed = input.trim()
   if (/\s/.test(trimmed)) return { ok: false, reason: 'format' }
   const [code, state] = trimmed.split('#')
   if (!code || !state) return { ok: false, reason: 'format' }
-  if (state !== expectedState) return { ok: false, reason: 'state' }
+  if (expectedState !== null && state !== expectedState) return { ok: false, reason: 'state' }
   return { ok: true, line: `${code}#${state}` }
 }
 

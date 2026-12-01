@@ -31,7 +31,12 @@ if (process.env.FAKE_LOGIN_CRASH) {
 writeFileSync(join(dir, 'env.json'), JSON.stringify(env))
 const state = 'st' + process.pid
 process.stdout.write('Opening browser to sign in\\u2026\\n')
-process.stdout.write("If the browser didn't open, visit: https://claude.com/cai/oauth/authorize?code=true&client_id=x&state=" + state + '\\n')
+if (process.env.FAKE_SHORT_URL) {
+  // 2.1.333: 주소가 다음 줄에, state 없는 짧은 꼴로 나온다
+  process.stdout.write("If the browser didn't open, visit:\\nhttps://claude.ai/oauth/authorize?z-" + state + '\\n')
+} else {
+  process.stdout.write("If the browser didn't open, visit: https://claude.com/cai/oauth/authorize?code=true&client_id=x&state=" + state + '\\n')
+}
 process.stdout.write('Paste code here if prompted > ')
 createInterface({ input: process.stdin }).on('line', (line) => {
   const [code, pasted] = line.trim().split('#')
@@ -79,6 +84,7 @@ afterAll(() => {
 afterEach(() => {
   delete process.env.FAKE_LOGIN_CRASH
   delete process.env.FAKE_LOGOUT_EXIT
+  delete process.env.FAKE_SHORT_URL
 })
 
 function makeManager(saveLogin = vi.fn(async (_dir: string) => account), extra: { ttlMs?: number; codeWaitMs?: number } = {}) {
@@ -130,6 +136,18 @@ describe('login manager', () => {
     // 끝났으니 새로 시작할 수 있다
     const again = await manager.start()
     await manager.cancel(again.loginId)
+  })
+
+  it('starts with a short address that has no state and only checks the code shape', async () => {
+    process.env.FAKE_SHORT_URL = '1'
+    const saveLogin = vi.fn(async () => account)
+    const manager = makeManager(saveLogin)
+    const { loginId, url } = await manager.start()
+    expect(url).toMatch(/^https:\/\/claude\.ai\/oauth\/authorize\?z-st\d+$/)
+    expect(stateOfUrl(url)).toBeNull()
+    await expectError(manager.submitCode(loginId, 'no-hash'), 400, /Invalid code/, { isLoginEnded: false })
+    expect(await manager.submitCode(loginId, 'good#any-state')).toEqual(account)
+    expect(saveLogin).toHaveBeenCalledTimes(1)
   })
 
   it('ends the sign-in when claude rejects the code', async () => {
