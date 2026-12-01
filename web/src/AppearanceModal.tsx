@@ -6,6 +6,9 @@ import { appearance, setAppearance, setThemeChoice, subscribeTheme, themeChoice,
 import { ChatStyleTab } from './ChatStyleTab'
 import { NotificationsTab } from './NotificationsTab'
 
+/** 이 웹 화면을 빌드한 앱 버전·커밋 ("0.2.0 · d36e293", vite.config.ts 의 define) */
+declare const __APP_VERSION__: string
+
 const MODE_OPTIONS: { value: ThemeChoice; label: string }[] = [
   { value: 'light', label: 'Light' },
   { value: 'dark', label: 'Dark' },
@@ -175,6 +178,7 @@ function AppTab() {
           Reset to defaults
         </button>
       </div>
+      <span className="appearance-hint">Pray {__APP_VERSION__}</span>
     </div>
   )
 }
