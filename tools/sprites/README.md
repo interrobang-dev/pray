@@ -66,6 +66,14 @@ python tools/sprites/mask.py --recipe tools/sprites/recipes/office-v3-recolor.js
 
 방향 판(v5 up·right)은 idle 첫 칸이 정면 판에만 있어 `--sample-atlas web/public/office/office-v5-down` 을 준다: 표본 상자는 정면 셀 좌표, `y`·`exclude` 는 그 방향 셀 좌표다. 레시피 `direction` 은 미리보기 칸을 정한다.
 
+## 목록 아바타 머리 아틀라스
+
+```bash
+node --import tsx tools/sprites/heads.mts
+```
+
+전신 정면 판(office-v5-down)과 마스크에서 목록이 쓰는 머리만 모은다 (Python 이 아니라 node). 전신이나 마스크를 다시 만들거나 `web/src/headRect.ts` 를 고쳤으면 마지막에 돌린다. 잊으면 `npm test --workspace web` 이 실패한다.
+
 ## 퇴근 거리 자리 메타
 
 ```bash

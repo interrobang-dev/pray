@@ -51,7 +51,7 @@ import { LEAD_POSITION, MEMBER_POSITION, editableNameOf, modalName, modalPositio
 import { PositionChip } from './PositionChip'
 import { CharacterPicker, type CharacterChoice } from './CharacterPicker'
 import { seatPlaceOf } from './dotState'
-import { headImageUrl, loadCharacterSheet, loadRecolorArt, type CharacterSheet, type RecolorArt } from './characterArt'
+import { headImageUrl, loadHeadArt, type HeadArt } from './characterArt'
 import { assignCharacter, charactersInUse, dotLookOf, type DotCharacter, type DotLook } from '@pray/host/dotCharacter'
 import {
   attendanceOf,
@@ -358,7 +358,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   /** 헤더 버튼으로 사무실을 숨겼는지 (localStorage). 폰 폭은 원래 사무실이 없어 이 값과 무관하다 */
   const [isOfficeHidden, setIsOfficeHidden] = useState(readIsOfficeHidden)
   /** 목록 아바타를 도트 인물 머리로 그릴 아틀라스. 읽기 전·못 읽으면 빈 칩 */
-  const [dotHeadArt, setDotHeadArt] = useState<{ sheet: CharacterSheet; art: RecolorArt } | null>(null)
+  const [dotHeadArt, setDotHeadArt] = useState<HeadArt | null>(null)
   /** 데스크톱에서 사무실을 숨긴 화면: 패널이 목록 오른쪽 폭을 다 쓰고, 세션을 안 골랐으면 그 자리에 안내 */
   const isOfficeHiddenLayout = !isNarrow && isOfficeHidden
   /** 사무실이 보일 때 오른쪽 패널 폭. 패널 왼쪽 가장자리를 끌어 바꾼다 (CSS 가 창 폭에 맞춰 다시 줄인다) */
@@ -399,8 +399,8 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
 
   useEffect(() => {
     let isCurrent = true
-    Promise.all([loadCharacterSheet(), loadRecolorArt()]).then(
-      ([sheet, art]) => isCurrent && setDotHeadArt({ sheet, art }),
+    loadHeadArt().then(
+      (art) => isCurrent && setDotHeadArt(art),
       (error: unknown) => console.error('목록 아바타용 도트 인물을 읽지 못해 빈 칩으로 둔다', error),
     )
     return () => {
@@ -1909,7 +1909,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   /** 세션 아바타: 도트 인물 머리 그림 + 상태 테두리 클래스 (목록 세션 줄·첫 화면 최근 세션) */
   function renderAvatar(session: Session) {
     const look = dotHeadArt ? dotLookOf(session, dotHeadArt.sheet.characters) : null
-    const headUrl = look && dotHeadArt ? headImageUrl(dotHeadArt.sheet, dotHeadArt.art, look) : null
+    const headUrl = look && dotHeadArt ? headImageUrl(dotHeadArt, look) : null
     const attendance = attendanceOf(session)
     const ring = attendance === 'present' ? (seatPlaceOf(session, now) === 'desk' ? session.status : 'lounge') : attendance
     const roleLabel = session.role === 'lead' ? (session.partId ? 'Part lead' : 'Lead') : null

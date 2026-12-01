@@ -1,5 +1,4 @@
 import { CHARACTER_SHEET, type DotCharacter, type DotLook } from '@pray/host/dotCharacter'
-import { headRectOf } from './headRect'
 import { parseHex, recolorPixels, type RecolorSlot } from './recolor'
 
 /** 인물을 그리는 방향. left 는 right 를 좌우로 뒤집어 그려 아틀라스가 없다 */
@@ -7,8 +6,10 @@ export type CharacterDirection = 'down' | 'up' | 'right'
 
 /** 방향별 인물 아틀라스 판 이름 (office-v5). 색 바꾸기 마스크는 `<판>-recolor` (tools/sprites/mask.py) */
 export const CHARACTER_ATLAS: Record<CharacterDirection, string> = { down: CHARACTER_SHEET, up: 'office-v5-up', right: 'office-v5-right' }
-/** 인물 목록·목록 머리·인물 고르기는 정면(down) 아틀라스 */
+/** 인물 고르기는 정면(down) 아틀라스 */
 const ATLAS_SHEET_URL = `/office/${CHARACTER_ATLAS.down}.json`
+/** 목록 머리·인물 목록은 그 정면 아틀라스에서 머리만 모은 작은 판 (tools/sprites/heads.mts) — 폰은 전신을 받지 않는다 */
+const HEAD_SHEET_URL = `/office/${CHARACTER_ATLAS.down}-head.json`
 
 export interface Rect {
   x: number
@@ -130,14 +131,40 @@ export function paintCharacter(art: RecolorArt, character: string, rects: Rect[]
   return canvas
 }
 
+/** 목록 머리 아틀라스. sheet.frames 는 인물 칸이 아니라 머리 정사각형이다 (자리는 만들 때 headRectOf 로 정해 둔다) */
+export interface HeadArt {
+  sheet: CharacterSheet
+  art: RecolorArt
+}
+
+let headPromise: Promise<HeadArt> | null = null
+
+/** 머리 아틀라스·마스크를 한 번만 읽는다 (실패하면 다음에 다시) */
+export function loadHeadArt(): Promise<HeadArt> {
+  headPromise ??= (async () => {
+    const response = await fetch(HEAD_SHEET_URL)
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const data = (await response.json()) as { image: string; mask: string; characters: DotCharacter[]; frames: Record<string, Rect>; bases: BaseColors }
+    const [image, mask] = await Promise.all([loadImage(`/office/${data.image}`), loadImage(`/office/${data.mask}`)])
+    return {
+      sheet: { characters: data.characters, frames: new Map(Object.entries(data.frames)) },
+      art: { atlas: pixelsOf(image), mask: pixelsOf(mask), bases: data.bases },
+    }
+  })().catch((error: unknown) => {
+    headPromise = null
+    throw error
+  })
+  return headPromise
+}
+
 const headUrls = new Map<string, string | null>()
 
-/** 그 인물·색의 머리 그림 data URL (목록 아바타). 자리는 인물마다 headRectOf (보통 44px, 넓은 머리만 더 크게. 칩은 늘 22px 로 줄여 보인다). 조합마다 한 번 만든다. 인물이 아틀라스·마스크에 없으면 null */
-export function headImageUrl(sheet: CharacterSheet, art: RecolorArt, look: DotLook): string | null {
+/** 그 인물·색의 머리 그림 data URL (목록 아바타). 자리는 인물마다 머리 정사각형 (보통 44px, 넓은 머리만 더 크게. 칩은 늘 22px 로 줄여 보인다). 조합마다 한 번 만든다. 인물이 아틀라스·마스크에 없으면 null */
+export function headImageUrl({ sheet, art }: HeadArt, look: DotLook): string | null {
   const key = `${look.id}|${look.hair}|${look.top}`
   if (headUrls.has(key)) return headUrls.get(key) ?? null
   const frame = sheet.frames.get(look.id)
-  const canvas = frame ? paintCharacter(art, look.id, [headRectOf(art.atlas.data, art.atlas.width, frame)], look.hair, look.top) : null
+  const canvas = frame ? paintCharacter(art, look.id, [frame], look.hair, look.top) : null
   const url = canvas ? canvas.toDataURL() : null
   headUrls.set(key, url)
   return url

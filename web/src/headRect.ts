@@ -2,6 +2,7 @@
  * 목록 아바타·트레이 알림에 쓸 인물 머리 사각형 (순수). 인물마다 머리 폭·자리가 달라 정해진 한 자리로 자르면 넓은 머리(afro 등)가 잘려서,
  * 그 칸 그림에서 머리를 찾아 맞춘다. 머리 찾기는 퇴근 거리 창 얼굴 headBox(tools/sprites/street_seats.py)와 같은 규칙:
  * 칸의 맨 위 불투명 줄부터 HEAD_ROWS 줄 안의 불투명 가로 범위.
+ * 화면은 실행 중에 부르지 않는다 — 머리 아틀라스를 만드는 tools/sprites/heads.mts 가 부른다 (규칙을 고치면 다시 돌린다).
  * desktop/src/noticeFace.ts 의 headRectOf 가 같은 사본이다 (desktop 은 web 을 import 하지 않는다. 테스트가 같은 결과인지 본다)
  */
 
