@@ -9,6 +9,13 @@ import { NotificationsTab } from './NotificationsTab'
 /** 이 웹 화면을 빌드한 앱 버전·커밋 ("0.2.0 · d36e293", vite.config.ts 의 define) */
 declare const __APP_VERSION__: string
 
+declare global {
+  interface Window {
+    /** 안드로이드 앱이 WebView 에 넣는 브리지 (앱 0.2.5 부터) */
+    PrayApp?: { version(): string }
+  }
+}
+
 const MODE_OPTIONS: { value: ThemeChoice; label: string }[] = [
   { value: 'light', label: 'Light' },
   { value: 'dark', label: 'Dark' },
@@ -52,6 +59,7 @@ function AppTab() {
   const vars = paletteVars(current.palette, mode)
   const isCustomAccent = current.accent.startsWith('#')
   const [hexDraft, setHexDraft] = useState(isCustomAccent ? current.accent : '')
+  const androidVersion = window.PrayApp?.version()
 
   function update(change: Partial<Appearance>) {
     setAppearance({ ...current, ...change })
@@ -178,7 +186,10 @@ function AppTab() {
           Reset to defaults
         </button>
       </div>
-      <span className="appearance-hint">Pray {__APP_VERSION__}</span>
+      <span className="appearance-hint">
+        Pray {__APP_VERSION__}
+        {androidVersion && ` · Android ${androidVersion}`}
+      </span>
     </div>
   )
 }

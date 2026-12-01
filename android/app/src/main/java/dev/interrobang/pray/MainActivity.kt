@@ -312,6 +312,7 @@ class MainActivity : ComponentActivity() {
             PullRefresh.isBlocked(web.visibility == View.VISIBLE, isDispatchingDown, pageBlocksPull, web.canScrollVertically(-1))
         }
         web.addJavascriptInterface(PullBridge(), PullRefresh.BRIDGE_NAME)
+        web.addJavascriptInterface(AppBridge(), "PrayApp")
     }
 
     private inner class PullBridge {
@@ -319,6 +320,12 @@ class MainActivity : ComponentActivity() {
         fun report(blocked: Boolean) {
             pageBlocksPull = blocked
         }
+    }
+
+    /** 웹 설정 창의 버전 줄이 읽는다. 앱 버전 글자만 주므로 다른 출처 페이지가 불러도 해가 없다 */
+    private inner class AppBridge {
+        @JavascriptInterface
+        fun version(): String = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
     }
 
     private fun setupSetupScreen() {

@@ -26,6 +26,7 @@ Kotlin 한 모듈 `app`, 패키지 `dev.interrobang.pray`, minSdk 29·targetSdk�
 - `MainActivity.kt` — 화면 셋(랜딩·주소 입력·웹) 오가기·뒤로 가기, WebView·당겨 새로고침·못 붙음 화면·첨부 고르기·권한 한 번 묻기·알림이 넘긴 주소 열기
 - `FileTransfer.kt` — (순수) 웹 Files 탭 받기·공유 판정: 공유 주소 검사(`isShareUrl`)·Content-Disposition 파일 이름(`fileNameFromDisposition`, `filename*` 먼저)·받기 주소 `path=` 끝 이름(`fileNameFromUrl`)·저장 이름 다듬기(`safeFileName`)·확장자·브리지 이름 `PrayShare`·공유 상한 100MB
 - `FileTransfers.kt` — WebView 다운로드(`setDownloadListener` → DownloadManager)와 `PrayShare` 브리지(받아서 공유 창). `MainActivity.setupWebView` 가 `install()` 한다
+- 브리지 `PrayApp`(`MainActivity.AppBridge`) — `version()` 이 앱 versionName 을 준다. 웹 설정 창 App 탭의 버전 줄이 쓴다 (→ theme.md)
 - `AppUpdate.kt` — (순수) 앱 업데이트 판정·글자: `latest.json` 해석(`AppRelease`)·파일 이름 검사·새 버전·확인 간격·알림 한 번·https redirect·받은 APK 확인·`UpdateStatus` 글자·크기 상한
 - `AppUpdates.kt` — 앱 업데이트 확인·알림·받기·설치 창 (프로세스에 하나, 상태는 메인 스레드)
 - `res/layout/activity_main.xml` — `SwipeRefreshLayout`(`refresh`)로 감싼 WebView 위에 겹친 랜딩(`landing`, 역시 SwipeRefreshLayout)·주소 입력(`setup`)·못 붙음(`error`) 화면 · `landing_machine.xml` — PC 카드 하나 · `values/colors.xml`·`values-night/colors.xml` — 랜딩 색(`landing_*`, 라이트·다크) · `res/drawable/ic_launcher_*`·`ic_notification` — 로고 벡터 · `res/xml/network_security_config.xml` — cleartext 전부 허용 · `res/xml/file_paths.xml` — FileProvider(`<패키지>.files`) 경로: cache `camera/`(첨부 사진)·`share/`(공유할 파일)·`update/`(업데이트 APK)
