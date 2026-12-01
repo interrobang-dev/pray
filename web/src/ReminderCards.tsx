@@ -74,6 +74,8 @@ export function ReminderCards({ office, sessions, now, isHidden, onOpenReminders
     const watched = new Set<Element>()
     function measure() {
       frame = 0
+      // 패널을 미는 동안(useSwipeBack.ts)은 밀린 자리를 재지 않게 앞 자리를 둔다 (닫히면 DOM 이 바뀌어 다시 잰다)
+      if (app!.querySelector(':scope > .layout[data-swiping]')) return
       const next = measureArea(app!)
       setArea((prev) => (isSameArea(prev, next) ? prev : next))
       // 새로 생긴 것만 지켜본다 (observe 는 처음에 꼭 한 번 불러서, 다시 걸면 매 프레임 잰다)

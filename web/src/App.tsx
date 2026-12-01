@@ -19,6 +19,7 @@ import type { RowView } from './chatWindow'
 import { addToComposerDraft } from './composerDraft'
 import { hasUnsavedEdit, confirmDiscardUnsaved, whenLeavingAllowed } from './unsavedEdits'
 import { RESUME_HASH, sessionIdFromHash, shouldRestoreLastSession } from './sessionLink'
+import { useSwipeBack } from './useSwipeBack'
 import { PANEL_STATE, isPanelState, panelHistoryStep, shouldClosePanelOnPop } from './panelHistory'
 import { parseCollapsedGroupIds, statusSummary, summaryLabel, toggleCollapsedGroup, type StatusCount } from './listCollapse'
 import { isBtwShortcut } from './composerText'
@@ -860,6 +861,8 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
   }, [])
+  const panelRef = useRef<HTMLElement>(null)
+  useSwipeBack(panelRef, isNarrow && selected ? selected.id : null, () => whenLeavingAllowed(() => setSelectedId(null)))
 
   // 마지막에 연 세션을 남긴다 (닫으면 지운다). 처음 그릴 때의 "안 고름" 은 남기지 않는다 — 평소대로 열었다 옮겨 가도 기억이 남게
   const hasSelectedOnceRef = useRef(false)
@@ -2377,7 +2380,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
           />
         )}
         {selected && (
-          <section className="panel">
+          <section ref={panelRef} className="panel">
             <div className="panel-header">
               <b>
                 <PositionChip position={positionOf(selected)} />
