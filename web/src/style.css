@@ -9371,7 +9371,8 @@ button.machine-row:hover:not(:disabled) {
     flex-shrink: 0;
     gap: 2px;
   }
-  .layout.with-panel + .status-bar,
+  /* 사이에 알림 카드 칸(ReminderCards)이 있어 + 가 아니라 ~ 다 */
+  .layout.with-panel ~ .status-bar,
   .usage-prefix,
   .usage-refresh,
   .status-link-label,
