@@ -36,13 +36,22 @@ describe('missingHooks·withPrayHooks', () => {
     const other = { matcher: '*', hooks: [{ type: 'command', command: 'orca' }] }
     const settings = { theme: 'auto', hooks: { Stop: [other, { hooks: [{ type: 'http', url: HOOK_URL, timeout: 9 }] }], PermissionRequest: [other] } }
     const before = JSON.stringify(settings)
-    expect(missingHooks(settings)).toEqual(['SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'PostToolUse', 'SessionEnd', 'PermissionRequest (AskUserQuestion)'])
+    expect(missingHooks(settings)).toEqual(['SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'PostToolUse', 'StopFailure', 'SessionEnd', 'PermissionRequest (AskUserQuestion)'])
     const next = withPrayHooks(settings) as any
     expect(JSON.stringify(settings)).toBe(before)
     expect(next.theme).toBe('auto')
     expect(next.hooks.Stop).toHaveLength(2)
     expect(next.hooks.PermissionRequest[0]).toEqual(other)
     expect(next.hooks.PermissionRequest).toHaveLength(3)
+  })
+
+  it('StopFailure 가 없던 옛 설치에는 그것만 더한다', () => {
+    const http = { hooks: [{ type: 'http', url: HOOK_URL, timeout: 2 }] }
+    const hooks: Record<string, unknown[]> = {}
+    for (const event of ['SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'PostToolUse', 'Stop', 'SessionEnd']) hooks[event] = [http]
+    hooks.PermissionRequest.push({ matcher: 'AskUserQuestion', hooks: [{ type: 'http', url: ASK_HOOK_URL, timeout: 3600 }] })
+    expect(missingHooks({ hooks })).toEqual(['StopFailure'])
+    expect((withPrayHooks({ hooks }) as any).hooks.StopFailure).toEqual([http])
   })
 
   it('꼴이 틀린 hooks 는 던진다 (덮어쓰지 않게)', () => {

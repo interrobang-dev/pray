@@ -52,7 +52,7 @@
 
 ```
 npm install
-npm run hooks:install     # ~/.claude/settings.json 에 http 훅 7개 추가 (상태용 6개 + AskUserQuestion 질문 훅 1개. 기존 훅은 안 건드림. 서버가 시작할 때와 1분마다 빠진 것을 저절로 넣으므로 서버를 띄우기 전에 미리 넣을 때만)
+npm run hooks:install     # ~/.claude/settings.json 에 http 훅 8개 추가 (상태용 7개 + AskUserQuestion 질문 훅 1개. 기존 훅은 안 건드림. 서버가 시작할 때와 1분마다 빠진 것을 저절로 넣으므로 서버를 띄우기 전에 미리 넣을 때만)
 npm run build             # web/dist 생성. 서버가 이걸 정적으로 제공한다
 npm run desktop           # 트레이 앱 실행 (호스트·서버를 자식으로 띄우고 창에 사무실을 연다)
 npm run package           # 설치 파일 release/dist/Pray-Setup-<버전>.exe (web 빌드 먼저. 올리기는 태그 push → .github/workflows/release.yml)

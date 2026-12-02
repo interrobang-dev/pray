@@ -6,8 +6,8 @@ import { copyFileSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFil
 import { dirname } from 'node:path'
 
 export const HOOK_URL = 'http://127.0.0.1:4710/api/hook'
-/** 상태용 훅을 거는 이벤트 */
-export const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'PostToolUse', 'Stop', 'SessionEnd'] as const
+/** 상태용 훅을 거는 이벤트. StopFailure = API 오류(연결 끊김·사용 한도·로그인 만료 등)로 끝난 차례 — 이때는 Stop 이 오지 않는다 */
+export const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'PostToolUse', 'Stop', 'StopFailure', 'SessionEnd'] as const
 /** AskUserQuestion 을 웹에서 답할 때까지 서버가 붙잡는 훅. 상태용 훅과 따로 둔다 (timeout 1시간) */
 export const ASK_HOOK_URL = 'http://127.0.0.1:4710/api/hook/ask'
 const ASK_HOOK_LABEL = 'PermissionRequest (AskUserQuestion)'

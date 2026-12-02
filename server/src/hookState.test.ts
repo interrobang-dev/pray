@@ -24,6 +24,13 @@ describe('applyHook', () => {
     expect(working?.lastAssistantText).toBe('끝')
   })
 
+  it('ends a turn that failed with an API error (StopFailure) as my-turn without taking the error text as the last message', () => {
+    const working = applyHook(applyHook(undefined, { ...base, hook_event_name: 'Stop', last_assistant_message: '앞 차례 말' }, now), { ...base, hook_event_name: 'UserPromptSubmit' }, now)
+    const failed = applyHook(working, { ...base, hook_event_name: 'StopFailure', last_assistant_message: 'API Error: Connection lost mid-response.' }, now)
+    expect(failed).toMatchObject({ status: 'my-turn', workingSince: null, lastAssistantText: '앞 차례 말', isInterrupted: true })
+    expect(applyHook(failed, { ...base, hook_event_name: 'UserPromptSubmit' }, now)).toMatchObject({ status: 'working', isInterrupted: false })
+  })
+
   it('ignores unknown events', () => {
     const previous = applyHook(undefined, { ...base, hook_event_name: 'Stop' }, now)
     expect(applyHook(previous, { ...base, hook_event_name: 'PreCompact' }, now)).toBe(previous)

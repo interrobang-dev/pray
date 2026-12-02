@@ -36,6 +36,18 @@ describe('summarizeTranscript turn', () => {
     expect(turnOf(human(), finalText('쓰던 글', null), human('[Request interrupted by user]'))).toMatchObject({ kind: 'interrupted' })
   })
 
+  it('is interrupted when the turn ended with an API error response (no Stop hook comes then)', () => {
+    // 실제 jsonl 꼴 (2.1.332·2.1.333): synthetic 응답 + isApiErrorMessage, 그 뒤 turn_duration 만 오고 사람의 다음 지시를 기다린다
+    const apiError = (text: string, error: string) =>
+      line({ type: 'assistant', message: { model: '<synthetic>', stop_reason: 'stop_sequence', content: [{ type: 'text', text }] }, error, isApiErrorMessage: true })
+    const after = line({ type: 'system', subtype: 'turn_duration' })
+    expect(turnOf(human(), toolCall(), toolResult(), apiError('API Error: Connection lost mid-response. The response above may be incomplete.', 'server_error'), after)).toEqual({ kind: 'interrupted', text: null })
+    expect(turnOf(human(), apiError("You've hit your 5-hour limit · resets 3am (Asia/Seoul)", 'rate_limit'))).toMatchObject({ kind: 'interrupted' })
+    // API 오류가 아닌 synthetic 응답("No response requested." 등)은 여전히 차례를 바꾸지 않는다
+    const synthetic = line({ type: 'assistant', message: { model: '<synthetic>', stop_reason: 'stop_sequence', content: [{ type: 'text', text: 'No response requested.' }] } })
+    expect(turnOf(human(), toolCall(), synthetic)).toMatchObject({ kind: 'in-progress' })
+  })
+
   it('is in-progress in the middle of a turn without a process boundary', () => {
     expect(turnOf(human())).toMatchObject({ kind: 'in-progress' })
     expect(turnOf(human(), toolCall())).toMatchObject({ kind: 'in-progress' })

@@ -2,7 +2,7 @@ import { isInterruptText } from './interrupt.js'
 
 /**
  * 주 대화 줄의 마지막 차례가 어떻게 끝났는지 (훅 상태를 모를 때 jsonl 로 표시 상태를 다시 만드는 데 쓴다).
- * none = 대화 없음, ended = claude 최종 응답으로 끝남, interrupted = 중지 줄로 끝남,
+ * none = 대화 없음, ended = claude 최종 응답으로 끝남, interrupted = 중지 줄·API 오류 응답으로 끝남,
  * cut = 차례 중간(응답 전·도구 호출·도구 결과)에서 끊겼고 그 뒤에 프로세스 경계(cost-state)가 있음, in-progress = 차례 중간이고 경계가 없음
  */
 export type TurnKind = 'none' | 'ended' | 'interrupted' | 'cut' | 'in-progress'
@@ -78,7 +78,8 @@ function turnEventOf(record: Record<string, unknown>): TurnEvent | null {
     return attachment.prompt.startsWith('<') ? null : 'input'
   }
   if (record.type === 'assistant') {
-    if (message?.model === SYNTHETIC_MODEL) return null
+    // API 오류 응답(연결 끊김·사용 한도 등)은 그 자리에서 차례가 끝난다 (Stop 훅도 없다). 사람이 이어서 지시해야 해 중지처럼 본다
+    if (message?.model === SYNTHETIC_MODEL) return record.isApiErrorMessage === true ? 'interrupt' : null
     const blocks = Array.isArray(message?.content) ? (message.content as ContentBlock[]) : []
     if (blocks.some((block) => block.type === 'tool_use')) return 'working'
     const stopReason = message?.stop_reason

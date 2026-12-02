@@ -20,7 +20,7 @@ export interface HookState {
   statusBeforeEnd: HookStatus | null
   /** 마지막 UserPromptSubmit 시각. 차례가 끝나도 남는다 — 팀원 task 가 끝난 뒤 새 차례가 있었는지 본다 (turnEnd.ts). 못 봤으면 null */
   lastPromptAt: string | null
-  /** 웹 중지(applyInterrupted)로 my-turn 이 됐는지. 다음 훅에서 지운다 (SessionEnd 는 끝나기 직전 값을 남긴다 — statusBeforeEnd 와 같이 쓴다) */
+  /** 웹 중지(applyInterrupted)·API 오류(StopFailure 훅)로 마지막 말 없이 my-turn 이 됐는지. 다음 훅에서 지운다 (SessionEnd 는 끝나기 직전 값을 남긴다 — statusBeforeEnd 와 같이 쓴다) */
   isInterrupted: boolean
 }
 
@@ -30,6 +30,8 @@ const statusByEvent: Record<string, HookStatus> = {
   PermissionRequest: 'needs-approval',
   PostToolUse: 'working',
   Stop: 'my-turn',
+  // API 오류로 끝난 차례. Claude Code 는 이때 Stop 을 보내지 않아(2.1.334 바이너리: api_error 로 돌아가기 전 StopFailure 만) 안 받으면 working 에 남는다
+  StopFailure: 'my-turn',
   SessionEnd: 'ended',
 }
 
@@ -101,6 +103,7 @@ export function applyHook(
           : null,
     statusBeforeEnd: payload.hook_event_name === 'SessionEnd' ? previous?.status ?? null : null,
     lastPromptAt: payload.hook_event_name === 'UserPromptSubmit' ? now.toISOString() : previous?.lastPromptAt ?? null,
-    isInterrupted: payload.hook_event_name === 'SessionEnd' ? previous?.isInterrupted ?? false : false,
+    // StopFailure 의 last_assistant_message 는 오류 문구라 마지막 말로 쓰지 않고, 물음 판정 없이 my-turn 으로 보이게 한다 (turnEnd.ts)
+    isInterrupted: payload.hook_event_name === 'SessionEnd' ? previous?.isInterrupted ?? false : payload.hook_event_name === 'StopFailure',
   }
 }
