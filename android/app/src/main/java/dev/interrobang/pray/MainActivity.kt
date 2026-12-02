@@ -101,13 +101,23 @@ class MainActivity : ComponentActivity() {
     // 음성 입력 (→ Voice.kt). 이벤트는 메인 스레드에서 웹으로 던진다
     private val voice = VoiceRecorder { type, message -> dispatchVoice(type, message) }
     private val voicePermissionPending = AtomicBoolean(false)
+    /** Live 계속 듣기 (→ Voice.kt VoiceLiveStreamer). 눌러서 말하기와 마이크를 같이 쓰지 않는다 */
+    private val voiceLive = VoiceLiveStreamer { type, pcm, message -> dispatchVoiceLive(type, pcm, message) }
+    /** 권한 창을 띄운 것이 Live 요청인지 (결과가 오면 그쪽을 시작한다) */
+    @Volatile private var isLivePermissionRequest = false
 
     /** 웹 스레드가 읽는 지금 페이지 주소 (WebView.url 은 메인 스레드에서만 부를 수 있다) */
     @Volatile private var pageUrl: String? = null
 
     private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (!voicePermissionPending.getAndSet(false)) return@registerForActivityResult
-        if (granted) voice.start() else dispatchVoice("denied", null)
+        if (isLivePermissionRequest) {
+            if (granted) voiceLive.start() else dispatchVoiceLive("denied", null, null)
+        } else if (granted) {
+            voice.start()
+        } else {
+            dispatchVoice("denied", null)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -183,6 +193,7 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         isResumedNow = false
         voice.cancel(wait = false)
+        voiceLive.stop(notify = true, wait = false) // 웹이 Live 를 끈다 (돌아와도 저절로 다시 듣지 않는다)
         landing.stop()
         AppState.visibleMachineName = null
         CookieManager.getInstance().flush()
@@ -227,6 +238,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         backHandler.removeCallbacks(backLongPress)
         voice.cancel(wait = false)
+        voiceLive.stop(notify = false, wait = false)
         fileCallback?.onReceiveValue(null)
         fileCallback = null
         web.destroy()
@@ -269,6 +281,7 @@ class MainActivity : ComponentActivity() {
                 hasMainFrameError = false
                 pageUrl = url
                 voice.cancel(wait = false) // 다른 페이지로 가면 녹음을 버린다
+                voiceLive.stop(notify = false, wait = false)
                 noteUrl(url)
             }
 
@@ -349,15 +362,35 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun voiceStart(): String {
             if (!canRecordFromPage()) return "unsupported"
-            if (voice.isActive) return "busy"
+            if (voice.isActive || voiceLive.isActive) return "busy"
             if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                 voice.start()
                 return "ok"
             }
             if (!voicePermissionPending.compareAndSet(false, true)) return "busy"
+            isLivePermissionRequest = false
             runOnUiThread { micPermission.launch(Manifest.permission.RECORD_AUDIO) }
             return "ok"
         }
+
+        /** Live 계속 듣기 시작: "ok" | "busy" | "unsupported". 결과·pcm 조각은 'pray-voice-live' 이벤트로 (앱 0.2.7 부터) */
+        @JavascriptInterface
+        fun voiceLiveStart(): String {
+            if (!canRecordFromPage()) return "unsupported"
+            if (voice.isActive || voiceLive.isActive) return "busy"
+            if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                voiceLive.start()
+                return "ok"
+            }
+            if (!voicePermissionPending.compareAndSet(false, true)) return "busy"
+            isLivePermissionRequest = true
+            runOnUiThread { micPermission.launch(Manifest.permission.RECORD_AUDIO) }
+            return "ok"
+        }
+
+        /** Live 듣기를 멈춘다 (이벤트 없음). 읽기 스레드가 끝나길 기다려 바로 다시 시작해도 busy 가 아니다 */
+        @JavascriptInterface
+        fun voiceLiveStop() = voiceLive.stop(notify = false, wait = true)
 
         @JavascriptInterface
         fun voiceStop() = voice.stop()
@@ -379,6 +412,11 @@ class MainActivity : ComponentActivity() {
 
     private fun dispatchVoice(type: String, message: String?) {
         val script = Voice.eventScript(type, message)
+        runOnUiThread { if (!isDestroyed) web.evaluateJavascript(script, null) }
+    }
+
+    private fun dispatchVoiceLive(type: String, pcmBase64: String?, message: String?) {
+        val script = Voice.liveEventScript(type, pcmBase64, message)
         runOnUiThread { if (!isDestroyed) web.evaluateJavascript(script, null) }
     }
 

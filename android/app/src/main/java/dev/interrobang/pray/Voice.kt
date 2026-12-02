@@ -10,10 +10,15 @@ import java.nio.ByteOrder
 import java.util.Base64
 import org.json.JSONObject
 
-/** (순수) 음성 입력: wav 만들기·웹에 보낼 이벤트 스크립트·상수. 브리지 `PrayApp` 의 voice* 메서드가 VoiceRecorder 를 쓴다 */
+/**
+ * (순수) 음성 입력: wav 만들기·웹에 보낼 이벤트 스크립트·상수. 브리지 `PrayApp` 의 voice* 메서드가 VoiceRecorder(눌러서 말하기)를,
+ * voiceLive* 메서드가 VoiceLiveStreamer(Live 계속 듣기)를 쓴다
+ */
 object Voice {
     const val SAMPLE_RATE = 16000
     const val MAX_SECONDS = 60
+    /** Live: 웹에 넘기는 pcm 조각 = 100ms (1600 샘플, 3200 바이트) */
+    const val LIVE_CHUNK_SAMPLES = SAMPLE_RATE / 10
     private const val HEADER_SIZE = 44
 
     /** 16kHz mono 16bit PCM 에 44바이트 RIFF 헤더를 붙인다 */
@@ -43,6 +48,23 @@ object Voice {
         val detail = JSONObject().put("type", type)
         if (message != null) detail.put("message", message)
         return "window.dispatchEvent(new CustomEvent('pray-voice',{detail:$detail}))"
+    }
+
+    /** 16bit 샘플 앞 count 개 → little-endian 바이트 (wav data 와 같은 꼴) */
+    fun pcmBytes(samples: ShortArray, count: Int): ByteArray {
+        val buffer = ByteBuffer.allocate(count * 2).order(ByteOrder.LITTLE_ENDIAN)
+        buffer.asShortBuffer().put(samples, 0, count)
+        return buffer.array()
+    }
+
+    /**
+     * Live 이벤트 `pray-voice-live` 스크립트. type = started | pcm(pcm = 16kHz mono 16bit LE 조각의 base64) | stopped(앱이 스스로 멈춤) | denied | error(message)
+     */
+    fun liveEventScript(type: String, pcmBase64: String? = null, message: String? = null): String {
+        val detail = JSONObject().put("type", type)
+        if (pcmBase64 != null) detail.put("pcm", pcmBase64)
+        if (message != null) detail.put("message", message)
+        return "window.dispatchEvent(new CustomEvent('pray-voice-live',{detail:$detail}))"
     }
 }
 
@@ -154,5 +176,93 @@ class VoiceRecorder(private val emit: (type: String, message: String?) -> Unit) 
     }
 
     private fun isCancelled() = synchronized(lock) { cancelled }
+    private fun shouldStop() = synchronized(lock) { stopRequested }
+}
+
+/**
+ * Live 계속 듣기: 멈출 때까지 AudioRecord 를 읽어 100ms 조각마다 [emit]("pcm", base64) 한다 (말 감지·받아쓰기는 웹이 한다).
+ * 이벤트 started·pcm·stopped·error 는 [emit] 으로 (부른 쪽이 메인 스레드로 옮긴다). 웹이 부른 stop 은 이벤트가 없다
+ */
+class VoiceLiveStreamer(private val emit: (type: String, pcmBase64: String?, message: String?) -> Unit) {
+    private val lock = Any()
+    private var thread: Thread? = null
+    private var stopRequested = false
+
+    val isActive: Boolean get() = synchronized(lock) { thread != null }
+
+    /** 듣기를 시작한다 (RECORD_AUDIO 권한이 있어야 한다). 이미 듣는 중이면 아무것도 안 한다 */
+    fun start() {
+        val worker = Thread { run() }.apply { isDaemon = true }
+        synchronized(lock) {
+            if (thread != null) return
+            stopRequested = false
+            thread = worker
+        }
+        worker.start()
+    }
+
+    /** 멈춘다. [notify] 면 웹에 "stopped" (앱이 스스로 멈출 때 — 화면을 떠남). [wait] 이면 읽기 스레드가 끝나길 1초까지 기다린다 */
+    fun stop(notify: Boolean, wait: Boolean) {
+        val worker = synchronized(lock) {
+            val running = thread ?: return
+            stopRequested = true
+            running
+        }
+        if (notify) emit("stopped", null, null)
+        if (wait && worker !== Thread.currentThread()) worker.join(1000)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun run() {
+        var record: AudioRecord? = null
+        try {
+            val minBuffer = AudioRecord.getMinBufferSize(Voice.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            if (minBuffer <= 0) return fail(null, "Recording is not supported")
+            val bufferSize = maxOf(minBuffer, Voice.LIVE_CHUNK_SAMPLES * 2 * 4)
+            record = create(MediaRecorder.AudioSource.VOICE_RECOGNITION, bufferSize)
+                ?: create(MediaRecorder.AudioSource.MIC, bufferSize)
+            if (record == null) return fail(null, "Can't open the microphone")
+            record.startRecording()
+            if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) return fail(record, "Can't start recording")
+            if (!shouldStop()) emit("started", null, null)
+            val chunk = ShortArray(Voice.LIVE_CHUNK_SAMPLES)
+            while (!shouldStop()) {
+                var filled = 0
+                while (filled < chunk.size && !shouldStop()) {
+                    val read = record.read(chunk, filled, chunk.size - filled)
+                    if (read < 0) return fail(record, "Recording failed")
+                    filled += read
+                }
+                if (filled > 0 && !shouldStop()) emit("pcm", Voice.base64(Voice.pcmBytes(chunk, filled)), null)
+            }
+            record.stop()
+            record.release()
+            record = null
+            synchronized(lock) { thread = null }
+        } catch (error: Exception) {
+            fail(record, "Recording failed")
+        }
+    }
+
+    private fun create(source: Int, bufferSize: Int): AudioRecord? = try {
+        val record = AudioRecord(source, Voice.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufferSize)
+        if (record.state == AudioRecord.STATE_INITIALIZED) record else record.also { it.release() }.let { null }
+    } catch (error: Exception) {
+        null
+    }
+
+    private fun fail(record: AudioRecord?, message: String) {
+        try {
+            record?.release()
+        } catch (ignored: Exception) {
+        }
+        val report = synchronized(lock) {
+            val keep = !stopRequested
+            thread = null
+            keep
+        }
+        if (report) emit("error", null, message)
+    }
+
     private fun shouldStop() = synchronized(lock) { stopRequested }
 }

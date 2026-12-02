@@ -47,4 +47,27 @@ class VoiceTest {
         )
         assertTrue(Voice.eventScript("error", "a\"b").contains("\"message\":\"a\\\"b\""))
     }
+
+    @Test
+    fun pcmBytesAreLittleEndian() {
+        val bytes = Voice.pcmBytes(shortArrayOf(0x0102, -2, 7), 2)
+        assertEquals(listOf<Byte>(0x02, 0x01, 0xFE.toByte(), 0xFF.toByte()), bytes.toList())
+    }
+
+    @Test
+    fun liveChunkIs100ms() {
+        assertEquals(1600, Voice.LIVE_CHUNK_SAMPLES)
+    }
+
+    @Test
+    fun liveEventScriptUsesItsOwnEventName() {
+        assertEquals(
+            "window.dispatchEvent(new CustomEvent('pray-voice-live',{detail:{\"type\":\"started\"}}))",
+            Voice.liveEventScript("started"),
+        )
+        val pcm = Voice.liveEventScript("pcm", "AAEC")
+        assertTrue(pcm.contains("\"pcm\":\"AAEC\""))
+        assertFalse(pcm.contains("message"))
+        assertTrue(Voice.liveEventScript("error", message = "Recording failed").contains("\"message\":\"Recording failed\""))
+    }
 }
