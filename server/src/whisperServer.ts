@@ -54,9 +54,12 @@ export class WhisperServer {
     this.base = `http://127.0.0.1:${config.port}`
   }
 
-  /** 받아쓰기 (줄 세움). 실패는 VoiceError (영어 문구) */
-  transcribe(wav: Buffer, prompt: string): Promise<string> {
-    const run = () => this.runTranscribe(wav, prompt)
+  /**
+   * 받아쓰기 (줄 세움). 실패는 VoiceError (영어 문구).
+   * isCancelled 가 차례가 왔을 때 true 면 whisper 에 보내지 않고 null (Live 부분 자막 요청을 화면이 끊었을 때 — 최종 받아쓰기가 그 뒤에 밀리지 않게)
+   */
+  transcribe(wav: Buffer, prompt: string, isCancelled?: () => boolean): Promise<string | null> {
+    const run = () => (isCancelled?.() ? Promise.resolve(null) : this.runTranscribe(wav, prompt))
     const result = this.queue.then(run, run)
     this.queue = result.catch(() => undefined)
     return result

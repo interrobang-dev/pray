@@ -1653,6 +1653,7 @@ async function voiceContextOf(sessionId: string | null): Promise<VoiceContext> {
 
 /**
  * 받아쓰기: 본문 = 16kHz mono 16bit PCM wav (60초까지) → `{ text }` (빈 글일 수 있다). 힌트는 ?sessionId= 세션의 이름·역할·팀·파트 + 고정 낱말.
+ * ?partial=1 = Live 부분 자막 (로그 없음, 끊긴 요청은 whisper 에 안 보냄).
  * whisper-server 는 첫 요청 때 띄우고, 요청은 한 번에 하나씩 보낸다
  */
 app.post('/api/voice/transcribe', async (req, res) => {
@@ -1685,11 +1686,19 @@ app.post('/api/voice/transcribe', async (req, res) => {
     res.json({ text: '' })
     return
   }
+  // Live 부분 자막(?partial=1): 성공 로그를 남기지 않고(1초마다 온다), 차례가 오기 전에 화면이 끊었으면 whisper 에 보내지 않는다
+  const isPartial = req.query.partial === '1'
+  let isClosed = false
+  res.on('close', () => {
+    isClosed = true
+  })
   const prompt = buildVoicePrompt(await voiceContextOf(sessionId ?? null))
   try {
     const startedAt = Date.now()
-    const text = cleanTranscript(await whisper.transcribe(wav, prompt))
-    console.log(`받아쓰기 ${(pcmBytes / 32000).toFixed(1)}초 → ${text.length}자, ${Date.now() - startedAt}ms`)
+    const raw = await whisper.transcribe(wav, prompt, isPartial ? () => isClosed : undefined)
+    if (raw === null) return
+    const text = cleanTranscript(raw)
+    if (!isPartial) console.log(`받아쓰기 ${(pcmBytes / 32000).toFixed(1)}초 → ${text.length}자, ${Date.now() - startedAt}ms`)
     res.json({ text })
   } catch (error) {
     if (!(error instanceof VoiceError)) console.error(`받아쓰기 실패: ${error}`)

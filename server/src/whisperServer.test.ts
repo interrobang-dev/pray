@@ -95,4 +95,17 @@ describe('WhisperServer', () => {
     expect(maxActive).toBe(1)
     expect(world.inferences.map((i) => i.prompt)).toEqual(['a', 'b', 'c'])
   })
+
+  it('차례가 왔을 때 끊긴 요청(Live 부분 자막)은 whisper 에 보내지 않고 null', async () => {
+    const world = fakeWorld({ initial: 'ok', inferenceDelayMs: 20 })
+    const server = new WhisperServer(config, world.deps)
+    let isCancelled = false
+    const first = server.transcribe(wav, 'a')
+    const partial = server.transcribe(wav, 'partial', () => isCancelled)
+    const last = server.transcribe(wav, 'final')
+    isCancelled = true
+    expect(await partial).toBeNull()
+    await Promise.all([first, last])
+    expect(world.inferences.map((i) => i.prompt)).toEqual(['a', 'final'])
+  })
 })
