@@ -8,7 +8,7 @@ paths:
 
 폰(S26)에서 Pray 를 앱으로 쓴다: 앱을 열면 네이티브 랜딩(Tailscale 상태·PC 카드)이 뜨고, 카드를 누르면 전체 화면 WebView 가 그 PC 의 Pray 웹을 그대로 띄우고, 포그라운드 서비스가 Tailscale 로 각 PC 의 알림 스트림(SSE)을 붙들어 안드로이드 알림을 띄운다. 설계 전문은 `docs/plans/2026-11-26-android-app-design.md`. 서버 쪽 스트림(`GET /api/notifications/stream`)은 `host.md` "알림 이벤트 스트림"·`server-api.md`. 이 영역을 고치면 이 파일의 그 줄을 고쳐 쓴다.
 
-하지 않는 것: 다른 앱에서 받기(다른 앱의 공유 → 세션 첨부, 2단계. 반대 방향인 Pray 파일 → 다른 앱은 아래 "받기·공유") · 부팅 뒤 자동 시작(앱을 열면 서비스가 시작된다) · 스토어 배포 · 설치 창 없는 자동 업데이트(새 버전을 알리고, 사람이 누르면 받아 시스템 설치 창까지만) · 웹을 보는 동안 앱 안 업데이트 안내(알림과 랜딩만) · 알림 판정(서버가 한다. 앱이 따로 판정하면 규칙이 두 벌이 된다) · 음성 입력(키보드 마이크로 된다).
+하지 않는 것: 다른 앱에서 받기(다른 앱의 공유 → 세션 첨부, 2단계. 반대 방향인 Pray 파일 → 다른 앱은 아래 "받기·공유") · 부팅 뒤 자동 시작(앱을 열면 서비스가 시작된다) · 스토어 배포 · 설치 창 없는 자동 업데이트(새 버전을 알리고, 사람이 누르면 받아 시스템 설치 창까지만) · 웹을 보는 동안 앱 안 업데이트 안내(알림과 랜딩만) · 알림 판정(서버가 한다. 앱이 따로 판정하면 규칙이 두 벌이 된다) · 음성 인식·글자 변환(앱은 녹음만 하고 wav 를 웹에 넘긴다. 변환은 서버).
 
 ## 구조
 
@@ -26,7 +26,8 @@ Kotlin 한 모듈 `app`, 패키지 `dev.interrobang.pray`, minSdk 29·targetSdk�
 - `MainActivity.kt` — 화면 셋(랜딩·주소 입력·웹) 오가기·뒤로 가기, WebView·당겨 새로고침·못 붙음 화면·첨부 고르기·권한 한 번 묻기·알림이 넘긴 주소 열기
 - `FileTransfer.kt` — (순수) 웹 Files 탭 받기·공유 판정: 공유 주소 검사(`isShareUrl`)·Content-Disposition 파일 이름(`fileNameFromDisposition`, `filename*` 먼저)·받기 주소 `path=` 끝 이름(`fileNameFromUrl`)·저장 이름 다듬기(`safeFileName`)·확장자·브리지 이름 `PrayShare`·공유 상한 100MB
 - `FileTransfers.kt` — WebView 다운로드(`setDownloadListener` → DownloadManager)와 `PrayShare` 브리지(받아서 공유 창). `MainActivity.setupWebView` 가 `install()` 한다
-- 브리지 `PrayApp`(`MainActivity.AppBridge`) — `version()` 이 앱 versionName 을 준다. 웹 설정 창 App 탭의 버전 줄이 쓴다 (→ theme.md)
+- 브리지 `PrayApp`(`MainActivity.AppBridge`) — `version()` 이 앱 versionName 을 준다. 웹 설정 창 App 탭의 버전 줄이 쓴다 (→ theme.md). `voice*` 는 아래 "음성 입력"
+- `Voice.kt` — `Voice`(순수: wav 44바이트 헤더 붙이기·base64·웹에 던질 `pray-voice` 이벤트 스크립트·16kHz·60초 상수)와 `VoiceRecorder`(AudioRecord 읽기 스레드·상태·이벤트 콜백)
 - `AppUpdate.kt` — (순수) 앱 업데이트 판정·글자: `latest.json` 해석(`AppRelease`)·파일 이름 검사·새 버전·확인 간격·알림 한 번·https redirect·받은 APK 확인·`UpdateStatus` 글자·크기 상한
 - `AppUpdates.kt` — 앱 업데이트 확인·알림·받기·설치 창 (프로세스에 하나, 상태는 메인 스레드)
 - `res/layout/activity_main.xml` — `SwipeRefreshLayout`(`refresh`)로 감싼 WebView 위에 겹친 랜딩(`landing`, 역시 SwipeRefreshLayout)·주소 입력(`setup`)·못 붙음(`error`) 화면 · `landing_machine.xml` — PC 카드 하나 · `values/colors.xml`·`values-night/colors.xml` — 랜딩 색(`landing_*`, 라이트·다크) · `res/drawable/ic_launcher_*`·`ic_notification` — 로고 벡터 · `res/xml/network_security_config.xml` — cleartext 전부 허용 · `res/xml/file_paths.xml` — FileProvider(`<패키지>.files`) 경로: cache `camera/`(첨부 사진)·`share/`(공유할 파일)·`update/`(업데이트 APK)
@@ -57,6 +58,11 @@ Kotlin 한 모듈 `app`, 패키지 `dev.interrobang.pray`, minSdk 29·targetSdk�
   - **알림** 한 번: 채널 App updates(보통), "Pray 0.2.5 is ready", ID 2(세션 알림 칸은 1·2 를 피한다). 띄운 versionCode 는 SharedPreferences `notifiedUpdateCode`, 그보다 커야 다시 울린다. 알림이 꺼져 있으면 띄운 것으로 치지 않는다. 확인해서 새 버전이 없으면 알림을 걷고 받은 APK 를 지운다
   - **랜딩 줄**: 새 버전이 있는 동안 맨 위 "Pray 0.2.5 is ready" + [Update] (있는지는 메모리라 프로세스가 새로 뜨면 확인이 끝나야 보인다). [Update] → cache `update/` 에 `download.part` 로 받아(진행 %) 이름을 바꾸고, PackageManager 로 패키지 이름·versionCode 만 확인(서명은 안드로이드가 본다) → "설치 허용" 이 없으면 `ACTION_MANAGE_UNKNOWN_APP_SOURCES` 설정 화면, 있으면 시스템 설치 창. 맞는 파일이 이미 있으면 다시 받지 않으므로, 설정에서 켤 때 안드로이드가 앱을 끝내도(11 부터 그럴 수 있다) 돌아와 다시 누르면 바로 설치 창이다. 받는 사이 랜딩을 떠나면 설치 창을 띄우지 않고 "Downloaded. Tap Update to install" (웹을 보는 데 끼어들지 않게, 뒤에서는 Activity 를 못 띄운다)
   - **설치는 FileProvider + `ACTION_VIEW`** (PackageInstaller 세션이 아니라): 늘 시스템 설치 창이 뜨고 세션·상태 수신기·mutable PendingIntent 가 필요 없으며, 설치하며 앱 프로세스가 끝나도 이어 받을 것이 없다. 대신 결과(취소·서명 다름)를 모른다 — 줄이 남으니 다시 누르면 된다. 설치하면 서비스가 끝나 앱을 다시 열 때까지 알림이 안 온다 (부팅 뒤와 같다)
+- **음성 입력** (웹은 http 라 WebView `getUserMedia` 가 막혀 앱이 녹음하고 wav 를 넘긴다. 웹 쪽 계약 상대는 `web/`): 브리지 `PrayApp`
+  - `voiceStart()` → "ok" | "busy"(녹음 중이거나 권한 창이 떠 있음) | "unsupported"(마이크 없는 기기·**저장한 PC 가 아닌 페이지** — 브리지는 모든 페이지·frame 에 노출돼서 `pageUrl`(onPageStarted·doUpdateVisitedHistory 가 적는 @Volatile) 이 저장한 PC 일 때만 연다). RECORD_AUDIO 가 없으면 런타임 권한을 묻고(`micPermission` 런처, 이때도 "ok") 허용이면 녹음 시작·거부면 "denied" 이벤트
+  - `voiceStop()` 녹음을 멈추고 wav 를 만든 뒤 "stopped" · `voiceCancel()` 멈추고 버린다(이벤트 없음, 읽기 스레드가 끝나길 1초까지 기다려 바로 다시 시작해도 busy 가 아니다) · `voiceTakeWav()` 마지막 녹음을 wav(16kHz mono 16bit PCM, 44바이트 RIFF 헤더)의 base64(줄바꿈 없음)로, 없으면 "". 한 번 가져가면 비운다
+  - 앱 → 웹 이벤트: `window.dispatchEvent(new CustomEvent('pray-voice',{detail:{type}}))`, 메인 스레드의 `evaluateJavascript`. type = started(마이크가 실제로 열린 뒤) | stopped | denied | error(`detail.message` 영어 짧은 문구). 오래된 앱은 `typeof PrayApp.voiceStart !== 'function'` 이다
+  - 녹음: AudioRecord 16000Hz·MONO·PCM_16BIT, 소스 VOICE_RECOGNITION(안 되면 MIC), 별도 스레드, 60초에서 저절로 멈추고 "stopped". 취소(이벤트 없음): `onPause`(권한 창이 떠도 onPause 라 대기 중인 권한 요청은 지우지 않는다)·`onDestroy`·주 프레임 `onPageStarted`(같은 문서 해시 이동은 아님). 한 번에 하나, 메서드는 웹 스레드에서 불려 `VoiceRecorder` 는 lock 으로 지킨다
 - **화면 글자는 영어** (루트 규칙과 같다). 디버그 빌드는 WebView 원격 디버깅이 켜진다 (USB 로 PC Chrome `chrome://inspect`)
 
 ## 빌드·설치
@@ -86,5 +92,6 @@ Kotlin 한 모듈 `app`, 패키지 `dev.interrobang.pray`, minSdk 29·targetSdk�
 - 오래 두기: 삼성 배터리 관리·Doze 에서 서비스가 살아 있는지, 화면이 꺼진 동안 SSE 로 알림이 바로 오는지, 와이파이 ↔ LTE 전환 뒤 다시 붙는지, 시스템이 서비스를 죽였다 `START_STICKY` 로 되살릴 때 뒤에서 포그라운드 시작이 허용되는지
 - WebView 가 폰 다크 모드 전환을 Activity 재생성 없이 따라가는지 (`configChanges` 에 uiMode)
 - 받기·공유: 단위 테스트(`FileTransferTest`)·빌드만 했다. 실제 폰에서 `<a download>` 가 `onDownloadStart` 로 오는지(주 프레임 이동으로 처리돼 `onReceivedError`·못 붙음 화면이 뜨지 않는지)·그때 contentDisposition 이 채워 오는지, DownloadManager 가 cleartext http·Tailscale 주소·쿠키로 받는지(시스템 프로세스가 받는다), 한글 이름·같은 이름이 Downloads 에 어떻게 저장되는지, 완료 알림을 누르면 열리는지, 공유 창·받는 앱(카톡·Gmail 등)이 FileProvider URI 를 읽는지, 100MB 끊기, 실제 서버 받기 API(서버·웹은 다른 팀원이 동시에 만들었다)
+- 음성 입력: 단위 테스트(`VoiceTest`: wav 헤더·base64·이벤트 스크립트)·빌드만 했다. 실제 폰에서 권한 창 → 허용 후 바로 녹음 시작되는지·거부 때 "denied"·AudioRecord 가 열리는지(VOICE_RECOGNITION)·60초 자동 멈춤·onPause 취소·페이지 이동 취소·wav 가 서버에서 읽히는지·저장한 PC 판정이 Tailscale 주소 페이지에서 통과하는지·웹과 맞물리는 시간(started 이벤트가 `voiceStart` 반환보다 늦게 오는 것)은 보지 못했다
 - 앱 업데이트: 단위 테스트(`AppUpdateTest`)·빌드와 올리기 스크립트 `--dry-run`(가짜 gh 로 판정)까지다. 릴리스 `android` 가 아직 없어 실제 올리기·latest.json 받기·GitHub redirect 를 보지 못했고, 폰에서 알림(채널·누르면 랜딩)·랜딩 줄·진행 글자·"설치 허용" 설정을 다녀온 뒤 이어지는지·설치 창(다른 앱이 APK 를 열겠다고 나서 고르는 창이 뜨는지)·설치 뒤 알림이 걷히고 APK 가 지워지는지·삼성 Auto Blocker 가 막는지도 보지 못했다
 - `lintDebug` 는 `MainActivity.dispatchKeyEvent` 의 RestrictedApi 오류 3개로 실패한다 (뒤로 길게 누르기 때부터 있던 것. 빌드·테스트는 된다). 고치지 않았다

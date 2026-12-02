@@ -46,6 +46,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 앱을 새로 열면 늘 랜딩(Tailscale 상태·PC 카드, LandingScreen.kt). 카드를 누르면 전체 화면 WebView 로 Pray 웹을 띄운다.
@@ -95,6 +96,18 @@ class MainActivity : ComponentActivity() {
 
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         askBatteryOptimizationOnce()
+    }
+
+    // 음성 입력 (→ Voice.kt). 이벤트는 메인 스레드에서 웹으로 던진다
+    private val voice = VoiceRecorder { type, message -> dispatchVoice(type, message) }
+    private val voicePermissionPending = AtomicBoolean(false)
+
+    /** 웹 스레드가 읽는 지금 페이지 주소 (WebView.url 은 메인 스레드에서만 부를 수 있다) */
+    @Volatile private var pageUrl: String? = null
+
+    private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!voicePermissionPending.getAndSet(false)) return@registerForActivityResult
+        if (granted) voice.start() else dispatchVoice("denied", null)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -169,6 +182,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         isResumedNow = false
+        voice.cancel(wait = false)
         landing.stop()
         AppState.visibleMachineName = null
         CookieManager.getInstance().flush()
@@ -212,6 +226,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         backHandler.removeCallbacks(backLongPress)
+        voice.cancel(wait = false)
         fileCallback?.onReceiveValue(null)
         fileCallback = null
         web.destroy()
@@ -252,10 +267,13 @@ class MainActivity : ComponentActivity() {
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 hasMainFrameError = false
+                pageUrl = url
+                voice.cancel(wait = false) // 다른 페이지로 가면 녹음을 버린다
                 noteUrl(url)
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                pageUrl = url
                 noteUrl(url)
             }
 
@@ -326,6 +344,42 @@ class MainActivity : ComponentActivity() {
     private inner class AppBridge {
         @JavascriptInterface
         fun version(): String = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
+
+        /** 음성 입력 시작: "ok" | "busy" | "unsupported". 권한이 없으면 묻고(그래도 "ok") 결과는 이벤트로 */
+        @JavascriptInterface
+        fun voiceStart(): String {
+            if (!canRecordFromPage()) return "unsupported"
+            if (voice.isActive) return "busy"
+            if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                voice.start()
+                return "ok"
+            }
+            if (!voicePermissionPending.compareAndSet(false, true)) return "busy"
+            runOnUiThread { micPermission.launch(Manifest.permission.RECORD_AUDIO) }
+            return "ok"
+        }
+
+        @JavascriptInterface
+        fun voiceStop() = voice.stop()
+
+        @JavascriptInterface
+        fun voiceCancel() = voice.cancel(wait = true)
+
+        /** 마지막 녹음 wav(base64). 없으면 "". 한 번 가져가면 비운다 */
+        @JavascriptInterface
+        fun voiceTakeWav(): String = voice.takeWavBase64()
+    }
+
+    /** 브리지는 모든 페이지·frame 에 노출되니 마이크는 저장한 PC 페이지에서만 연다 */
+    private fun canRecordFromPage(): Boolean {
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)) return false
+        val url = pageUrl ?: return false
+        return Machines.machineFor(url, store.machines) != null
+    }
+
+    private fun dispatchVoice(type: String, message: String?) {
+        val script = Voice.eventScript(type, message)
+        runOnUiThread { if (!isDestroyed) web.evaluateJavascript(script, null) }
     }
 
     private fun setupSetupScreen() {
