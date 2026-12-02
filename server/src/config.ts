@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { dataDir } from '@pray/host/dataDir'
 import { parseVoiceConfig, type VoiceConfig } from './voice.js'
+import { parseServeListenerConfig, type ServeListenerConfig } from './serveListener.js'
 
 export interface SmtpConfig {
   host: string
@@ -18,19 +19,26 @@ export interface Config {
   smtp: SmtpConfig | null
   /** 음성 입력 whisper-server. 없거나 꼴이 틀리면 null (기능 없음) */
   voice: VoiceConfig | null
+  /** Tailscale serve 전용 리스너 (127.0.0.1:<port>, serveListener.ts). 없거나 꼴이 틀리면 null (열지 않는다) */
+  tailscaleServe: ServeListenerConfig | null
 }
 
-export function readConfig(): Config {
-  let parsed: Partial<Omit<Config, 'voice'>> & { voice?: unknown } = {}
+export function readConfig(mainPort: number): Config {
+  let parsed: Partial<Omit<Config, 'voice' | 'tailscaleServe'>> & { voice?: unknown; tailscaleServe?: unknown } = {}
   try {
     parsed = JSON.parse(readFileSync(join(dataDir(), 'config.json'), 'utf8'))
   } catch {
     // 파일 없음 → 로컬 전용 기본값
+  }
+  const tailscaleServe = parseServeListenerConfig(parsed.tailscaleServe, mainPort)
+  if (parsed.tailscaleServe !== undefined && !tailscaleServe) {
+    console.error(`config.json 의 tailscaleServe 꼴이 틀려 serve 리스너를 열지 않는다 (port 는 1~65535 정수이고 ${mainPort} 가 아니어야 한다)`)
   }
   return {
     bind: parsed.bind ?? '127.0.0.1',
     loginEmails: (parsed.loginEmails ?? []).map((e) => e.toLowerCase()),
     smtp: parsed.smtp ?? null,
     voice: parseVoiceConfig(parsed.voice),
+    tailscaleServe,
   }
 }

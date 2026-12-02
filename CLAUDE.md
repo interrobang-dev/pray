@@ -2,7 +2,7 @@
 
 앱 이름은 **Pray** (문구 "Do your best. Then pray."). 내부 이름도 pray 다 (패키지 `@pray/*`·루트 `pray`, 호스트 pipe `\\.\pipe\pray-host`, 환경변수 `PRAY_*`, MCP 서버 `pray`·도구 `team_*`, mod 플러그인 `pray`, localStorage `pray.*`, 알림 ID `pray`, 스케줄러 작업 `pray-*`). jk-corp 로 남은 것: 저장소·worktree 폴더 이름 (GitHub 저장소는 `interrobang-dev/pray`), 인증 쿠키 `jk_session`, 스프라이트 메타 키 `jkCorp`, 옛 이름을 읽는 호환 코드 (로고·글자 로고 → `theme.md`). 설정 폴더는 `~/.claude/pray/` (옛 `~/.claude/jk-corp/` 만 있으면 트레이·호스트·서버가 시작할 때 한 번 옮긴다 → `host.md` 의 `dataDir.ts`). Windows PC에서 돌아가는 Claude Code 세션 관제판. 세션을 픽셀 사무실의 직원으로 보여주고, 웹에서 띄운 세션은 조작하고 외부(터미널·IDE) 세션은 관찰만 한다. 설계 전문: `docs/plans/2026-10-20-session-office-design.md`.
 
-하지 않는 것: 외부 세션 조작(관찰만) · 코드 서명(설치 파일은 서명 없이 이 PC 에만 설치한다) · HTTPS(사내망 전제) · Claude 토큰 직접 갱신(Claude Code 가 한다).
+하지 않는 것: 외부 세션 조작(관찰만) · 코드 서명(설치 파일은 서명 없이 이 PC 에만 설치한다) · HTTPS 직접 제공(https 는 Tailscale serve 가 끝내고 전용 리스너로 넘긴다 → `security.md`) · Claude 토큰 직접 갱신(Claude Code 가 한다).
 
 ## 문서 지도 — 영역별 상세는 `.claude/rules/`
 
@@ -19,7 +19,7 @@
 | `session-state.md` | 세션 목록 순서·생존 판정·근무/휴식/퇴근·훅 상태·표시 상태(jsonl `turn`·turnEnd 규칙·Rest)·훅 전송 규칙 전문 |
 | `testing.md` | `npm run shot` 전체 사용법, 시험 서버·시험 호스트(임시 홈·가짜 pipe·preload), 실제 claude 를 node-pty 로 재기 |
 | `team.md` | 팀·파트 판정, 팀장·파트장 지침·MCP 도구, task 상태, 팀원 이름·모델·effort, worktree 파트 |
-| `security.md` | 인증(`auth.ts`)·DNS rebinding 을 막는 Host 검사·CSRF 를 막는 Origin 검사(`requestGuard.ts`)·훅 경로와 파일 클립보드 복사(`fileClipboard.ts`)·팀 폴더 열기(`openFolder.ts`)·대화 .html 을 Chrome 으로 열기(`openInChrome.ts`)·대화 속 경로 열기(`openPath.ts`)·폴더 고르기·git init(`folderPicker.ts`) 이 PC 전용·`index.ts` 미들웨어 순서 |
+| `security.md` | 인증(`auth.ts`)·Tailscale serve https 전용 리스너(`serveListener.ts`)·DNS rebinding 을 막는 Host 검사·CSRF 를 막는 Origin 검사(`requestGuard.ts`)·훅 경로와 파일 클립보드 복사(`fileClipboard.ts`)·팀 폴더 열기(`openFolder.ts`)·대화 .html 을 Chrome 으로 열기(`openInChrome.ts`)·대화 속 경로 열기(`openPath.ts`)·폴더 고르기·git init(`folderPicker.ts`) 이 PC 전용·`index.ts` 미들웨어 순서 |
 | `server-api.md` | 서버 API 경로 전부(`index.ts` 전문), 세션 목록·jsonl 요약·훅 상태·표시 상태 계산, shell·작업 파일·첨부·세션 cwd 파일 읽기(`workspaceFiles.ts`)·저장(`workspaceSave.ts`), AskUserQuestion, 세션 이름·역할·인물, 폴더 신뢰, 모델·effort 바꾸기 |
 | `queue-interrupt.md` | mod(입력 제안·입력칸 알림·곁가지 질문), 보내기의 함정, 대기열·대기 메시지 취소, 작업 중지, 승인 막대 답하기(`/approval`·Enter/Esc 키), 곁가지 질문 흐름(`btw.ts`) |
 | `accounts.md` | 사용량 조회·사용량 창, Claude 계정 보관·전환·로그인·로그아웃 (서버·화면) |
@@ -71,10 +71,10 @@ npm run package           # 설치 파일 release/dist/Pray-Setup-<버전>.exe (
 설정: `~/.claude/pray/config.json` (저장소 밖. SMTP 비밀번호가 들어 있으니 절대 커밋·출력하지 않는다)
 
 ```json
-{ "bind": "0.0.0.0", "loginEmails": ["..."], "smtp": { "host", "port", "user", "pass" } }
+{ "bind": "0.0.0.0", "loginEmails": ["..."], "smtp": { "host", "port", "user", "pass" }, "tailscaleServe": { "port": 4712 } }
 ```
 
-파일이 없으면 127.0.0.1 전용·메일 로그인 없음으로 뜬다. 다른 PC 에서는 `http://<이 PC IP 또는 PC 이름>:4710` (도메인 이름은 Host 검사로 403 → `security.md`) → 메일 주소 입력 → 6자리 코드(10분, 5회) → 30일 쿠키. 단 같은 Tailscale 계정의 다른 기기(Tailscale 주소로 온 요청)는 메일 로그인 없이 열린다 (→ `security.md`). 토큰은 `~/.claude/pray/auth-tokens.json`. HTTPS 가 아니라 쿠키에 Secure 가 없다 (사내망 전제). Windows 방화벽이 node.exe 인바운드를 막으면 다른 PC 에서 안 열린다 — 첫 접속 시 허용 필요.
+파일이 없으면 127.0.0.1 전용·메일 로그인 없음으로 뜬다. 다른 PC 에서는 `http://<이 PC IP 또는 PC 이름>:4710` (도메인 이름은 Host 검사로 403 → `security.md`) → 메일 주소 입력 → 6자리 코드(10분, 5회) → 30일 쿠키. 단 같은 Tailscale 계정의 다른 기기(Tailscale 주소로 온 요청)는 메일 로그인 없이 열린다 (→ `security.md`). 토큰은 `~/.claude/pray/auth-tokens.json`. 4710 은 http 라 쿠키에 Secure 가 없고, 다른 기기 브라우저는 보안 컨텍스트가 아니라 마이크(음성 입력) 같은 기능이 없다. https 로 열려면 `tailscaleServe` 를 넣고 `tailscale serve --bg --https=443 http://127.0.0.1:4712` 로 `https://<MagicDNS 이름>` 을 연다 (메일 로그인만·대상은 4710 이 아님·funnel 금지 → `security.md` "Tailscale serve 리스너"). Windows 방화벽이 node.exe 인바운드를 막으면 다른 PC 에서 안 열린다 — 첫 접속 시 허용 필요.
 
 개발 중 화면 작업: 트레이 앱(또는 스케줄러)의 호스트·서버는 그대로 두고 `npm run dev:web` 만 띄워 `http://localhost:4711` 로 본다 (Vite 가 IPv6 localhost 로 열려 `127.0.0.1` 로는 안 열림. `/api` 는 4710 으로 프록시). 서버·호스트 코드를 고쳤으면 트레이 메뉴의 재시작을 쓴다. `npm run dev` (셋 다 tsx 로 실행)는 트레이 앱을 종료한 상태에서만 쓴다. 훅은 Claude Code가 settings.json을 핫리로드하므로 세션 재시작 없이 반영된다.
 

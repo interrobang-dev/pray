@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isAllowedHost, isLoopbackUrl, isSameOriginRequest } from './requestGuard.js'
+import { hasProxyHeaders, isAllowedHost, isFunnelRequest, isLoopbackUrl, isSameOriginRequest, isServeHost, isServeOrigin } from './requestGuard.js'
 
 const MACHINE = 'DESKTOP-ABC'
 
@@ -81,6 +81,85 @@ describe('isSameOriginRequest', () => {
     expect(isSameOriginRequest('file://', '127.0.0.1:4710')).toBe(false)
     expect(isSameOriginRequest('', '127.0.0.1:4710')).toBe(false)
     expect(isSameOriginRequest('http://127.0.0.1:4710', undefined)).toBe(false)
+  })
+})
+
+const SERVE_NAME = '1-home.tailda52be.ts.net'
+
+describe('isServeHost (Tailscale serve listener)', () => {
+  it("accepts only this PC's full MagicDNS name, any port, any case", () => {
+    expect(isServeHost(SERVE_NAME, SERVE_NAME)).toBe(true)
+    expect(isServeHost('1-HOME.TailDA52BE.ts.net', SERVE_NAME)).toBe(true)
+    expect(isServeHost(`${SERVE_NAME}:443`, SERVE_NAME)).toBe(true)
+    expect(isServeHost(`${SERVE_NAME}:8443`, SERVE_NAME)).toBe(true)
+    expect(isServeHost(SERVE_NAME, '1-Home.tailda52be.ts.net')).toBe(true)
+  })
+
+  it('rejects IPs, localhost, the short name, other names and an unknown name', () => {
+    expect(isServeHost('127.0.0.1:4712', SERVE_NAME)).toBe(false)
+    expect(isServeHost('100.64.0.1', SERVE_NAME)).toBe(false)
+    expect(isServeHost('[::1]:4712', SERVE_NAME)).toBe(false)
+    expect(isServeHost('localhost:4712', SERVE_NAME)).toBe(false)
+    expect(isServeHost('1-home', SERVE_NAME)).toBe(false)
+    expect(isServeHost(`${SERVE_NAME}.`, SERVE_NAME)).toBe(false)
+    expect(isServeHost(`x.${SERVE_NAME}`, SERVE_NAME)).toBe(false)
+    expect(isServeHost('evil.ts.net', SERVE_NAME)).toBe(false)
+    expect(isServeHost('office.tailda52be.ts.net', SERVE_NAME)).toBe(false)
+    expect(isServeHost(`evil.com@${SERVE_NAME}`, SERVE_NAME)).toBe(false)
+    expect(isServeHost(undefined, SERVE_NAME)).toBe(false)
+    expect(isServeHost(SERVE_NAME, null)).toBe(false)
+  })
+})
+
+describe('isServeOrigin (Tailscale serve listener writes)', () => {
+  it('needs https and the same host:port, with 443 as the default port on either side', () => {
+    expect(isServeOrigin(`https://${SERVE_NAME}`, SERVE_NAME)).toBe(true)
+    expect(isServeOrigin(`https://${SERVE_NAME}:443`, SERVE_NAME)).toBe(true)
+    expect(isServeOrigin(`https://${SERVE_NAME}`, `${SERVE_NAME}:443`)).toBe(true)
+    expect(isServeOrigin(`https://${SERVE_NAME}:8443`, `${SERVE_NAME}:8443`)).toBe(true)
+    expect(isServeOrigin(`https://1-HOME.tailda52be.ts.net`, SERVE_NAME)).toBe(true)
+  })
+
+  it('rejects a missing Origin, http, other ports, other names, loopback and null', () => {
+    expect(isServeOrigin(undefined, SERVE_NAME)).toBe(false)
+    expect(isServeOrigin(`http://${SERVE_NAME}`, SERVE_NAME)).toBe(false)
+    expect(isServeOrigin(`http://${SERVE_NAME}:443`, `${SERVE_NAME}:443`)).toBe(false)
+    expect(isServeOrigin(`https://${SERVE_NAME}:8443`, SERVE_NAME)).toBe(false)
+    expect(isServeOrigin(`https://${SERVE_NAME}`, `${SERVE_NAME}:8443`)).toBe(false)
+    expect(isServeOrigin('https://office.tailda52be.ts.net', SERVE_NAME)).toBe(false)
+    expect(isServeOrigin('https://evil.com', SERVE_NAME)).toBe(false)
+    expect(isServeOrigin('http://127.0.0.1:4712', '127.0.0.1:4712')).toBe(false)
+    expect(isServeOrigin('http://localhost:4711', SERVE_NAME)).toBe(false)
+    expect(isServeOrigin('null', SERVE_NAME)).toBe(false)
+    expect(isServeOrigin('', SERVE_NAME)).toBe(false)
+    expect(isServeOrigin(`https://${SERVE_NAME}`, undefined)).toBe(false)
+  })
+})
+
+describe('hasProxyHeaders', () => {
+  it('finds headers that tailscale serve and other proxies add (Node lowercases names)', () => {
+    expect(hasProxyHeaders({ 'x-forwarded-for': '100.64.0.2' })).toBe(true)
+    expect(hasProxyHeaders({ 'x-forwarded-host': SERVE_NAME })).toBe(true)
+    expect(hasProxyHeaders({ 'x-forwarded-proto': 'https' })).toBe(true)
+    expect(hasProxyHeaders({ forwarded: 'for=100.64.0.2' })).toBe(true)
+    expect(hasProxyHeaders({ 'tailscale-user-login': 'me@example.com' })).toBe(true)
+    expect(hasProxyHeaders({ 'tailscale-funnel-request': '?1' })).toBe(true)
+    expect(hasProxyHeaders({ 'tailscale-headers-info': 'https://tailscale.com/s/serve-headers' })).toBe(true)
+  })
+
+  it('passes what browsers, hooks, mod, MCP and the Vite proxy send', () => {
+    expect(hasProxyHeaders({})).toBe(false)
+    expect(
+      hasProxyHeaders({ host: '127.0.0.1:4710', origin: 'http://localhost:4711', cookie: 'jk_session=x', 'content-type': 'application/json', 'user-agent': 'axios/1' }),
+    ).toBe(false)
+  })
+})
+
+describe('isFunnelRequest', () => {
+  it('is true only when the Funnel header is there', () => {
+    expect(isFunnelRequest({ 'tailscale-funnel-request': '?1' })).toBe(true)
+    expect(isFunnelRequest({ 'tailscale-user-login': 'me@example.com' })).toBe(false)
+    expect(isFunnelRequest({})).toBe(false)
   })
 })
 

@@ -99,6 +99,14 @@ export class AuthStore {
 
 export const TOKEN_TTL_SECONDS = TOKEN_TTL_MS / 1000
 
+/**
+ * 로그인 쿠키 Set-Cookie 값 (Path=/·HttpOnly·SameSite=Lax, Domain 없음). maxAgeSeconds 0 = 지우기.
+ * isSecure(https — Tailscale serve 리스너)면 Secure 를 붙인다. 그 쿠키 이름은 `__Host-` 로 시작해야 한다 (serveListener.ts SERVE_SESSION_COOKIE)
+ */
+export function sessionCookie(name: string, token: string, maxAgeSeconds: number, isSecure: boolean): string {
+  return `${name}=${token}; Path=/; HttpOnly;${isSecure ? ' Secure;' : ''} SameSite=Lax; Max-Age=${maxAgeSeconds}`
+}
+
 export function isLoopback(remoteAddress: string | undefined): boolean {
   return remoteAddress === '127.0.0.1' || remoteAddress === '::1' || remoteAddress === '::ffff:127.0.0.1'
 }

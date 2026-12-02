@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, existsSync } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { freemem, homedir, hostname, totalmem } from 'node:os'
 import { basename, join, relative } from 'node:path'
 import compression from 'compression'
@@ -100,8 +101,17 @@ import { dataDir } from '@pray/host/dataDir'
 import { readConfig } from './config.js'
 import { buildVoicePrompt, cleanTranscript, MAX_VOICE_BYTES, MAX_VOICE_SECONDS, wavPcmBytes, type VoiceContext } from './voice.js'
 import { makeWhisperServer, VoiceError } from './whisperServer.js'
-import { AuthStore, TOKEN_TTL_SECONDS, isLoopback, parseCookie } from './auth.js'
-import { isAllowedHost, isSameOriginRequest } from './requestGuard.js'
+import { AuthStore, TOKEN_TTL_SECONDS, parseCookie, sessionCookie } from './auth.js'
+import { isAllowedHost, isFunnelRequest, isSameOriginRequest, isServeHost, isServeOrigin } from './requestGuard.js'
+import {
+  isServeSocket,
+  markServeSocket,
+  requestSource,
+  SERVE_KEEP_ALIVE_MS,
+  SERVE_LISTENER_HOST,
+  SERVE_SESSION_COOKIE,
+  type RequestSource,
+} from './serveListener.js'
 import { isOwnPeerAddress, selfHostNames, Tailscale } from './tailscale.js'
 import { makeSendCode } from './mail.js'
 import { applyApprovalAnswered, applyApprovalDenied, applyHook, applyInterrupted, applyQuestionDenied, type HookPayload, type HookState } from './hookState.js'
@@ -279,9 +289,10 @@ const lastInputAt = new Map<string, number>()
 /** 예약 보내기가 글을 쓰고 Enter 를 보내기 전인 세션의 /input(대화 입력 상자)·중지·대기 취소·곁가지 질문·승인 답하기 409 문구 */
 const SCHEDULED_TYPING_MESSAGE = 'Sending a scheduled message'
 
-const config = readConfig()
+const config = readConfig(PORT)
 const auth = new AuthStore(config.loginEmails, join(dataDir(), 'auth-tokens.json'))
 const sendCode = makeSendCode(config.smtp)
+/** 4710 리스너(http)의 로그인 쿠키. serve 리스너(https)는 SERVE_SESSION_COOKIE 를 따로 쓴다 — 둘은 서로의 쿠키를 읽지 않는다 */
 const COOKIE = 'jk_session'
 /** 팀원에게 보낸 지시 기록 (한 줄 = InstructionRecord). 대화 탭이 사람 입력과 구분하는 데 쓴다 */
 const instructionLogPath = join(dataDir(), 'instructions.jsonl')
@@ -318,15 +329,54 @@ async function refreshTailscaleHostNames(): Promise<void> {
     console.error(`Tailscale 이름 읽기 실패: ${error}`)
   }
 }
-// DNS rebinding 막기: Host 이름이 IP 숫자 주소·localhost·이 PC 이름·이 PC 의 Tailscale 이름일 때만 (정적 파일·SSE 포함 모든 요청. 공격 사이트 도메인으로 연 화면은 처음부터 안 뜬다)
+/**
+ * 요청이 온 곳 (serveListener.ts): serve 리스너면 소켓이 loopback 이어도 원격이다. **이 PC 판정은 모두 이것으로 한다** — 라우트에서 소켓 주소로 loopback 을 따로 보지 않는다
+ * (serveListener.test.ts 가 이 파일에 auth.ts 의 loopback 판정 함수가 없는지 본다)
+ */
+function sourceOf(req: Request): RequestSource {
+  return requestSource({ isServe: isServeSocket(req.socket), remoteAddress: req.socket.remoteAddress, headers: req.headers })
+}
+/** 이 PC 에서 온 요청: 4710 리스너 + loopback 소켓 + 프록시 머리 없음. 무인증·훅·이 PC 전용 기능(탐색기·클립보드·저장·폴더 고르기·git init 등) */
+function isThisPcRequest(req: Request): boolean {
+  return sourceOf(req) === 'this-pc'
+}
+/** 그 리스너의 로그인 쿠키 이름 (serve 는 https 라 __Host- 쿠키) */
+function sessionCookieName(source: RequestSource): string {
+  return source === 'serve' ? SERVE_SESSION_COOKIE : COOKIE
+}
+/** serve 리스너가 받는 Host: 이 PC 의 MagicDNS 전체 이름 (selfHostNames 의 첫째). 아직 모르면 null 이라 serve 요청은 모두 403 */
+function serveHostName(): string | null {
+  return tailscaleHostNames[0] ?? null
+}
+// 모든 요청(정적 파일·SSE·/api 전부)의 첫 관문.
+// 4710 리스너: loopback 소켓에 프록시 머리가 있으면 거절 (`tailscale serve` 대상을 4710 으로 잘못 주면 원격 요청이 이 PC 로 보인다).
+// DNS rebinding 막기: Host 이름이 IP 숫자 주소·localhost·이 PC 이름·이 PC 의 Tailscale 이름일 때만 (공격 사이트 도메인으로 연 화면은 처음부터 안 뜬다).
+// serve 리스너: Funnel(인터넷)로 온 요청은 거절, Host 는 이 PC 의 MagicDNS 전체 이름만
 app.use((req, res, next) => {
-  if (isAllowedHost(req.headers.host, machineName, tailscaleHostNames)) return next()
+  const source = sourceOf(req)
+  if (source === 'proxied') {
+    res.status(403).json({ message: "Requests through a proxy aren't accepted on this port" })
+    return
+  }
+  if (source === 'serve') {
+    if (isFunnelRequest(req.headers)) {
+      res.status(403).json({ message: "Tailscale Funnel isn't allowed" })
+      return
+    }
+    if (isServeHost(req.headers.host, serveHostName())) return next()
+  } else if (isAllowedHost(req.headers.host, machineName, tailscaleHostNames)) {
+    return next()
+  }
   res.status(403).json({ message: 'Host name not allowed' })
 })
-// CSRF 막기: 쓰기 요청의 Origin 이 있으면 같은 출처여야 한다 (본문을 읽기 전에 거절)
+// CSRF 막기: 쓰기 요청의 Origin 이 있으면 같은 출처여야 한다 (본문을 읽기 전에 거절). serve 리스너는 Origin 이 https://<그 Host> 로 꼭 있어야 한다
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 app.use('/api', (req, res, next) => {
-  if (SAFE_METHODS.has(req.method) || isSameOriginRequest(req.headers.origin, req.headers.host)) return next()
+  if (SAFE_METHODS.has(req.method)) return next()
+  const isSameOrigin = isServeSocket(req.socket)
+    ? isServeOrigin(req.headers.origin, req.headers.host)
+    : isSameOriginRequest(req.headers.origin, req.headers.host)
+  if (isSameOrigin) return next()
   res.status(403).json({ message: 'Cross-site request blocked' })
 })
 // SSE 는 압축하면 압축 버퍼에 쌓여 이벤트가 늦게 가거나 안 가므로 뺀다 (Express 가 `; charset=utf-8` 을 붙여 앞부분으로 비교)
@@ -348,9 +398,12 @@ app.use((req, res, next) => {
   return jsonBody(req, res, next)
 })
 
-/** claude 의 http 훅 경로 (Express 라우팅처럼 대소문자·끝 슬래시 무시). 이 PC 의 claude 만 보내므로 loopback 소켓만 받는다 — 다른 PC 가 가짜 Stop 으로 팀원 task 결과를 꾸미지 못하게 */
+/** claude 의 http 훅 경로 (Express 라우팅처럼 대소문자·끝 슬래시 무시). 이 PC 의 claude 만 보내므로 이 PC(isThisPcRequest)만 받는다 — 다른 PC 가 가짜 Stop 으로 팀원 task 결과를 꾸미지 못하게 */
 const CLAUDE_HOOK_PATH = /^\/hook(?:\/ask)?\/?$/i
-/** 같은 Tailscale 계정의 다른 기기에서 온 요청인지 (status 30초 캐시). 못 읽으면 false — 쿠키가 없으면 401 그대로 */
+/**
+ * 같은 Tailscale 계정의 다른 기기에서 온 요청인지 (status 30초 캐시). 못 읽으면 false — 쿠키가 없으면 401 그대로.
+ * 4710 리스너의 network 요청에만 쓴다 (serve 리스너는 소켓이 늘 127.0.0.1 이라 기기를 알 수 없다)
+ */
 async function isOwnTailnetRequest(req: Request): Promise<boolean> {
   try {
     return isOwnPeerAddress(await tailscale.status(), req.socket.remoteAddress)
@@ -358,16 +411,22 @@ async function isOwnTailnetRequest(req: Request): Promise<boolean> {
     return false
   }
 }
-// 로컬(127.0.0.1)·같은 Tailscale 계정의 다른 기기는 무인증. 그 외는 로그인 쿠키 필요. 인증 API 는 예외, 훅은 로컬만 (로그인한 다른 PC 도 403)
+// 이 PC(4710 loopback)·같은 Tailscale 계정의 다른 기기(4710 에 직접)는 무인증. 그 외는 그 리스너의 로그인 쿠키 필요. 인증 API 는 예외, 훅은 이 PC 만 (로그인한 다른 PC·serve 도 403).
+// serve 리스너는 쿠키만 본다 — Tailscale 신원 머리(Tailscale-User-Login)는 serve 를 TCP 전달(--tcp·--tls-terminated-tcp)로 잘못 설정하면 위조되므로 믿지 않는다
 app.use('/api', (req, res, next) => {
+  const source = sourceOf(req)
   if (CLAUDE_HOOK_PATH.test(req.path)) {
-    if (isLoopback(req.socket.remoteAddress)) return next()
+    if (source === 'this-pc') return next()
     res.status(403).json({ message: 'Hooks are accepted only from this PC' })
     return
   }
   if (req.path.startsWith('/auth/')) return next()
-  if (isLoopback(req.socket.remoteAddress)) return next()
-  if (auth.emailOf(parseCookie(req.headers.cookie, COOKIE))) return next()
+  if (source === 'this-pc') return next()
+  if (auth.emailOf(parseCookie(req.headers.cookie, sessionCookieName(source)))) return next()
+  if (source !== 'network') {
+    res.status(401).json({ message: 'Login required' })
+    return
+  }
   void isOwnTailnetRequest(req).then((isOwn) => {
     if (isOwn) return next()
     res.status(401).json({ message: 'Login required' })
@@ -375,9 +434,10 @@ app.use('/api', (req, res, next) => {
 })
 
 app.get('/api/auth/me', async (req, res) => {
-  const isLocal = isLoopback(req.socket.remoteAddress)
-  const email = auth.emailOf(parseCookie(req.headers.cookie, COOKIE))
-  const isAuthenticated = isLocal || email !== null || (await isOwnTailnetRequest(req))
+  const source = sourceOf(req)
+  const isLocal = source === 'this-pc'
+  const email = auth.emailOf(parseCookie(req.headers.cookie, sessionCookieName(source)))
+  const isAuthenticated = isLocal || email !== null || (source === 'network' && (await isOwnTailnetRequest(req)))
   // app: 다른 PC 의 Pray 가 이 응답으로 여기 Pray 가 있는지 안다 (tailscale.ts 의 probePray)
   res.json({ isAuthenticated, isLocal, email, canLogin: sendCode !== null, app: 'pray' })
 })
@@ -417,13 +477,17 @@ app.post('/api/auth/verify', (req, res) => {
     res.status(401).json({ message: verified.reason })
     return
   }
-  res.setHeader('Set-Cookie', `${COOKIE}=${verified.token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${TOKEN_TTL_SECONDS}`)
+  // serve 리스너(https)는 __Host- 이름 + Secure, 4710(http)은 jk_session (Secure 없음)
+  const source = sourceOf(req)
+  res.setHeader('Set-Cookie', sessionCookie(sessionCookieName(source), verified.token, TOKEN_TTL_SECONDS, source === 'serve'))
   res.json({})
 })
 
 app.post('/api/auth/logout', (req, res) => {
-  auth.revoke(parseCookie(req.headers.cookie, COOKIE))
-  res.setHeader('Set-Cookie', `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`)
+  const source = sourceOf(req)
+  const name = sessionCookieName(source)
+  auth.revoke(parseCookie(req.headers.cookie, name))
+  res.setHeader('Set-Cookie', sessionCookie(name, '', 0, source === 'serve'))
   res.json({})
 })
 
@@ -876,7 +940,7 @@ app.get('/api/sessions/:id/files', async (req, res) => {
  * 팀 폴더 열기와 같이 다른 PC 를 먼저 막는다 (이 PC 화면에 창을 띄우는 것이라 의미가 없고, 폴더 유무도 알려 주지 않는다)
  */
 app.post('/api/sessions/:id/files/open-folder', async (req, res) => {
-  if (!isLoopback(req.socket.remoteAddress)) {
+  if (!isThisPcRequest(req)) {
     res.status(403).json({ message: 'Folders open only on this PC' })
     return
   }
@@ -1006,18 +1070,18 @@ app.get('/api/sessions/:id/file', async (req, res) => {
     res.json(file)
     return
   }
-  const isLocal = isLoopback(req.socket.remoteAddress)
+  const isLocal = isThisPcRequest(req)
   res.json({ ...file, editBlockReason: editBlockReason({ isLocal, path: relative(resolved.root, resolved.target), encoding: file.encoding }) })
 })
 
 /**
  * 작업 폴더의 기존 글 파일 덮어쓰기 (Files 탭 편집, ?path= · 본문 { text, hash }). 규칙은 workspaceSave.ts.
- * **이 PC(소켓 주소가 loopback)에서만** — X-Forwarded-For 같은 머리는 보지 않는다. CSRF: Origin(없으면 Referer)·Host 가 loopback 주소이고
+ * **이 PC(isThisPcRequest — 4710 리스너·loopback 소켓)에서만** — X-Forwarded-For 같은 머리로 이 PC 라고 믿지 않는다 (있으면 오히려 거절). CSRF: Origin(없으면 Referer)·Host 가 loopback 주소이고
  * JSON 일 때만 (다른 사이트의 form·no-cors 요청은 JSON 을 못 보내고, fetch 로 보내면 CORS 사전 요청에서 막힌다).
  * hash = 열었을 때의 sha1. 지금 파일과 다르면 409 { message, current: { hash, mtime, size } }. 성공 { hash, mtime, size }
  */
 app.put('/api/sessions/:id/file', async (req, res) => {
-  if (!isLoopback(req.socket.remoteAddress)) {
+  if (!isThisPcRequest(req)) {
     res.status(403).json({ message: 'Editing works only on this PC (open it at 127.0.0.1)' })
     return
   }
@@ -1123,11 +1187,11 @@ app.get('/api/sessions/:id/raw/*path', async (req, res) => {
 
 /**
  * 작업 폴더 파일 하나(?path=)를 이 PC 의 클립보드에 파일로 넣는다 (Files 탭 Copy file — 탐색기·메신저에 Ctrl+V). 성공 { ok: true }.
- * **이 PC(소켓 주소가 loopback)에서만**, CSRF 는 저장(PUT)과 같은 Origin·Host 검사. 규칙은 fileClipboard.ts
+ * **이 PC(isThisPcRequest)에서만**, CSRF 는 저장(PUT)과 같은 Origin·Host 검사. 규칙은 fileClipboard.ts
  */
 app.post('/api/sessions/:id/file/copy', async (req, res) => {
   const rejection = copyFileRejection({
-    isLocal: isLoopback(req.socket.remoteAddress),
+    isLocal: isThisPcRequest(req),
     isLocalPage: isLocalPageRequest({ origin: req.get('origin'), referer: req.get('referer'), host: req.get('host') }),
   })
   if (rejection) {
@@ -1151,11 +1215,11 @@ app.post('/api/sessions/:id/file/copy', async (req, res) => {
 
 /**
  * 작업 폴더 파일 하나(?path=)를 고른 채 이 PC 의 탐색기로 연다 (Files 탭 Show in Explorer). 성공 { ok: true }.
- * **이 PC(소켓 주소가 loopback)에서만**, CSRF 는 파일 복사와 같은 Origin·Host 검사. 규칙은 openFolder.ts
+ * **이 PC(isThisPcRequest)에서만**, CSRF 는 파일 복사와 같은 Origin·Host 검사. 규칙은 openFolder.ts
  */
 app.post('/api/sessions/:id/file/reveal', async (req, res) => {
   const rejection = revealFileRejection({
-    isLocal: isLoopback(req.socket.remoteAddress),
+    isLocal: isThisPcRequest(req),
     isLocalPage: isLocalPageRequest({ origin: req.get('origin'), referer: req.get('referer'), host: req.get('host') }),
   })
   if (rejection) {
@@ -1198,7 +1262,7 @@ app.get('/api/sessions/:id/image', async (req, res) => {
  * 다른 PC 를 먼저 막는다 — 이 PC 화면에 창을 띄우는 것이라 의미가 없고, 파일이 있는지도 알려 주지 않는다. Origin 검사는 위 전역 미들웨어가 한다
  */
 app.post('/api/sessions/:id/open-in-chrome', async (req, res) => {
-  if (!isLoopback(req.socket.remoteAddress)) {
+  if (!isThisPcRequest(req)) {
     res.status(403).json({ message: 'Opens in Chrome only on this PC' })
     return
   }
@@ -1239,7 +1303,7 @@ app.post('/api/sessions/:id/open-path', async (req, res) => {
     res.status(404).json({ message: 'Session not found' })
     return
   }
-  const decision = await locateOpenPath(path, line, { root, scratchpad, isLocal: isLoopback(req.socket.remoteAddress) })
+  const decision = await locateOpenPath(path, line, { root, scratchpad, isLocal: isThisPcRequest(req) })
   if (decision.kind === 'rejected') {
     res.status(decision.status).json({ message: decision.message })
     return
@@ -2692,7 +2756,7 @@ app.post('/api/team', async (req, res) => {
     return
   }
   if (gitInit) {
-    const isLocal = isLoopback(req.socket.remoteAddress)
+    const isLocal = isThisPcRequest(req)
     const folder = isLocal ? normalizeFolderPath(cwd.trim()) : null
     const state = folder ? await folderState(folder) : 'missing'
     const office = isLocal ? readOffice() : { groups: [], teams: [] }
@@ -2771,7 +2835,7 @@ app.delete('/api/team/:teamId', (req, res) => {
 
 /** 팀 폴더를 이 PC 의 Windows 탐색기로 연다. Origin 검사는 위 전역 미들웨어가 한다 */
 app.post('/api/team/:teamId/open-folder', async (req, res) => {
-  const isLocal = isLoopback(req.socket.remoteAddress)
+  const isLocal = isThisPcRequest(req)
   const team = isLocal ? findTeam(req.params.teamId) : undefined
   const isDirectory = team ? await stat(team.cwd).then((info) => info.isDirectory(), () => false) : false
   const rejection = openFolderRejection({ isLocal, hasTeam: team !== undefined, isDirectory })
@@ -2788,7 +2852,7 @@ app.post('/api/team/:teamId/open-folder', async (req, res) => {
  * parent: 위 폴더, ''(드라이브 루트 → 드라이브 목록), null(드라이브 목록 자체). vcsAbove: 이 폴더나 그 위의 저장소(git init 가능 여부)
  */
 app.get('/api/fs/dirs', async (req, res) => {
-  if (!isLoopback(req.socket.remoteAddress)) {
+  if (!isThisPcRequest(req)) {
     res.status(403).json({ message: 'Folder browsing works only on this PC' })
     return
   }
@@ -2822,7 +2886,7 @@ app.get('/api/fs/dirs', async (req, res) => {
 
 /** 폴더 고르기 창의 New folder (이 PC 전용). parent 안에 하나만 만든다 — parent 가 없으면 404 */
 app.post('/api/fs/mkdir', async (req, res) => {
-  if (!isLoopback(req.socket.remoteAddress)) {
+  if (!isThisPcRequest(req)) {
     res.status(403).json({ message: 'Folders can be created only on this PC' })
     return
   }
@@ -4149,3 +4213,20 @@ app.listen(PORT, config.bind, () => {
   void refreshTailscaleHostNames()
   setInterval(() => void refreshTailscaleHostNames(), TAILSCALE_NAMES_REFRESH_MS).unref()
 })
+
+/**
+ * Tailscale serve 전용 리스너 (config `tailscaleServe`, serveListener.ts). 127.0.0.1 에만 열고 여기로 받은 요청은 늘 원격이다 —
+ * `tailscale serve --bg --https=443 http://127.0.0.1:<port>` 로 다른 기기가 https(보안 컨텍스트, 마이크)로 연다. 4710 과 같은 app 을 쓴다
+ */
+if (config.tailscaleServe) {
+  const { port } = config.tailscaleServe
+  const serveServer = createServer(app)
+  // 요청을 읽기 전에 표시한다 (Node 의 연결 처리보다 먼저)
+  serveServer.prependListener('connection', markServeSocket)
+  serveServer.keepAliveTimeout = SERVE_KEEP_ALIVE_MS
+  // 포트가 쓰이는 중 등. 안 들으면 서버가 죽는다 — 4710 은 그대로 돈다
+  serveServer.on('error', (error) => console.error(`Tailscale serve 리스너를 열지 못함 (${SERVE_LISTENER_HOST}:${port}): ${error.message}`))
+  serveServer.listen(port, SERVE_LISTENER_HOST, () => {
+    console.log(`Tailscale serve 리스너 http://${SERVE_LISTENER_HOST}:${port} (Host 가 이 PC 의 MagicDNS 이름인 https 요청만, 로그인 필요)`)
+  })
+}

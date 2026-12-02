@@ -47,7 +47,7 @@ paths:
 
 ## 녹음 두 경로 (화면)
 
-- **버튼은 `GET /api/voice` 가 true 이고 녹음 경로가 있을 때만** 보인다 (`/api/voice` 는 페이지마다 한 번. 실패하면 다음 마운트 때 다시 묻는다). 경로 고르기 `voiceKind`: `navigator.mediaDevices.getUserMedia`·`AudioContext` 가 있으면 A(browser), 없고 `window.PrayApp.voiceStart` 가 함수면 B(app), 둘 다 없으면 버튼 없음. **getUserMedia 는 보안 컨텍스트(localhost·127.0.0.1·https)에만 있다** — 다른 PC 브라우저의 `http://<IP>:4710` 은 경로가 없어 버튼이 안 보이고, 안드로이드 앱 WebView 도 http 라 B 로 간다
+- **버튼은 `GET /api/voice` 가 true 이고 녹음 경로가 있을 때만** 보인다 (`/api/voice` 는 페이지마다 한 번. 실패하면 다음 마운트 때 다시 묻는다). 경로 고르기 `voiceKind`: `navigator.mediaDevices.getUserMedia`·`AudioContext` 가 있으면 A(browser), 없고 `window.PrayApp.voiceStart` 가 함수면 B(app), 둘 다 없으면 버튼 없음. **getUserMedia 는 보안 컨텍스트(localhost·127.0.0.1·https)에만 있다** — 다른 PC 브라우저의 `http://<IP>:4710` 은 경로가 없어 버튼이 안 보이고, Tailscale serve 의 `https://<MagicDNS 이름>`(→ security.md "Tailscale serve 리스너")으로 열면 A 다. 안드로이드 앱 WebView 는 http 라 B 로 간다
 - **경로 A**: `getUserMedia({ audio: { channelCount: 1, echoCancellation, noiseSuppression, autoGainControl } })` → `AudioContext`(기기 샘플레이트 그대로) → `ScriptProcessorNode(4096)` 로 Float32 조각을 모은다 (worklet 파일 없이 어디서나 돌아서. 낡은 API). 멈추면 트랙·컨텍스트를 닫고 `resampleTo16k` → `toInt16` → `encodeWav`. 60초(`MAX_RECORD_SECONDS`)가 차면 저절로 멈추고 보낸다. 권한 거절(NotAllowedError·SecurityError) "Microphone access was denied", 마이크 없음 "No microphone found", 그 밖 "Couldn't start the microphone (<이름>)"
 - **경로 B — 안드로이드 앱 브리지 계약** (안드로이드 팀원과 같은 계약. 바꾸면 양쪽을 같이 바꾼다):
   - `PrayApp.voiceStart()` → 문자열 `"ok"` | `"busy"` | `"unsupported"`. 권한이 없으면 앱이 권한을 묻고 결과는 이벤트로 온다. ok 가 아니면 화면은 "The app is already recording"(busy)·"This app version can't record"(그 밖·던짐)
@@ -68,4 +68,4 @@ paths:
 - 실제 마이크·실제 사람 목소리는 보지 못했다: 경로 A 는 headless Chrome 가짜 마이크(`--use-fake-device-for-media-stream --use-file-for-fake-audio-capture=<bench wav>`, shot 사본)로 녹음 → 멈춤 → Transcribing → 글 넣기·Esc 멈춤·공백 띄우기까지, 경로 B 는 headless 에서 `navigator.mediaDevices` 를 지우고 가짜 `PrayApp`(이벤트를 흉내)로 시작·멈춤·`voiceTakeWav`·무음 "No speech detected"·busy 오류까지 봤다. 실제 안드로이드 앱(권한 창·denied 이벤트)·트레이 창(Electron 의 마이크 권한 처리 — 권한 요청을 거절하는 설정이 있으면 denied 가 된다)·실제 폰 브라우저는 보지 못했다
 - 말소리 판정 기준(0.015·200ms)은 bench TTS 음성과 합성 사인파로만 정했다. 실제 마이크(자동 이득·잡음 억제 뒤)에서 작게 말한 짧은 말이 걸러지는지는 모른다
 - whisper-server 는 시험 서버(임시 홈·가짜 pipe·포트 4791, whisper 포트 18179)로만 띄웠다: bench wav 로 글이 돌아옴(sapi_s01 "Commit 푸시 빌드", s03 "승인", s07 "Andrew한테 npm test 돌리라고 해.", s09 긴 문장, onecore_s11), 400·413·다른 Origin 403·JSON 본문 400, 사람이 먼저 띄운 whisper 다시 쓰기, 죽인 뒤 다시 띄우기. 실행 중인 서버(트레이)에서 8178 로 띄우는 것, 트레이 Quit·서버 ↻ 때 같이 꺼지는지, 로드 중(503) 기다리기는 단위 테스트로만 봤다
-- 다른 PC·Tailscale 기기에서 쓰는 것(경로 A 는 보안 컨텍스트가 아니라 버튼이 안 보인다 — 코드로 본 사실), 동시에 여러 화면이 받아쓰기를 보낼 때의 줄 세우기 대기 시간은 보지 못했다
+- 다른 기기에서 실제로 쓰는 것: serve 리스너의 받아쓰기는 시험 서버(curl 로 https 흉내, bench `sapi_s03.wav` → "승인")로만 봤고, 실제 `tailscale serve` 주소에서 다른 기기 브라우저의 보안 컨텍스트·마이크 권한·버튼은 보지 못했다. 동시에 여러 화면이 받아쓰기를 보낼 때의 줄 세우기 대기 시간도 보지 못했다
