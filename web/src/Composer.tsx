@@ -5,6 +5,8 @@ import { composerPlaceholder, composerRows, parseBtwCommand, quotePreview, withA
 import { formatSize } from './Files'
 import { ScheduleMessageModal } from './ScheduleMessageModal'
 import type { ScheduledMessage } from './types'
+import { formatRecordTime, insertTranscript } from './voice'
+import { useVoiceInput, type VoiceState } from './voiceInput'
 
 /** 터치 기기(마우스 없음). style.css 의 터치 기기 스타일과 같은 기준. 이 기기에서는 세션을 열 때 입력칸에 포커스하지 않는다 (가상 키보드가 바로 떠 대화를 가린다) */
 const TOUCH_QUERY = '(hover: none)'
@@ -101,6 +103,39 @@ export function QuoteIcon({ size = 14 }: { size?: number }) {
       <path d="M6.5 3.5 2.5 7.5l4 4" />
       <path d="M2.5 7.5h6.5a4.5 4.5 0 0 1 4.5 4.5v.5" />
     </svg>
+  )
+}
+
+/** 마이크 아이콘 (입력 상자 음성 입력 버튼) */
+function MicIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="9" y="3" width="6" height="11" rx="3" />
+      <path d="M5.5 11a6.5 6.5 0 0 0 13 0" />
+      <path d="M12 17.5V21" />
+    </svg>
+  )
+}
+
+/** 음성 입력 알림 줄: 녹음 중 "Recording 0:05 · Esc to stop" (1초마다 이 줄만 다시 그린다), 받아쓰는 중, 결과 알림 */
+function VoiceNote({ state, startedAt, note }: { state: VoiceState; startedAt: number | null; note: { text: string; isError: boolean } | null }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (state !== 'recording') return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [state])
+  let text: string | null = null
+  if (state === 'starting') text = 'Starting the microphone…'
+  else if (state === 'recording') text = `Recording ${formatRecordTime(startedAt ? (now - startedAt) / 1000 : 0)} · Press the mic or Esc to stop`
+  else if (state === 'transcribing') text = 'Transcribing…'
+  else if (note) text = note.text
+  if (!text) return null
+  const isError = state === 'idle' && note?.isError === true
+  return (
+    <span className={`voice-note${isError ? ' failed' : ''}${state === 'recording' ? ' recording' : ''}`} role={isError ? 'alert' : 'status'}>
+      {text}
+    </span>
   )
 }
 
@@ -201,6 +236,18 @@ export function Composer({ ref, sessionId, isWritable, isAsking, isHandingOver, 
     setQuote(next)
     if (!window.matchMedia(TOUCH_QUERY).matches) composerRef.current?.focus()
   }
+  /** 받아 적은 글을 입력칸 커서 자리에 넣는다 (선택이 있으면 바꾼다). 보내지 않는다 */
+  function insertVoiceText(text: string) {
+    const textarea = composerRef.current
+    const selection = textarea ? { start: textarea.selectionStart, end: textarea.selectionEnd } : (composerDraft.selection ?? { start: composerDraft.text.length, end: composerDraft.text.length })
+    const result = insertTranscript(composerDraft.text, selection.start, selection.end, text)
+    flushSync(() => changeDraft(result.text))
+    composerDraft.selection = { start: result.cursor, end: result.cursor }
+    if (!textarea || window.matchMedia(TOUCH_QUERY).matches) return
+    textarea.focus()
+    textarea.setSelectionRange(result.cursor, result.cursor)
+  }
+  const voice = useVoiceInput(sessionId, insertVoiceText)
   useImperativeHandle(ref, () => ({ fill, focus: () => composerRef.current?.focus(), reload, attach: attachDropped, quote: quoteMessage }))
 
   // 쓸 수 없게 되거나(휴식·퇴근) 세션이 바뀌면 열린 예약 창을 닫는다 (다시 쓸 수 있게 될 때 저절로 다시 뜨지 않게)
@@ -361,6 +408,7 @@ export function Composer({ ref, sessionId, isWritable, isAsking, isHandingOver, 
           {isUploading && <span className="attachments-note">You can send once uploads finish</span>}
         </div>
       )}
+      <VoiceNote state={voice.state} startedAt={voice.startedAt} note={voice.note} />
       <input ref={fileInputRef} type="file" multiple hidden onChange={onFileInputChange} />
       <button
         type="button"
@@ -394,6 +442,19 @@ export function Composer({ ref, sessionId, isWritable, isAsking, isHandingOver, 
           <circle cx="12" cy="14.6" r="0.9" fill="currentColor" />
         </svg>
       </button>
+      {voice.isVisible && (
+        <button
+          type="button"
+          className={`voice${voice.state === 'recording' || voice.state === 'starting' ? ' recording' : ''}`}
+          disabled={voice.state === 'transcribing' || (isLocked && voice.state === 'idle')}
+          onClick={voice.toggle}
+          aria-label="Voice input"
+          aria-pressed={voice.state === 'recording' || voice.state === 'starting'}
+          title={voice.state === 'recording' ? 'Voice input: stop (Esc)' : 'Voice input'}
+        >
+          <MicIcon />
+        </button>
+      )}
       <div className="composer-field" title={suggestion ?? undefined}>
         <textarea
           ref={composerRef}

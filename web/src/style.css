@@ -6618,6 +6618,12 @@ li.group.drop-after::after {
   background: transparent;
   outline: none;
 }
+/* placeholder 는 한 줄 말줄임 (좁은 패널에서 마이크 버튼까지 서면 두 줄로 넘어가 한 줄 입력칸에 반쯤 잘려 보였다) */
+.composer textarea::placeholder {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 /* 인계 중 띠 (Chat.tsx). 입력 상자 바로 위 한 줄, 지시 말풍선과 같은 파란 계열. 점은 작업 중 표시기의 .typing-dots 를 그대로 쓴다 */
 .handover-band {
   display: flex;
@@ -6677,6 +6683,7 @@ li.group.drop-after::after {
 .composer .send:focus-visible,
 .composer .attach:focus-visible,
 .composer .btw-open:focus-visible,
+.composer .voice:focus-visible,
 .composer .schedule-open:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -6685,6 +6692,7 @@ li.group.drop-after::after {
    곁가지 질문 버튼(btw-open)은 그 옆에 같은 크기·같은 모양 */
 .composer .attach,
 .composer .btw-open,
+.composer .voice,
 .composer .schedule-open {
   flex-shrink: 0;
   width: calc(1.4em + 12px);
@@ -6699,9 +6707,48 @@ li.group.drop-after::after {
 }
 .composer .attach:hover:not(:disabled),
 .composer .btw-open:hover:not(:disabled),
+.composer .voice:hover:not(:disabled),
 .composer .schedule-open:hover:not(:disabled) {
   background: var(--surface-2);
   color: var(--text);
+}
+/* 음성 입력 버튼 녹음 중 (voiceInput.ts): 채운 빨강 원 + 바깥으로 번지는 옅은 빨강 고리. 다시 누르거나 Esc 로 멈춘다 */
+.composer .voice.recording,
+.composer .voice.recording:hover:not(:disabled) {
+  background: var(--red-fill);
+  color: var(--on-red);
+  animation: voice-pulse 1.4s ease-out infinite;
+}
+@keyframes voice-pulse {
+  from {
+    box-shadow: 0 0 0 0 var(--red-line);
+  }
+  to {
+    box-shadow: 0 0 0 8px transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer .voice.recording {
+    animation: none;
+    box-shadow: 0 0 0 3px var(--red-line);
+  }
+}
+/* 음성 입력 알림 줄: 상자 안 위쪽 한 줄 (첨부 칩 줄과 같은 자리 규칙). 녹음 중 빨강, 실패 --error */
+.composer .voice-note {
+  flex: 0 0 100%;
+  min-width: 0;
+  padding: 0 6px;
+  font-size: calc(12px * var(--font-scale));
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.composer .voice-note.recording {
+  color: var(--red);
+}
+.composer .voice-note.failed {
+  color: var(--error);
 }
 /* 첨부 칩 줄: 상자 안 위쪽 한 줄을 다 쓰고, 칩이 많으면 여러 줄로 */
 .composer .attachments {
@@ -9581,7 +9628,8 @@ button.machine-row:hover:not(:disabled) {
     row-gap: 4px;
   }
   .composer .composer-quote,
-  .composer .attachments {
+  .composer .attachments,
+  .composer .voice-note {
     order: -2;
   }
   .composer-field {
@@ -9590,6 +9638,7 @@ button.machine-row:hover:not(:disabled) {
   }
   .composer .attach,
   .composer .btw-open,
+  .composer .voice,
   .composer .schedule-open {
     order: 1;
     font-size: 16px;
