@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { dataDir } from '@pray/host/dataDir'
+import { parseVoiceConfig, type VoiceConfig } from './voice.js'
 
 export interface SmtpConfig {
   host: string
@@ -15,10 +16,12 @@ export interface Config {
   /** 인증 코드를 받을 수 있는 메일 주소. 비어 있으면 원격 로그인 불가 */
   loginEmails: string[]
   smtp: SmtpConfig | null
+  /** 음성 입력 whisper-server. 없거나 꼴이 틀리면 null (기능 없음) */
+  voice: VoiceConfig | null
 }
 
 export function readConfig(): Config {
-  let parsed: Partial<Config> = {}
+  let parsed: Partial<Omit<Config, 'voice'>> & { voice?: unknown } = {}
   try {
     parsed = JSON.parse(readFileSync(join(dataDir(), 'config.json'), 'utf8'))
   } catch {
@@ -28,5 +31,6 @@ export function readConfig(): Config {
     bind: parsed.bind ?? '127.0.0.1',
     loginEmails: (parsed.loginEmails ?? []).map((e) => e.toLowerCase()),
     smtp: parsed.smtp ?? null,
+    voice: parseVoiceConfig(parsed.voice),
   }
 }

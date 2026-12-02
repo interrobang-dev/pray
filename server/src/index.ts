@@ -88,7 +88,7 @@ import {
   type Team,
   type TeamPatch,
 } from '@pray/host/hq'
-import { normalizeCwd } from '@pray/host/team'
+import { normalizeCwd, partOfSession, teamOf } from '@pray/host/team'
 import { parseReminderAt } from '@pray/host/reminder'
 import { parseScheduledText } from '@pray/host/scheduledMessage'
 import { parseNotificationPatch } from '@pray/host/notificationSettings'
@@ -98,6 +98,8 @@ import { ScheduledSender, type SessionActivity, type SubmitOutcome } from './sch
 import { setupFileLog } from '@pray/host/runtime'
 import { dataDir } from '@pray/host/dataDir'
 import { readConfig } from './config.js'
+import { buildVoicePrompt, cleanTranscript, MAX_VOICE_BYTES, MAX_VOICE_SECONDS, wavPcmBytes, type VoiceContext } from './voice.js'
+import { makeWhisperServer, VoiceError } from './whisperServer.js'
 import { AuthStore, TOKEN_TTL_SECONDS, isLoopback, parseCookie } from './auth.js'
 import { isAllowedHost, isSameOriginRequest } from './requestGuard.js'
 import { isOwnPeerAddress, selfHostNames, Tailscale } from './tailscale.js'
@@ -922,18 +924,22 @@ app.get('/api/sessions/:id/files/raw', async (req, res) => {
   res.sendFile(file, { dotfiles: 'allow' })
 })
 
+/** 세션 목록(listSessions)과 같은 순서로 정한 cwd (realpath 전). 근무 중이면 pid 기록 → 훅 → 호스트 목록, 아니면 hq 기록(휴식·퇴근) */
+async function sessionCwdOf(sessionId: string): Promise<string | undefined> {
+  const live = await findLiveSession(sessionId)
+  const hostEntry = host.sessions.find((s) => s.sessionId === sessionId)
+  return live || hostEntry
+    ? (live?.cwd ?? hookStates.get(sessionId)?.cwd ?? hostEntry?.cwd)
+    : (listWebSessions().find((r) => r.sessionId === sessionId) ?? listOffDuty().find((r) => r.sessionId === sessionId))?.cwd
+}
+
 /**
  * 작업 폴더 API(Files 탭)의 기준 폴더: 세션 목록(listSessions)과 같은 순서로 정한 cwd 의 realpath.
  * 근무 중이면 pid 기록 → 훅 → 호스트 목록, 아니면 hq 기록(휴식·퇴근). 외부 세션도 읽기는 된다.
  * 목록에 없는 세션(끝난 외부 세션 등)·cwd 가 없거나 폴더가 아니면 null
  */
 async function workspaceRootOf(sessionId: string): Promise<string | null> {
-  const live = await findLiveSession(sessionId)
-  const hostEntry = host.sessions.find((s) => s.sessionId === sessionId)
-  const cwd =
-    live || hostEntry
-      ? (live?.cwd ?? hookStates.get(sessionId)?.cwd ?? hostEntry?.cwd)
-      : (listWebSessions().find((r) => r.sessionId === sessionId) ?? listOffDuty().find((r) => r.sessionId === sessionId))?.cwd
+  const cwd = await sessionCwdOf(sessionId)
   if (!cwd) return null
   try {
     const root = await realpath(cwd)
@@ -1547,6 +1553,84 @@ app.post('/api/sessions/:id/attachments', async (req, res) => {
   }
   const name = typeof req.query.name === 'string' ? req.query.name : ''
   res.json(await saveAttachment(scratchpad, name, data))
+})
+
+/** 음성 입력 whisper-server (config.json `voice` 가 있을 때만. voice.md) */
+const whisper = makeWhisperServer(config.voice, join(dataDir(), 'logs'))
+/** 음성 본문 = wav 바이트 그대로 */
+const voiceBody = express.raw({ type: () => true, limit: MAX_VOICE_BYTES })
+
+/** 음성 입력을 쓸 수 있는지: config 에 voice 가 있고 exe·모델 파일이 있을 때 (화면이 마이크 버튼을 보일지 정한다) */
+function isVoiceAvailable(): boolean {
+  return config.voice !== null && existsSync(config.voice.whisperServer) && existsSync(config.voice.model)
+}
+
+app.get('/api/voice', (_req, res) => {
+  res.set('Cache-Control', 'no-store')
+  res.json({ isAvailable: isVoiceAvailable() })
+})
+
+/** 받아쓰기 힌트에 넣을 그 세션의 이름·역할·팀·파트. 모르면(목록에 없음·hq 를 못 읽음) 빈 칸 */
+async function voiceContextOf(sessionId: string | null): Promise<VoiceContext> {
+  const context: VoiceContext = { sessionName: null, position: null, teamName: null, partName: null }
+  if (!sessionId) return context
+  try {
+    context.sessionName = listSessionNames()[sessionId] ?? null
+    context.position = listPositions()[sessionId] ?? null
+    const cwd = await sessionCwdOf(sessionId)
+    const team = cwd ? teamOf(cwd, listTeams()) : null
+    context.teamName = team?.name ?? null
+    context.partName = (team && cwd ? partOfSession(sessionId, cwd, team) : null)?.name ?? null
+  } catch (error) {
+    console.error(`음성 힌트용 세션 정보 읽기 실패: ${error}`)
+  }
+  return context
+}
+
+/**
+ * 받아쓰기: 본문 = 16kHz mono 16bit PCM wav (60초까지) → `{ text }` (빈 글일 수 있다). 힌트는 ?sessionId= 세션의 이름·역할·팀·파트 + 고정 낱말.
+ * whisper-server 는 첫 요청 때 띄우고, 요청은 한 번에 하나씩 보낸다
+ */
+app.post('/api/voice/transcribe', async (req, res) => {
+  if (!whisper || !isVoiceAvailable()) {
+    res.status(404).json({ message: "Voice input isn't set up on this PC" })
+    return
+  }
+  const sessionId = req.query.sessionId
+  if (sessionId !== undefined && (typeof sessionId !== 'string' || !isSessionId(sessionId))) {
+    res.status(400).json({ message: 'Invalid session ID' })
+    return
+  }
+  let wav: Buffer
+  try {
+    wav = await new Promise<Buffer>((resolve, reject) => {
+      voiceBody(req, res, (error?: unknown) => (error ? reject(error) : resolve(Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0))))
+    })
+  } catch (error) {
+    const isTooLarge = (error as { status?: unknown }).status === 413
+    res.status(isTooLarge ? 413 : 400).json({ message: isTooLarge ? `Recording is over ${MAX_VOICE_SECONDS} seconds` : "Couldn't read the recording" })
+    return
+  }
+  const pcmBytes = wavPcmBytes(wav)
+  if (pcmBytes === null) {
+    res.status(400).json({ message: 'Recording must be a 16 kHz mono 16-bit WAV' })
+    return
+  }
+  // 0.1초 미만이면 whisper 에 보내지 않는다 (지어낸 글만 나온다)
+  if (pcmBytes < 3200) {
+    res.json({ text: '' })
+    return
+  }
+  const prompt = buildVoicePrompt(await voiceContextOf(sessionId ?? null))
+  try {
+    const startedAt = Date.now()
+    const text = cleanTranscript(await whisper.transcribe(wav, prompt))
+    console.log(`받아쓰기 ${(pcmBytes / 32000).toFixed(1)}초 → ${text.length}자, ${Date.now() - startedAt}ms`)
+    res.json({ text })
+  } catch (error) {
+    if (!(error instanceof VoiceError)) console.error(`받아쓰기 실패: ${error}`)
+    res.status(502).json({ message: error instanceof VoiceError ? error.message : 'Transcription failed' })
+  }
 })
 
 /**
