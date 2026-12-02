@@ -41,7 +41,7 @@ jsonl → 대화 메시지(서버 `messages.ts`), 대화 탭, 마크다운, 작�
 - 점프·돌아가기·Shells 요청의 App 쪽 → web-app.md
 - 대화 모양(`ChatStyleTab.tsx`·`.chat-scope`) → theme.md
 - 대화 속 그림·.html 링크·경로 열기(`ChatImage`·`ChatLink`·`ChatPath`) → chat-links.md
-- 입력 상자 마이크 버튼(음성 입력) → voice.md
+- 입력 상자 마이크·Live 버튼 → voice.md
 - 말풍선 보낸 시각·날짜 구분선(`chatTime.ts`, `MessageRows` 가 줄 앞에 붙이는 구분선) → chat-time.md
 - Artifact 도구·Claude Docs 문서 카드(special 줄 `artifact`)·버튼 묶음의 Artifact 목록 버튼(`ArtifactCard.tsx`·`artifacts.ts`) → chat-links.md
 
