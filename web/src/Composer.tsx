@@ -1,7 +1,7 @@
-import { useEffect, useImperativeHandle, useRef, useState, type ChangeEvent, type ClipboardEvent, type FormEvent, type KeyboardEvent, type Ref } from 'react'
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type FormEvent, type KeyboardEvent, type Ref } from 'react'
 import { flushSync } from 'react-dom'
 import { composerDraft } from './composerDraft'
-import { composerPlaceholder, composerRows, parseBtwCommand, quotePreview, withAttachmentPaths, withQuote, type ComposerQuote } from './composerText'
+import { MAX_COMPOSER_ROWS, composerPlaceholder, composerRows, parseBtwCommand, quotePreview, withAttachmentPaths, withQuote, type ComposerQuote } from './composerText'
 import { formatSize } from './Files'
 import { ScheduleMessageModal } from './ScheduleMessageModal'
 import type { ScheduledMessage } from './types'
@@ -184,6 +184,31 @@ export function Composer({ ref, sessionId, isWritable, isAsking, isHandingOver, 
       textarea.focus()
     }
   }, [isWritable])
+
+  // 줄바꿈 수(rows)로 모자라면 접힌 줄까지 보이게 최대 줄 수까지 높이를 늘린다 (음성 입력처럼 줄바꿈 없는 긴 글이 한 줄에 갇혀 잘렸다)
+  useLayoutEffect(() => {
+    const textarea = composerRef.current
+    if (!textarea) return
+    function fit(el: HTMLTextAreaElement) {
+      el.style.height = ''
+      if (el.scrollHeight <= el.clientHeight) return
+      const style = getComputedStyle(el)
+      const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
+      const maxContent = parseFloat(style.lineHeight) * MAX_COMPOSER_ROWS
+      const content = Math.min(el.scrollHeight - padding, maxContent)
+      el.style.height = `${style.boxSizing === 'border-box' ? content + padding : content}px`
+    }
+    fit(textarea)
+    // 패널 폭이 바뀌면 접히는 줄 수도 바뀐다
+    let width = textarea.clientWidth
+    const observer = new ResizeObserver(() => {
+      if (textarea.clientWidth === width) return
+      width = textarea.clientWidth
+      fit(textarea)
+    })
+    observer.observe(textarea)
+    return () => observer.disconnect()
+  }, [draft, isWritable])
 
   /** 커서·선택을 적어 둔다 (언마운트 뒤에도 Add to chat 이 그 자리에 넣는다) */
   function saveSelection(textarea: HTMLTextAreaElement) {

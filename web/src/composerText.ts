@@ -1,7 +1,7 @@
 /** 입력 상자가 줄바꿈 수만큼 자라는 최대 줄 수. 넘으면 입력칸 안에서 스크롤한다 */
-const MAX_COMPOSER_ROWS = 8
+export const MAX_COMPOSER_ROWS = 8
 
-/** 입력칸 높이(줄 수): 줄바꿈 수만큼, 1~maxRows(기본 8)줄. 긴 줄이 접힌 것은 세지 않는다 */
+/** 입력칸 기본 높이(rows): 줄바꿈 수만큼, 1~maxRows(기본 8)줄. 접힌 줄은 Composer 가 scrollHeight 로 재서 더 늘린다 */
 export function composerRows(draft: string, maxRows = MAX_COMPOSER_ROWS): number {
   return Math.min(Math.max(draft.split('\n').length, 1), maxRows)
 }
