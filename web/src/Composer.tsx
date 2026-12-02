@@ -7,6 +7,8 @@ import { ScheduleMessageModal } from './ScheduleMessageModal'
 import type { ScheduledMessage } from './types'
 import { formatRecordTime, insertTranscript } from './voice'
 import { useVoiceInput, type VoiceState } from './voiceInput'
+import { useLiveVoice, type LiveState } from './voiceLiveInput'
+import { captionTail, countdownLeft, countdownSeconds, type LivePause } from './voiceLive'
 
 /** 터치 기기(마우스 없음). style.css 의 터치 기기 스타일과 같은 기준. 이 기기에서는 세션을 열 때 입력칸에 포커스하지 않는다 (가상 키보드가 바로 떠 대화를 가린다) */
 const TOUCH_QUERY = '(hover: none)'
@@ -76,6 +78,8 @@ interface Props {
   isAsking: boolean
   /** 인계 중(새 지시자가 인계 글에 답하기 전)에도 질문 중처럼 입력칸·첨부·보내기를 막는다 (서버 /input 409). 쓰던 글은 남긴다 */
   isHandingOver: boolean
+  /** Claude 차례 (작업 중·승인 대기). Live 음성 입력은 이때 듣지 않는다 */
+  isClaudeTurn: boolean
   /** 보이는 제안 (빈 입력칸에 흐리게 보이고 Tab 또는 Tab 칩으로 채운다). 안 보일 때는 null */
   suggestion: string | null
   /** 입력칸이 비었는지 바뀔 때 (제안 표시 조건). 글자마다 부르지 않는다 */
@@ -117,6 +121,63 @@ function MicIcon() {
   )
 }
 
+/** Live 아이콘: 가운데가 높은 소리 막대 다섯 개 (입력 상자 Live 버튼) */
+function LiveIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+      <path d="M4 10.5v3M8 7.5v9M12 4.5v15M16 7.5v9M20 10.5v3" />
+    </svg>
+  )
+}
+
+const LIVE_PAUSE_TEXT: Record<LivePause, string> = {
+  working: 'Live · Paused while Claude works',
+  locked: 'Live · Paused while the input is locked',
+  sent: 'Live · Sent · Waiting for Claude',
+  held: 'Live · Auto-send canceled · Edit and press Send',
+}
+
+/** Live 알림 줄: 듣는 중·말 감지(+부분 자막)·받아쓰는 중·카운트다운(누르면 취소)·쉬는 이유 */
+function LiveNote({ state, pause, caption, countdownAt, onCancel }: { state: LiveState; pause: LivePause | null; caption: string; countdownAt: number | null; onCancel: () => void }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (countdownAt === null) return
+    setNow(Date.now())
+    const timer = setInterval(() => setNow(Date.now()), 200)
+    return () => clearInterval(timer)
+  }, [countdownAt])
+  if (state === 'countdown' && countdownAt !== null) {
+    const seconds = countdownSeconds(countdownLeft(countdownAt, now))
+    return (
+      <button type="button" className="voice-note live-countdown" onClick={onCancel} title="Cancel auto-send (Esc)">
+        <span className="live-countdown-text" role="status">
+          Sending in {seconds} · Tap or press Esc to cancel
+        </span>
+        <span key={countdownAt} className="live-countdown-bar" aria-hidden="true" />
+      </button>
+    )
+  }
+  let text: string
+  let modifier = ''
+  if (state === 'paused' && pause) {
+    text = LIVE_PAUSE_TEXT[pause]
+    modifier = ' paused'
+  } else if (state === 'starting') text = 'Live · Starting the microphone…'
+  else if (state === 'speaking') {
+    text = caption ? `Live · ${captionTail(caption)}` : 'Live · Hearing you…'
+    modifier = ' hearing'
+  } else if (state === 'transcribing') {
+    text = caption ? `Live · Transcribing · ${captionTail(caption)}` : 'Live · Transcribing…'
+    modifier = ' hearing'
+  } else text = 'Live · Listening · Speak, then pause to send'
+  return (
+    <span className={`voice-note live${modifier}`} role="status">
+      {state !== 'paused' && <span className="live-dot" aria-hidden="true" />}
+      {text}
+    </span>
+  )
+}
+
 /** 음성 입력 알림 줄: 녹음 중 "Recording 0:05 · Esc to stop" (1초마다 이 줄만 다시 그린다), 받아쓰는 중, 결과 알림 */
 function VoiceNote({ state, startedAt, note }: { state: VoiceState; startedAt: number | null; note: { text: string; isError: boolean } | null }) {
   const [now, setNow] = useState(() => Date.now())
@@ -143,7 +204,7 @@ function VoiceNote({ state, startedAt, note }: { state: VoiceState; startedAt: n
  * 대화 입력 상자: 여러 줄 입력칸·첨부 칩·보내기. 글자 state 를 여기 두어 칠 때마다 대화(Chat)가 다시 그려지지 않는다.
  * 세션을 바꿔도 쓰던 글은 남고 첨부 칩은 비운다. 글·커서는 composerDraft 에도 적어 Files·터미널 탭을 다녀와도(언마운트) 되살린다
  */
-export function Composer({ ref, sessionId, isWritable, isAsking, isHandingOver, suggestion, onEmptyChange, onSend, onBtw, onOpenBtw, onGoQuote, onEmptyEnter, targetName, onScheduled }: Props) {
+export function Composer({ ref, sessionId, isWritable, isAsking, isHandingOver, isClaudeTurn, suggestion, onEmptyChange, onSend, onBtw, onOpenBtw, onGoQuote, onEmptyEnter, targetName, onScheduled }: Props) {
   /** 입력칸·첨부·보내기를 막는다 (질문 중·인계 중. 회색 상자) */
   const isLocked = isAsking || isHandingOver
   const [draft, setDraft] = useState(() => composerDraft.text)
@@ -273,6 +334,18 @@ export function Composer({ ref, sessionId, isWritable, isAsking, isHandingOver, 
     textarea.setSelectionRange(result.cursor, result.cursor)
   }
   const voice = useVoiceInput(sessionId, insertVoiceText)
+  /** 자동 보내기가 부르는 가장 최근 submit (draft 가 그때 것이어야 한다) */
+  const submitRef = useRef<() => boolean>(() => false)
+  const live = useLiveVoice({
+    sessionId,
+    isWritable,
+    isClaudeTurn,
+    isLocked,
+    isDraftEmpty: draft === '',
+    isPushToTalkBusy: voice.state !== 'idle',
+    onText: insertVoiceText,
+    onAutoSend: () => submitRef.current(),
+  })
   useImperativeHandle(ref, () => ({ fill, focus: () => composerRef.current?.focus(), reload, attach: attachDropped, quote: quoteMessage }))
 
   // 쓸 수 없게 되거나(휴식·퇴근) 세션이 바뀌면 열린 예약 창을 닫는다 (다시 쓸 수 있게 될 때 저절로 다시 뜨지 않게)
@@ -309,25 +382,28 @@ export function Composer({ ref, sessionId, isWritable, isAsking, isHandingOver, 
     if (!window.matchMedia(TOUCH_QUERY).matches) composerRef.current?.focus()
   }
 
-  function submit(event?: FormEvent) {
+  /** 보내기 (➤·Enter·Live 자동 보내기 같은 길). 보냈거나 곁가지 질문으로 넘겼으면 true */
+  function submit(event?: FormEvent): boolean {
     event?.preventDefault()
     // 곁가지 질문은 첨부를 붙이지 않는다 (도구 없이 답해 파일을 못 읽는다). 올리는 중이어도 된다
     const btw = parseBtwCommand(draft)
     if (btw && !isLocked) {
       changeDraft('')
       onBtw(btw.question)
-      return
+      return true
     }
     // 인용은 칩만으로는 보내지 않는다 (글이나 첨부가 있어야 한다). 순서는 인용 → 글 → 첨부
     const body = withAttachmentPaths(draft.trim(), uploaded.map((attachment) => attachment.path))
-    if (!body || isLocked || isUploading) return
+    if (!body || isLocked || isUploading) return false
     const text = withQuote(body, quote)
     changeDraft('')
     setQuote(null)
     const sentIds = new Set(uploaded.map((attachment) => attachment.id))
     setAttachments((current) => current.filter((attachment) => !sentIds.has(attachment.id)))
     onSend(text)
+    return true
   }
+  submitRef.current = submit
 
   /** 고르거나 붙여 넣거나 끌어 놓은 파일을 칩으로 붙이고 바로 올린다. 20MB 를 넘으면 올리지 않고 칩에 알린다 */
   function attachFiles(files: File[]) {
@@ -433,7 +509,11 @@ export function Composer({ ref, sessionId, isWritable, isAsking, isHandingOver, 
           {isUploading && <span className="attachments-note">You can send once uploads finish</span>}
         </div>
       )}
-      <VoiceNote state={voice.state} startedAt={voice.startedAt} note={voice.note} />
+      {live.isOn ? (
+        <LiveNote state={live.state} pause={live.pause} caption={live.caption} countdownAt={live.countdownAt} onCancel={live.hold} />
+      ) : (
+        <VoiceNote state={voice.state} startedAt={voice.startedAt} note={voice.note ?? live.note} />
+      )}
       <input ref={fileInputRef} type="file" multiple hidden onChange={onFileInputChange} />
       <button
         type="button"
@@ -471,13 +551,26 @@ export function Composer({ ref, sessionId, isWritable, isAsking, isHandingOver, 
         <button
           type="button"
           className={`voice${voice.state === 'recording' || voice.state === 'starting' ? ' recording' : ''}`}
-          disabled={voice.state === 'transcribing' || (isLocked && voice.state === 'idle')}
+          disabled={voice.state === 'transcribing' || (isLocked && voice.state === 'idle') || live.isOn}
           onClick={voice.toggle}
           aria-label="Voice input"
           aria-pressed={voice.state === 'recording' || voice.state === 'starting'}
           title={voice.state === 'recording' ? 'Voice input: stop (Esc)' : 'Voice input'}
         >
           <MicIcon />
+        </button>
+      )}
+      {live.isVisible && (
+        <button
+          type="button"
+          className={`live-toggle${live.isOn ? ' on' : ''}${live.isMicOpen ? ' mic-on' : ''}${live.state === 'speaking' ? ' hearing' : ''}`}
+          disabled={!live.isOn && voice.state !== 'idle'}
+          onClick={live.toggle}
+          aria-label="Live voice"
+          aria-pressed={live.isOn}
+          title={live.isOn ? `Live voice: on${live.isMicOpen ? ' · Microphone in use' : ''} · Click to turn off` : 'Live voice: listen and send automatically after a 3s countdown'}
+        >
+          <LiveIcon />
         </button>
       )}
       <div className="composer-field" title={suggestion ?? undefined}>
@@ -487,6 +580,8 @@ export function Composer({ ref, sessionId, isWritable, isAsking, isHandingOver, 
           onChange={(e) => {
             changeDraft(e.target.value)
             saveSelection(e.target)
+            // Live 가 넣은 글을 고치기 시작하면 자동 보내기를 멈춘다
+            live.hold()
           }}
           onSelect={(e) => saveSelection(e.currentTarget)}
           onBlur={(e) => saveSelection(e.currentTarget)}

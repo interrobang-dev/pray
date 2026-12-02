@@ -2527,6 +2527,7 @@ export function Chat({
         isWritable={isWritable}
         isAsking={isAsking}
         isHandingOver={isHandingOver}
+        isClaudeTurn={isTurnInProgress}
         suggestion={isSuggestionShown ? suggestion : null}
         onEmptyChange={setIsDraftEmpty}
         onSend={send}

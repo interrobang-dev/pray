@@ -24,6 +24,19 @@ interface Recorder {
   cancel(): void
 }
 
+/** getUserMedia 실패 → 알릴 것 (눌러서 말하기·Live 같이 쓴다) */
+export function micFailure(error: unknown): { type: 'denied' } | { type: 'error'; message: string } {
+  const name = (error as DOMException).name
+  if (name === 'NotAllowedError' || name === 'SecurityError') return { type: 'denied' }
+  if (name === 'NotFoundError') return { type: 'error', message: 'No microphone found' }
+  return { type: 'error', message: `Couldn't start the microphone (${name || 'error'})` }
+}
+
+/** 마이크 열기 (두 녹음 경로 같은 설정) */
+export function openMicrophone(): Promise<MediaStream> {
+  return navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+}
+
 /** 경로 A. 시작하자마자 recorder 를 돌려주고 결과는 onEvent 로 */
 function startBrowserRecorder(onEvent: (event: RecorderEvent) => void): Recorder {
   let isDone = false
@@ -57,7 +70,7 @@ function startBrowserRecorder(onEvent: (event: RecorderEvent) => void): Recorder
 
   void (async () => {
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+      stream = await openMicrophone()
       if (isDone) {
         release()
         return
@@ -80,10 +93,7 @@ function startBrowserRecorder(onEvent: (event: RecorderEvent) => void): Recorder
     } catch (error) {
       isDone = true
       release()
-      const name = (error as DOMException).name
-      if (name === 'NotAllowedError' || name === 'SecurityError') onEvent({ type: 'denied' })
-      else if (name === 'NotFoundError') onEvent({ type: 'error', message: 'No microphone found' })
-      else onEvent({ type: 'error', message: `Couldn't start the microphone (${name || 'error'})` })
+      onEvent(micFailure(error))
     }
   })()
 
@@ -149,7 +159,7 @@ function startAppRecorder(onEvent: (event: RecorderEvent) => void): Recorder {
 
 /** GET /api/voice 결과 (페이지마다 한 번) */
 let availability: Promise<boolean> | null = null
-function fetchVoiceAvailable(): Promise<boolean> {
+export function fetchVoiceAvailable(): Promise<boolean> {
   availability ??= fetch('/api/voice', { cache: 'no-store' })
     .then((response) => (response.ok ? response.json() : null))
     .then((body: { isAvailable?: unknown } | null) => body?.isAvailable === true)
@@ -162,11 +172,11 @@ function fetchVoiceAvailable(): Promise<boolean> {
 
 export type VoiceState = 'idle' | 'starting' | 'recording' | 'transcribing'
 
-/** 받아쓰기 API. 성공이면 글(빈 글일 수 있다), 실패면 던진다 (영어 문구) */
-async function transcribe(wav: Uint8Array, sessionId: string, signal: AbortSignal): Promise<string> {
+/** 받아쓰기 API. 성공이면 글(빈 글일 수 있다), 실패면 던진다 (영어 문구). isPartial = Live 부분 자막 (서버가 로그를 안 남기고, 끊기면 whisper 에 안 보낸다) */
+export async function transcribe(wav: Uint8Array, sessionId: string, signal: AbortSignal, isPartial = false): Promise<string> {
   let response: Response
   try {
-    response = await fetch(`/api/voice/transcribe?sessionId=${encodeURIComponent(sessionId)}`, {
+    response = await fetch(`/api/voice/transcribe?sessionId=${encodeURIComponent(sessionId)}${isPartial ? '&partial=1' : ''}`, {
       method: 'POST',
       headers: { 'Content-Type': 'audio/wav' },
       body: new Blob([wav as Uint8Array<ArrayBuffer>], { type: 'audio/wav' }),

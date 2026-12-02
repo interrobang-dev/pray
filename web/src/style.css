@@ -6684,6 +6684,8 @@ li.group.drop-after::after {
 .composer .attach:focus-visible,
 .composer .btw-open:focus-visible,
 .composer .voice:focus-visible,
+.composer .live-toggle:focus-visible,
+.composer .live-countdown:focus-visible,
 .composer .schedule-open:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -6693,6 +6695,7 @@ li.group.drop-after::after {
 .composer .attach,
 .composer .btw-open,
 .composer .voice,
+.composer .live-toggle,
 .composer .schedule-open {
   flex-shrink: 0;
   width: calc(1.4em + 12px);
@@ -6708,6 +6711,7 @@ li.group.drop-after::after {
 .composer .attach:hover:not(:disabled),
 .composer .btw-open:hover:not(:disabled),
 .composer .voice:hover:not(:disabled),
+.composer .live-toggle:hover:not(:disabled),
 .composer .schedule-open:hover:not(:disabled) {
   background: var(--surface-2);
   color: var(--text);
@@ -6749,6 +6753,99 @@ li.group.drop-after::after {
 }
 .composer .voice-note.failed {
   color: var(--error);
+}
+/* Live 버튼 (voiceLiveInput.ts): 켜면 옅은 강조색 면, 마이크가 열려 있으면 오른쪽 위 빨간 점(마이크 사용 중),
+   말을 듣는 중이면 녹음 버튼과 같은 번지는 빨간 고리. 쉬는 중(Claude 작업 중 등)은 면만 남고 점이 없다 */
+.composer .live-toggle {
+  position: relative;
+}
+.composer .live-toggle.on,
+.composer .live-toggle.on:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.composer .live-toggle.mic-on::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--red);
+  box-shadow: 0 0 0 2px var(--panel);
+}
+.composer .live-toggle.hearing {
+  animation: voice-pulse 1.4s ease-out infinite;
+}
+/* Live 알림 줄: 듣는 중은 강조색 글자 + 빨간 점(마이크 사용 중, 말 들을 때 깜박임), 쉬는 중은 회색 */
+.composer .voice-note.live {
+  color: var(--accent-text);
+}
+.composer .voice-note.live.paused {
+  color: var(--muted);
+}
+.composer .live-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--red);
+  vertical-align: 1px;
+}
+.composer .voice-note.hearing .live-dot {
+  animation: live-blink 1s ease-in-out infinite;
+}
+@keyframes live-blink {
+  50% {
+    opacity: 0.3;
+  }
+}
+/* 카운트다운: 줄 전체가 취소 버튼, 아래 3px 막대가 3초 동안 줄어든다 */
+.composer .live-countdown {
+  position: relative;
+  overflow: hidden;
+  display: block;
+  text-align: left;
+  padding: 4px 8px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.composer .live-countdown:hover {
+  background: var(--accent-line);
+}
+.composer .live-countdown-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--accent);
+  transform-origin: left;
+  animation: live-countdown 3s linear forwards;
+}
+@keyframes live-countdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer .live-toggle.hearing,
+  .composer .voice-note.hearing .live-dot {
+    animation: none;
+  }
+  .composer .live-toggle.hearing {
+    box-shadow: 0 0 0 3px var(--red-line);
+  }
+  .composer .live-countdown-bar {
+    display: none;
+  }
 }
 /* 첨부 칩 줄: 상자 안 위쪽 한 줄을 다 쓰고, 칩이 많으면 여러 줄로 */
 .composer .attachments {
@@ -9639,6 +9736,7 @@ button.machine-row:hover:not(:disabled) {
   .composer .attach,
   .composer .btw-open,
   .composer .voice,
+  .composer .live-toggle,
   .composer .schedule-open {
     order: 1;
     font-size: 16px;

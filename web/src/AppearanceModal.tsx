@@ -11,13 +11,16 @@ declare const __APP_VERSION__: string
 
 declare global {
   interface Window {
-    /** 안드로이드 앱이 WebView 에 넣는 브리지 (앱 0.2.5 부터). voice* 는 음성 입력 녹음 (계약 → .claude/rules/voice.md, 없는 앱도 있다) */
+    /** 안드로이드 앱이 WebView 에 넣는 브리지 (앱 0.2.5 부터). voice* 는 음성 입력 녹음·Live 듣기 (계약 → .claude/rules/voice.md, 없는 앱도 있다) */
     PrayApp?: {
       version(): string
       voiceStart?(): string
       voiceStop?(): void
       voiceCancel?(): void
       voiceTakeWav?(): string
+      /** Live 음성 입력의 계속 듣기 (앱 0.2.7 부터). 'pray-voice-live' 이벤트로 pcm 조각을 보낸다 */
+      voiceLiveStart?(): string
+      voiceLiveStop?(): void
     }
   }
 }
