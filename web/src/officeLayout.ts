@@ -15,7 +15,7 @@ const PAIR_W = 2
 const MAX_PAIRS_PER_ROW = 4
 /** 블록 줄 사이 통로 (위 줄 아랫자리 의자·아래 줄 윗사람 머리가 조금씩 나온다) */
 const BLOCK_ROW_GAP = 1
-/** 지휘자 자리 열 (블록 왼쪽) */
+/** 지휘자 자리 열 (블록 왼쪽). 지휘자가 없어도 빈 지휘자 책상으로 늘 둔다 — 팀장·파트장을 만들거나 해제해도 섬 폭이 그대로다 */
 const LEAD_W = 2
 /** 블록 오른쪽 끝 화분 열 (오른쪽 끝 칸막이 6 도트 px 포함) */
 const PLANT_W = 1
@@ -36,7 +36,7 @@ const ISLAND_GAP = 0
 export const GROUP_LABEL_H = 1
 /** 그룹끼리, 그룹·섬과 Focus Zone, Focus Zone 과 라운지 사이 간격 */
 const GAP = 1
-/** 새 팀 자리로 잡는 크기: 지휘자 + 짝 하나 섬. 빈 섬(빈 짝 하나)만큼만 잡으면 지휘자가 생기거나 팀원이 늘면 옆 섬과 겹친다 */
+/** 새 팀 자리로 잡는 크기: 지휘자 자리 + 짝 하나 섬 (= 빈 섬. 팀원이 셋 이상이 되면 커져 섬 밀기가 비켜 그린다) */
 const NEW_ISLAND = { w: LEAD_W + PAIR_W + PLANT_W + 2 * ISLAND_PADDING, h: BLOCK_ROW_H + 2 * ISLAND_PADDING }
 /** 팀 없는 그룹 크기 = 새 팀 하나 + 위 이름표 줄 */
 const MIN_GROUP = { w: NEW_ISLAND.w, h: GROUP_LABEL_H + NEW_ISLAND.h }
@@ -90,11 +90,12 @@ export interface BlockPair {
 }
 
 /**
- * 칸막이 블록 줄 하나. x·y = 첫 짝 왼쪽 위(블록 메타의 원점), w = 짝 수 × 2, h = 4. leadId = 그 줄 왼쪽 지휘자 자리의 세션
- * (지휘 단위 첫 줄만). leadId 가 null 이면 왼쪽 끝 마감 판을 세운다
+ * 칸막이 블록 줄 하나. x·y = 첫 짝 왼쪽 위(블록 메타의 원점), w = 짝 수 × 2, h = 4. hasLeadDesk = 왼쪽에 지휘자 책상이 있다
+ * (지휘 단위 첫 줄만. 없으면 왼쪽 끝 마감 판을 세운다), leadId = 그 책상에 앉은 세션 (지휘자가 없으면 null — 빈 지휘자 책상)
  */
 export interface BlockRow extends Rect {
   pairs: BlockPair[]
+  hasLeadDesk: boolean
   leadId: string | null
 }
 
@@ -172,7 +173,7 @@ interface IslandParts {
 /**
  * 지휘 단위 하나 (왼쪽 위 x,y): 지휘자는 첫 블록 줄 왼쪽 자리(right), 팀원은 짝 단위로 윗자리(down) → 아랫자리(up) → 다음 짝 … 받은 순서대로.
  * 짝 수 p(최소 1 — 지휘자만 있거나 세션이 없어도 팀원이 앉을 빈 짝 하나), 줄 수 ⌈p/4⌉, 줄마다 ⌈p/줄 수⌉ 짝. 블록 오른쪽 끝에 화분 열.
- * 지휘자가 없으면 지휘자 열이 없다. 단위 경계를 돌려준다
+ * 지휘자 열은 지휘자가 없어도 있다 (빈 지휘자 책상). 단위 경계를 돌려준다
  */
 function placeUnit(
   origin: Point,
@@ -182,7 +183,7 @@ function placeUnit(
   parts: IslandParts,
 ): Rect {
   const pairCount = Math.max(1, Math.ceil(members.length / 2))
-  const blockX = origin.x + (lead ? LEAD_W : 0)
+  const blockX = origin.x + LEAD_W
   const rows = Math.max(1, Math.ceil(pairCount / MAX_PAIRS_PER_ROW))
   const perRow = Math.ceil(pairCount / rows)
   const rowY = (row: number) => origin.y + row * (BLOCK_ROW_H + BLOCK_ROW_GAP)
@@ -199,15 +200,16 @@ function placeUnit(
     }
     const leadId = row === 0 && lead ? lead.id : null
     if (leadId) seats.set(leadId, { x: blockX - LEAD_W, y: y + LEAD_SEAT.dy, w: LEAD_W, h: LEAD_SEAT.h, dir: 'right', isBooth: false })
-    parts.rows.push({ x: blockX, y, w: pairs.length * PAIR_W, h: BLOCK_ROW_H, pairs, leadId })
+    parts.rows.push({ x: blockX, y, w: pairs.length * PAIR_W, h: BLOCK_ROW_H, pairs, hasLeadDesk: row === 0, leadId })
     parts.plants.push({ x: blockX + perRow * PAIR_W, y, w: PLANT_W, h: BLOCK_ROW_H })
   }
-  return { ...origin, w: blockX - origin.x + perRow * PAIR_W + PLANT_W, h: rows * BLOCK_ROW_H + (rows - 1) * BLOCK_ROW_GAP }
+  return { ...origin, w: LEAD_W + perRow * PAIR_W + PLANT_W, h: rows * BLOCK_ROW_H + (rows - 1) * BLOCK_ROW_GAP }
 }
 
 /**
  * 섬 하나: 팀 직속 → 파트 순으로 아래로 쌓는다 (파트 앞에는 이름표 여백 PART_GAP, 세션 없는 파트는 건너뛴다).
- * 단위마다 placeUnit 규칙을 따로 적용하고, 그 단위의 팀장·파트장이 지휘자 자리에 앉는다 (팀원이 없으면 지휘자 + 빈 짝 하나). 세션 없는 팀은 빈 짝 하나
+ * 단위마다 placeUnit 규칙을 따로 적용하고, 그 단위의 팀장·파트장이 지휘자 자리에 앉는다 (팀원이 없으면 지휘자 + 빈 짝 하나).
+ * 세션 없는 팀은 최소 꼴(빈 지휘자 책상 + 빈 짝 하나)
  */
 function placeTeam(team: Team, members: Session[], seats: Map<string, Seat>): Island {
   const partIds = new Set(team.parts.map((p) => p.id))

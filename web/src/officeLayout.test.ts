@@ -33,15 +33,15 @@ const members = (teamId: string, count: number): Session[] =>
 const isApart = (a: Rect, b: Rect, gap: number) =>
   a.x + a.w + gap <= b.x || b.x + b.w + gap <= a.x || a.y + a.h + gap <= b.y || b.y + b.h + gap <= a.y
 
-/** 그룹 g1(0,0)에 섬 셋이 1타일씩 띄워 있고(A x 1~5, B 7~11, C 13~17), 그 오른쪽 2타일 옆에 그룹 g2(20,0)·섬 D(20~24) */
+/** 그룹 g1(0,0)에 섬 셋이 붙어 있고(A x 1~7, B 8~14, C 15~21. 지휘자가 없어도 빈 지휘자 책상이라 7타일), 그 오른쪽 1타일 옆에 그룹 g2(23,0)·섬 D(23~29) */
 function office(): Office {
   return {
-    groups: [group('g1', 0), group('g2', 20)],
-    teams: [team('A', 'g1', 2), team('B', 'g1', 8), team('C', 'g1', 14), team('D', 'g2', 21)],
+    groups: [group('g1', 0), group('g2', 23)],
+    teams: [team('A', 'g1', 2), team('B', 'g1', 9), team('C', 'g1', 16), team('D', 'g2', 24)],
   }
 }
 const small = [...members('A', 2), ...members('B', 2), ...members('C', 2), ...members('D', 2)]
-/** A 만 14명이라 짝 7개 = 2줄 × 4짝(+ 화분 열), 섬 11×11 */
+/** A 만 14명이라 짝 7개 = 2줄 × 4짝(+ 지휘자 열·화분 열), 섬 13×11 */
 const big = [...members('A', 14), ...small.filter((s) => s.teamId !== 'A')]
 
 describe('pushRight', () => {
@@ -76,44 +76,45 @@ describe('layoutOffice 섬 밀기', () => {
     const layout = layoutOffice(office(), small)
     expect(layout.islands.map((i) => [i.x, i.anchor.x])).toEqual([
       [1, 2],
-      [7, 8],
-      [13, 14],
-      [20, 21],
+      [8, 9],
+      [15, 16],
+      [23, 24],
     ])
-    expect(layout.groupAreas.map((a) => a.origin.x)).toEqual([0, 20])
+    expect(layout.groupAreas.map((a) => a.origin.x)).toEqual([0, 23])
   })
 
   it('첫 섬이 14명으로 커지면 같은 그룹 섬들이 연쇄로 바로 옆에 붙어 밀리고, 넓어진 그룹의 오른쪽 그룹은 1타일 띄워 안의 섬·책상과 같이 밀린다', () => {
     const data = office()
     const layout = layoutOffice(data, big)
     const [a, b, c, d] = layout.islands
-    // A 는 1~11, B 는 A 바로 오른쪽(섬끼리 간격 0), C 는 B 바로 오른쪽
-    expect([a.x, a.w]).toEqual([1, 11])
+    // A 는 1~13, B 는 A 바로 오른쪽(섬끼리 간격 0), C 는 B 바로 오른쪽
+    expect([a.x, a.w]).toEqual([1, 13])
     expect(b.x).toBe(a.x + a.w)
     expect(c.x).toBe(b.x + b.w)
     expect([b.y, c.y]).toEqual([1, 1])
     for (const [one, other] of [[a, b], [b, c], [a, c]]) expect(isApart(one, other, 0)).toBe(true)
     const [g1, g2] = layout.groupAreas
     expect(g2.x).toBe(g1.x + g1.w + 1)
-    expect(g2.origin.x - 20).toBe(d.anchor.x - 21)
-    expect(g2.origin.x - 20).toBe(3)
-    expect(layout.seats.get('D-0')).toMatchObject(d.anchor)
-    expect(layout.seats.get('B-0')).toMatchObject(b.anchor)
+    expect(g2.origin.x - 23).toBe(d.anchor.x - 24)
+    expect(g2.origin.x - 23).toBe(6)
+    // 첫 윗자리는 앵커에서 빈 지휘자 열 2타일 오른쪽
+    expect(layout.seats.get('D-0')).toMatchObject({ x: d.anchor.x + 2, y: d.anchor.y })
+    expect(layout.seats.get('B-0')).toMatchObject({ x: b.anchor.x + 2, y: b.anchor.y })
     expect(layout.lobby.x).toBe(g2.x + g2.w + 1)
     // 저장된 좌표는 그대로
-    expect(data.teams.map((t) => t.x)).toEqual([2, 8, 14, 21])
-    expect(data.groups.map((g) => g.x)).toEqual([0, 20])
+    expect(data.teams.map((t) => t.x)).toEqual([2, 9, 16, 24])
+    expect(data.groups.map((g) => g.x)).toEqual([0, 23])
   })
 
   it('섬끼리는 붙어 있어도 밀지 않는다 (섬 간격 0)', () => {
-    const data: Office = { groups: [group('g1', 0)], teams: [team('A', 'g1', 2), team('B', 'g1', 7), team('C', 'g1', 2, 8)] }
+    const data: Office = { groups: [group('g1', 0)], teams: [team('A', 'g1', 2), team('B', 'g1', 9), team('C', 'g1', 2, 8)] }
     const layout = layoutOffice(data, [...members('A', 2), ...members('B', 2), ...members('C', 2)])
     const [a, b, c] = layout.islands
     expect(b.x).toBe(a.x + a.w)
     expect(c.y).toBe(a.y + a.h)
     expect(layout.islands.map((i) => i.anchor)).toEqual([
       { x: 2, y: 2 },
-      { x: 7, y: 2 },
+      { x: 9, y: 2 },
       { x: 2, y: 8 },
     ])
   })
@@ -121,7 +122,7 @@ describe('layoutOffice 섬 밀기', () => {
   it('다시 작아지면 저장된 자리로 돌아온다', () => {
     const data = office()
     layoutOffice(data, big)
-    expect(layoutOffice(data, small).islands.map((i) => i.anchor.x)).toEqual([2, 8, 14, 21])
+    expect(layoutOffice(data, small).islands.map((i) => i.anchor.x)).toEqual([2, 9, 16, 24])
   })
 
   it('그룹이 지워진 팀끼리도 민다', () => {
@@ -136,10 +137,10 @@ describe('그룹 영역', () => {
     const data: Office = { groups: [group('g1', 0)], teams: [team('A', 'g1', 5, 6), team('B', 'g1', 14, 3)] }
     const layout = layoutOffice(data, [...members('A', 2), ...members('B', 2)])
     const [a, b] = layout.islands
-    // A 4~8 × 5~10, B 13~17 × 2~7
+    // A 4~10 × 5~10, B 13~19 × 2~7
     expect([a.x, a.y, b.x, b.y]).toEqual([4, 5, 13, 2])
     const [area] = layout.groupAreas
-    expect({ x: area.x, y: area.y, w: area.w, h: area.h }).toEqual({ x: 4, y: 1, w: 14, h: 10 })
+    expect({ x: area.x, y: area.y, w: area.w, h: area.h }).toEqual({ x: 4, y: 1, w: 16, h: 10 })
     expect(area.origin).toEqual({ x: 0, y: 0 })
     // 저장된 그룹 위치는 그대로
     expect([data.groups[0].x, data.groups[0].y]).toEqual([0, 0])
@@ -173,7 +174,7 @@ describe('밀린 자리에서 끌기·새 팀', () => {
     const { data, layout } = pushed()
     const d = layout.islands[3]
     const drop = dropIsland(layout, data.teams[3], { x: d.anchor.x, y: d.anchor.y + 1 })
-    expect(drop).toEqual({ groupId: 'g2', x: 21, y: 3 })
+    expect(drop).toEqual({ groupId: 'g2', x: 24, y: 3 })
     const teams = data.teams.map((t) => (t.id === 'D' ? { ...t, ...drop } : t))
     const again = layoutOffice({ ...data, teams }, big)
     expect(again.islands[3].anchor).toEqual({ x: d.anchor.x, y: d.anchor.y + 1 })
@@ -242,10 +243,10 @@ describe('그룹 이름표 끌기', () => {
     const data = office()
     const layout = layoutOffice(data, big)
     const area = layout.groupAreas[1]
-    expect(area.origin).toEqual({ x: 23, y: 0 })
+    expect(area.origin).toEqual({ x: 29, y: 0 })
     const delta = { x: 2, y: 1 }
     const saved = dropGroup(area, delta)
-    expect(saved).toEqual({ x: 25, y: 1 })
+    expect(saved).toEqual({ x: 31, y: 1 })
     // 서버(updateGroup): 그룹과 그 그룹 팀 앵커를 같은 만큼 옮긴다
     const dx = saved.x - area.group.x
     const dy = saved.y - area.group.y
@@ -316,6 +317,7 @@ describe('섬 안 자리 (지휘자 옆자리 + 칸막이 블록 줄)', () => {
           { top: 'T-0', bottom: 'T-1' },
           { top: 'T-2', bottom: null },
         ],
+        hasLeadDesk: true,
         leadId: 'lead',
       },
     ])
@@ -330,7 +332,7 @@ describe('섬 안 자리 (지휘자 옆자리 + 칸막이 블록 줄)', () => {
   it('지휘자만 있으면 지휘자 + 팀원이 앉을 빈 짝 하나(윗자리·아랫자리 빈 책상)와 옆 화분', () => {
     const layout = withLead(0)
     expect(layout.seats.get('lead')).toEqual(seat(2, 3, 2, 'right'))
-    expect(layout.islands[0].rows).toEqual([{ x: 4, y: 2, w: 2, h: 4, pairs: [{ top: null, bottom: null }], leadId: 'lead' }])
+    expect(layout.islands[0].rows).toEqual([{ x: 4, y: 2, w: 2, h: 4, pairs: [{ top: null, bottom: null }], hasLeadDesk: true, leadId: 'lead' }])
     expect(layout.islands[0].plants).toEqual([{ x: 6, y: 2, w: 1, h: 4 }])
     // 팀원 1명이면 그 빈 짝 윗자리에 앉고 섬 크기는 같다
     const one = withLead(1)
@@ -342,8 +344,8 @@ describe('섬 안 자리 (지휘자 옆자리 + 칸막이 블록 줄)', () => {
     const layout = withLead(9)
     expect(layout.seats.get('T-6')).toEqual(seat(4, 7, 2, 'down'))
     const [first, second] = layout.islands[0].rows
-    expect([first.x, first.y, first.w, first.leadId]).toEqual([4, 2, 6, 'lead'])
-    expect([second.x, second.y, second.w, second.leadId]).toEqual([4, 7, 4, null])
+    expect([first.x, first.y, first.w, first.hasLeadDesk, first.leadId]).toEqual([4, 2, 6, true, 'lead'])
+    expect([second.x, second.y, second.w, second.hasLeadDesk, second.leadId]).toEqual([4, 7, 4, false, null])
     expect(second.pairs).toEqual([
       { top: 'T-6', bottom: 'T-7' },
       { top: 'T-8', bottom: null },
@@ -354,15 +356,25 @@ describe('섬 안 자리 (지휘자 옆자리 + 칸막이 블록 줄)', () => {
     ])
   })
 
-  it('지휘자가 없으면 지휘자 열이 없고, 세션 없는 팀은 빈 짝 하나', () => {
+  it('지휘자가 없어도 지휘자 열은 빈 지휘자 책상으로 남고(자리 사각형은 없다), 세션 없는 팀도 최소 꼴(빈 지휘자 책상 + 빈 짝 하나)', () => {
     const data: Office = { groups: [], teams: [team('T', 'gone', 2), team('E', 'gone', 20)] }
     const layout = layoutOffice(data, members('T', 2))
     const [t, e] = layout.islands
-    expect([t.w, t.h]).toEqual([5, 6])
-    expect(layout.seats.get('T-0')).toEqual(seat(2, 2, 2, 'down'))
+    expect([t.w, t.h]).toEqual([7, 6])
+    expect(layout.seats.get('T-0')).toEqual(seat(4, 2, 2, 'down'))
     expect([...layout.seats.values()].some((s) => s.dir === 'right')).toBe(false)
-    expect([e.w, e.h]).toEqual([5, 6])
-    expect(e.rows).toEqual([{ x: 20, y: 2, w: 2, h: 4, pairs: [{ top: null, bottom: null }], leadId: null }])
+    expect(t.rows.map((row) => [row.hasLeadDesk, row.leadId])).toEqual([[true, null]])
+    expect([e.w, e.h]).toEqual([7, 6])
+    expect(e.rows).toEqual([{ x: 22, y: 2, w: 2, h: 4, pairs: [{ top: null, bottom: null }], hasLeadDesk: true, leadId: null }])
+  })
+
+  it('팀장을 만들거나 해제해도 섬 크기·팀원 자리가 그대로다', () => {
+    for (const count of [0, 1, 2, 3, 6, 9]) {
+      const withoutLead = layoutOffice({ groups: [], teams: [team('T', 'gone', 2)] }, members('T', count))
+      const lead = withLead(count)
+      expect([withoutLead.islands[0].w, withoutLead.islands[0].h]).toEqual([lead.islands[0].w, lead.islands[0].h])
+      for (let index = 0; index < count; index++) expect(withoutLead.seats.get(`T-${index}`)).toEqual(lead.seats.get(`T-${index}`))
+    }
   })
 
   it('파트는 팀 직속 아래로 이름표 여백 2타일 뒤에 같은 규칙으로 쌓는다', () => {
@@ -379,6 +391,29 @@ describe('섬 안 자리 (지휘자 옆자리 + 칸막이 블록 줄)', () => {
     expect(layout.seats.get('pm')).toEqual(seat(4, 8, 2, 'down'))
     expect(island.zones.map(({ x, y, w, h }) => ({ x, y, w, h }))).toEqual([{ x: 2, y: 8, w: 5, h: 4 }])
     expect([island.y, island.h]).toEqual([1, 12])
+  })
+
+  it('파트장이 없는 파트도 빈 지휘자 책상을 두어 파트장이 있을 때와 구역 크기가 같다', () => {
+    const base = team('T', 'gone', 2)
+    const part = (): Office => ({ groups: [], teams: [{ ...base, parts: [{ id: 'p', name: 'P', createdAt: base.createdAt }] }] })
+    const sessions = [{ id: 'm', teamId: 'T', partId: null, role: 'member' }, { id: 'pm', teamId: 'T', partId: 'p', role: 'member' }].map(
+      (s) => ({ ...s, attendance: 'present' }) as Session,
+    )
+    const [island] = layoutOffice(part(), sessions).islands
+    expect(island.rows.map((row) => [row.y, row.hasLeadDesk, row.leadId])).toEqual([
+      [2, true, null],
+      [8, true, null],
+    ])
+    expect(island.zones.map(({ x, y, w, h }) => ({ x, y, w, h }))).toEqual([{ x: 2, y: 8, w: 5, h: 4 }])
+    expect(layoutOffice(part(), sessions).seats.get('pm')).toEqual(seat(4, 8, 2, 'down'))
+  })
+
+  it('세션 없는 파트는 그리지 않는다 (팀 직속만)', () => {
+    const base = team('T', 'gone', 2)
+    const data: Office = { groups: [], teams: [{ ...base, parts: [{ id: 'p', name: 'P', createdAt: base.createdAt }] }] }
+    const [island] = layoutOffice(data, members('T', 2)).islands
+    expect(island.zones).toEqual([])
+    expect([island.w, island.h]).toEqual([7, 6])
   })
 
   it('파트장만 있는 파트도 빈 짝 하나 (파트 구역은 지휘자 열 + 짝 + 화분 열)', () => {

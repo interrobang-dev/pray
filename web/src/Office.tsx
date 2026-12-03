@@ -1118,7 +1118,7 @@ function drawDotIsland(island: Island, memberCount: number, onEdit: () => void, 
   const h = island.h * TILE * DOT_SCALE
   /** 섬 안 타일 좌표 → 이 섬 도트 px */
   const local = (point: Point) => ({ x: (point.x - island.x) * DOT_TILE, y: (point.y - island.y) * DOT_TILE })
-  // 깔개 (예전 받침 자리 그대로): 단위들(테두리 1타일 안쪽)에서 왼쪽 24(지휘자 없는 블록의 왼쪽 끝 판 12 바깥)·오른쪽 12·위 12·아래 24(아랫자리 의자가 블록 줄 아래로 13 나온다) 넓게.
+  // 깔개 (예전 받침 자리 그대로): 단위들(테두리 1타일 안쪽)에서 왼쪽 24(지휘자 사람이 지휘자 열 밖으로 2 나온다)·오른쪽 12·위 12·아래 24(아랫자리 의자가 블록 줄 아래로 13 나온다) 넓게.
   // 팀마다 색(rug, --office-rug-N) + 한 단 진한 안쪽 띠 + 더 진한 가장자리
   const rx = DOT_TILE - 24
   const ry = DOT_TILE - 12
@@ -1486,12 +1486,13 @@ function drawBlockRow(
   }
   const eachPair = (draw: (pair: BlockRow['pairs'][number], dx: number) => void) => row.pairs.forEach((pair, index) => draw(pair, index * block.pairW))
   const lead = sessionOf(row.leadId)
-  const leadModule = row.leadId ? (isScreenOn(lead, now) ? block.lead.module : block.lead.moduleOff) : null
+  // 지휘자가 없어도 지휘 단위 첫 줄에는 빈 지휘자 책상(모니터 꺼짐·빈 의자·명패 없음)을 둔다
+  const leadModule = row.hasLeadDesk ? (isScreenOn(lead, now) ? block.lead.module : block.lead.moduleOff) : null
   const steps: Record<string, () => void> = {
     'top.chair': () => eachPair((_, dx) => addChair('prop/chair-down', block.pair.top.chair, dx)),
     'top.char': () => eachPair((pair, dx) => addPerson(sessionOf(pair.top), 'down', block.pair.top.char, dx)),
     'lead.chair': () => {
-      if (row.leadId) addChair('prop/chair-right', block.lead.chair)
+      if (row.hasLeadDesk) addChair('prop/chair-right', block.lead.chair)
     },
     module: () => {
       eachPair((pair, dx) => add(isScreenOn(sessionOf(pair.bottom), now) ? block.pair.module : block.pair.moduleOff, [0, block.moduleY], dx))
@@ -1510,7 +1511,7 @@ function drawBlockRow(
       if (leadModule) add(leadModule, block.lead.moduleAt)
     },
     endLeft: () => {
-      if (!row.leadId) add(block.endLeft.sprite, block.endLeft.at)
+      if (!row.hasLeadDesk) add(block.endLeft.sprite, block.endLeft.at)
     },
     endRight: () => {
       if (row.pairs.length) add(block.endRight.sprite, [row.pairs.length * block.pairW, block.endRight.at[1]])
