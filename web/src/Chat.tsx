@@ -13,6 +13,7 @@ import { Composer, QuoteIcon, type ComposerHandle } from './Composer'
 import { restoreToComposerDraft } from './composerDraft'
 import { handoverBandText, isSuggestionVisible } from './composerText'
 import { approvalKeyAction, type ApprovalKeyFocus } from './approvalKeys'
+import type { LiveShow } from './liveShow'
 import { questionEnterAction, type QuestionKeyFocus } from './questionKeys'
 import { BtwCard, type BtwCardHandle } from './BtwCard'
 import { ChatImageSession } from './ChatImage'
@@ -121,6 +122,8 @@ interface Props {
   onScheduledChange: (update: (messages: ScheduledMessage[]) => ScheduledMessage[]) => void
   /** 띠를 누르면 Reminders 창 (Scheduled 구역) */
   onOpenScheduled: () => void
+  /** 앱 전체 Live 의 보내기 연출 (이 세션에 비서가 보낼 때만). 입력 상자가 입력칸 위에 치는 모습을 보인다 */
+  liveTyping?: LiveShow | null
 }
 
 function summarizeInput(name: string, input: unknown): string {
@@ -1412,6 +1415,7 @@ export function Chat({
   btwOpenId,
   scheduledMessages,
   onScheduledChange,
+  liveTyping,
   onOpenScheduled,
 }: Props) {
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -2118,7 +2122,8 @@ export function Chat({
     setScheduledNoticeText({ sessionId: message.sessionId, text: scheduledNotice(message.at, Date.now()) })
   }
   const shownScheduledNotice = scheduledNoticeText?.sessionId === sessionId ? scheduledNoticeText.text : null
-  const scheduledBand = scheduledBandText(scheduledMessages, sessionId, Date.now())
+  // Live 보내기 연출 중인 메시지는 띠에 세지 않는다 (입력칸 위 연출이 그 글을 보이고 있다)
+  const scheduledBand = scheduledBandText(liveTyping ? scheduledMessages.filter((m) => m.id !== liveTyping.id) : scheduledMessages, sessionId, Date.now())
 
   // 작업이 끝나면 "중지 중…" 도 끝. 멈췄다는데 상태가 안 바뀌면(그 사이 새 차례가 시작됨) 잠시 뒤 [중지] 로 되돌린다
   useEffect(() => {
@@ -2533,6 +2538,7 @@ export function Chat({
         onEmptyEnter={(event) => answerApprovalByKey(event, 'composer')}
         targetName={sessionNames[sessionId] ?? sessionId.slice(0, 8)}
         onScheduled={handleScheduled}
+        liveTyping={liveTyping}
       />
       {isWritable && (contextSize || turnCache || modelText || isModelRestarting || onChangeModel) && (
         <div className="composer-meta">

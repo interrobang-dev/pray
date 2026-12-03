@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
+import { withCaption, type CaptionLine } from './callStage'
+import { parseLiveShow, parseShowEnd, showEndText, type LiveShow } from './liveShow'
 import { assistantStateOf, lastReplyOf, LIVE_OFF, liveReducer, liveTargetOf, WAKE_TIMEOUT_MS, type AssistantState } from './assistantLive'
 import { submitInput } from './sessionInput'
 import { speak, type SpeechJob } from './speech'
@@ -8,13 +10,14 @@ import { fetchVoiceAvailable } from './voiceInput'
 import { liveKind, useLiveListen } from './voiceLiveInput'
 
 /**
- * 앱 전체 Live: 헤더 Live 버튼 하나로 비서 세션과 말로 대화한다. 규칙 → .claude/rules/voice.md "앱 전체 Live"
- * 듣기(useLiveListen) → 받아쓴 말을 바로 비서 입력으로(sessionInput 줄) → 비서 작업 중 쉬기 → 차례 끝 → 마지막 답 읽기(speech.ts) → 다시 듣기
+ * 앱 전체 Live: 헤더 Live 버튼 하나로 비서 세션과 말로 대화한다. 규칙 → .claude/rules/voice.md "앱 전체 Live", 통화 카드·따라가기 → live-call.md
+ * 듣기(useLiveListen) → 받아쓴 말을 바로 비서 입력으로(sessionInput 줄) → 비서 작업 중 쉬기 → 차례 끝 → 마지막 답 읽기(speech.ts) → 다시 듣기.
+ * 따라가기를 켜 두면 서버의 보내기 연출(show)을 받는다 (App 이 그 세션을 연다)
  */
 
-/** 띠 아래 줄 (보낸 글·읽는 글·알림). 6초 뒤 사라진다 (읽는 글은 읽는 동안 남는다) */
+/** 통화 카드 알림 줄 (알림·오류. 꺼진 이유도). 6초 뒤 사라진다 */
 export interface LiveDetail {
-  kind: 'sent' | 'reply' | 'note' | 'error'
+  kind: 'note' | 'error'
   text: string
 }
 
@@ -37,6 +40,20 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
   const sessionsRef = useRef(sessions)
   sessionsRef.current = sessions
   const isOn = phase.kind !== 'off'
+  /** 음소거: Live 는 그대로이고 듣는 단계에서도 마이크만 닫는다 */
+  const [isMuted, setIsMuted] = useState(false)
+  /** 따라가기: 비서가 다른 세션에 보낼 때 그 세션을 열어 연출을 보인다 (기본 켬. 이 페이지 동안 기억) */
+  const [isFollowing, setIsFollowing] = useState(true)
+  /** 자막 (내 말·비서 답 최근 몇 줄) */
+  const [captions, setCaptions] = useState<CaptionLine[]>([])
+  const nextCaptionId = useRef(1)
+  const addCaption = useCallback((who: CaptionLine['who'], text: string) => {
+    setCaptions((lines) => withCaption(lines, { id: nextCaptionId.current++, who, text }))
+  }, [])
+  /** 지금 보이는 보내기 연출 (서버 show). 연출이 끝나면 화면 쪽(LiveCall·LiveTyping)이 시각으로 거둔다 */
+  const [show, setShow] = useState<LiveShow | null>(null)
+  const showRef = useRef(show)
+  showRef.current = show
 
   const setDetail = useCallback((next: LiveDetail | null, isSticky = false) => {
     if (detailTimer.current) clearTimeout(detailTimer.current)
@@ -59,6 +76,9 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
   const turnOff = useCallback(
     (note: string | null = null) => {
       dispatch({ type: 'stop' })
+      setIsMuted(false)
+      setCaptions([])
+      setShow(null)
       setDetail(note ? { kind: 'error', text: note } : null)
     },
     [setDetail],
@@ -135,11 +155,10 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
   const speechRef = useRef<SpeechJob | null>(null)
   useEffect(() => {
     if (readingText === null) return
-    setDetail({ kind: 'reply', text: readingText }, true)
+    addCaption('assistant', readingText)
     const job = speak(readingText, (result) => {
       speechRef.current = null
-      if (result.ok) setDetail(null)
-      else setDetail({ kind: 'note', text: `Not read aloud · ${result.reason}` })
+      if (!result.ok) setDetail({ kind: 'note', text: `Not read aloud · ${result.reason}` })
       dispatch({ type: 'readEnd' })
     })
     speechRef.current = job
@@ -147,15 +166,14 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
       job.stop()
       if (speechRef.current === job) speechRef.current = null
     }
-  }, [readingText, setDetail])
+  }, [readingText, setDetail, addCaption])
 
-  /** 읽기 멈추기 (띠 탭·Esc) → 바로 듣기 */
+  /** 읽기 멈추기 (카드 Skip·Esc) → 바로 듣기 */
   const stopReading = useCallback(() => {
     speechRef.current?.stop()
     speechRef.current = null
-    setDetail(null)
     dispatch({ type: 'readEnd' })
-  }, [setDetail])
+  }, [])
 
   // Esc: 읽는 중에만 가로챈다 (대화 탭 중지·승인 Deny·모달 닫기로 가지 않게)
   const isReading = phase.kind === 'reading'
@@ -195,7 +213,7 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
       const sentAt = Date.now()
       sentAtRef.current = sentAt
       dispatch({ type: 'sent', now: sentAt })
-      setDetail({ kind: 'sent', text })
+      addCaption('you', text)
       // 줄을 기다리는 사이 비서가 바뀌거나 퇴근했으면 보내지 않는다
       const isStillTarget = () => assistantStateOf(sessionsRef.current, id) !== 'missing' && assistantStateOf(sessionsRef.current, id) !== 'break'
       void submitInput(id, text, isStillTarget).then((failure) => {
@@ -205,22 +223,50 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
         dispatch({ type: 'tick', now: sentAt + 60_000 })
       })
     },
-    [assistantId, setDetail],
+    [assistantId, setDetail, addCaption],
   )
   const listen = useLiveListen({
-    isActive: phase.kind === 'listening' && assistantId !== null,
+    isActive: phase.kind === 'listening' && assistantId !== null && !isMuted,
     sessionId: assistantId,
     onUtterance,
     onNote: (text) => setDetail({ kind: 'note', text }),
     onFailure: (text) => turnOff(`Live turned off · ${text}`),
   })
 
+  // 따라가는 화면: Live 가 켜져 있고 따라가기를 켠 동안만 연결을 열어 둔다 — 서버는 이 연결이 있을 때만 보내기 연출을 알리고 기다린다
+  useEffect(() => {
+    if (!isOn || !isFollowing) return
+    const source = new EventSource('/api/assistant/live-follow')
+    source.addEventListener('show', (event) => {
+      const next = parseLiveShow((event as MessageEvent<string>).data, Date.now())
+      if (next) setShow(next)
+    })
+    source.addEventListener('show-end', (event) => {
+      const end = parseShowEnd((event as MessageEvent<string>).data)
+      if (!end) return
+      const current = showRef.current
+      if (current?.id !== end.id) return
+      const note = showEndText(current.targetName, end.outcome)
+      setDetail({ kind: note.isError ? 'error' : 'note', text: note.text })
+    })
+    return () => {
+      source.close()
+      setShow(null)
+    }
+  }, [isOn, isFollowing, setDetail])
+
   return {
     isVisible: isAvailable && listen.kind !== null,
     isOn,
     phase,
     listen,
-    isMicOpen: phase.kind === 'listening',
+    isMicOpen: phase.kind === 'listening' && !isMuted,
+    isMuted,
+    toggleMute: useCallback(() => setIsMuted((value) => !value), []),
+    isFollowing,
+    toggleFollow: useCallback(() => setIsFollowing((value) => !value), []),
+    captions,
+    show,
     detail,
     toggle,
     stopReading,

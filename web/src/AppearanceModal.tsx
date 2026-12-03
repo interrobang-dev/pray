@@ -1,10 +1,13 @@
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Modal, Segmented } from './Modal'
 import { ACCENT_PRESETS, PALETTES } from './palettes'
 import { DEFAULT_APPEARANCE, FONT_SIZE_OPTIONS, accentBase, accentSurface, accentVars, normalizeHex, paletteVars, type Appearance, type FontSize, type ThemeChoice } from './appearance'
 import { appearance, setAppearance, setThemeChoice, subscribeTheme, themeChoice, themeMode } from './theme'
 import { ChatStyleTab } from './ChatStyleTab'
 import { NotificationsTab } from './NotificationsTab'
+import { VoiceTab } from './VoiceTab'
+import { fetchVoiceAvailable } from './voiceInput'
+import { liveKind } from './voiceLiveInput'
 
 /** 이 웹 화면을 빌드한 앱 버전·커밋 ("0.2.0 · d36e293", vite.config.ts 의 define) */
 declare const __APP_VERSION__: string
@@ -21,9 +24,11 @@ declare global {
       /** Live 계속 듣기 (앱 0.2.7 부터, 앱 전체 Live 가 쓴다). 'pray-voice-live' 이벤트로 pcm 조각을 보낸다 */
       voiceLiveStart?(): string
       voiceLiveStop?(): void
-      /** 비서 답 읽기 (앱 0.2.8 부터). 기기 내장 한국어 음성으로 읽고 'pray-tts' {type: done·error, id} 로 알린다 → speech.ts */
-      ttsSpeak?(text: string, id: string): string
+      /** 비서 답 읽기 (앱 0.2.8 부터). 기기 내장 한국어 음성으로 읽고 'pray-tts' {type: done·error, id} 로 알린다 → speech.ts. voiceName·rate 는 0.2.9 부터 */
+      ttsSpeak?(text: string, id: string, voiceName?: string, rate?: number): string
       ttsStop?(): void
+      /** 고를 수 있는 기기 안 한국어 음성 (앱 0.2.9 부터) → JSON {ready, voices: [이름]}. 준비 전이면 ready false 이고 준비되면 'pray-tts' {type: 'voices'} */
+      ttsVoices?(): string
     }
   }
 }
@@ -34,28 +39,40 @@ const MODE_OPTIONS: { value: ThemeChoice; label: string }[] = [
   { value: 'system', label: 'System' },
 ]
 
-type Tab = 'app' | 'chat' | 'notifications'
+type Tab = 'app' | 'chat' | 'voice' | 'notifications'
 
-const TAB_LABEL: Record<Tab, string> = { app: 'App', chat: 'Chat', notifications: 'Notifications' }
+const TAB_LABEL: Record<Tab, string> = { app: 'App', chat: 'Chat', voice: 'Voice', notifications: 'Notifications' }
 
 /**
- * 설정 창 "Settings" (목록 헤더 톱니 버튼). 탭 App(앱 전체) · Chat(대화 모양, ChatStyleTab.tsx) · Notifications(이 PC 트레이 알림, NotificationsTab.tsx).
- * App·Chat 은 바꾸면 바로 걸리고 이 브라우저에 저장된다 (theme.ts). Notifications 는 서버에 저장된다.
+ * 설정 창 "Settings" (목록 헤더 톱니 버튼). 탭 App(앱 전체) · Chat(대화 모양, ChatStyleTab.tsx) · Voice(Live 답 읽기 목소리·속도, VoiceTab.tsx) · Notifications(이 PC 트레이 알림, NotificationsTab.tsx).
+ * App·Chat 은 바꾸면 바로 걸리고 이 브라우저에 저장된다 (theme.ts). Voice 는 이 기기 (speechSettings.ts), Notifications 는 서버에 저장된다.
+ * Voice 탭은 헤더 Live 버튼이 보이는 때(GET /api/voice true + Live 마이크 경로)만 있다.
  * 열 때는 늘 App 탭이다
  */
-export function AppearanceModal({ onClose }: { onClose: () => void }) {
+export function AppearanceModal({ onClose, isLiveOn }: { onClose: () => void; isLiveOn: boolean }) {
   const [tab, setTab] = useState<Tab>('app')
+  const [hasVoice, setHasVoice] = useState(false)
+  useEffect(() => {
+    let isCurrent = true
+    void fetchVoiceAvailable().then((isAvailable) => {
+      if (isCurrent) setHasVoice(isAvailable && liveKind() !== null)
+    })
+    return () => {
+      isCurrent = false
+    }
+  }, [])
+  const tabs: Tab[] = hasVoice ? ['app', 'chat', 'voice', 'notifications'] : ['app', 'chat', 'notifications']
   // Chat 탭은 미리보기를 왼쪽에 다 보이게 창을 넓힌다 (.is-chat)
   return (
     <Modal title="Settings" onClose={onClose} className={tab === 'chat' ? 'appearance-modal is-chat' : 'appearance-modal'} hasCloseButton>
       <div className="appearance-tabs" role="tablist" aria-label="Settings">
-        {(['app', 'chat', 'notifications'] as const).map((value) => (
+        {tabs.map((value) => (
           <button key={value} type="button" role="tab" aria-selected={tab === value} onClick={() => setTab(value)}>
             {TAB_LABEL[value]}
           </button>
         ))}
       </div>
-      {tab === 'app' ? <AppTab /> : tab === 'chat' ? <ChatStyleTab /> : <NotificationsTab />}
+      {tab === 'app' ? <AppTab /> : tab === 'chat' ? <ChatStyleTab /> : tab === 'voice' ? <VoiceTab isLiveOn={isLiveOn} /> : <NotificationsTab />}
     </Modal>
   )
 }

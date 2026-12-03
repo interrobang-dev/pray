@@ -2785,6 +2785,15 @@ li.group.drop-after::after {
 .appearance-actions {
   display: flex;
 }
+/* 설정 창 Voice 탭: [Test] 옆 실패 문구 */
+.voice-test {
+  align-items: center;
+  gap: 10px;
+}
+.voice-test-error {
+  font-size: calc(12px * var(--font-scale));
+  color: var(--error);
+}
 /* 설정 창 탭 (App · Chat) */
 /* 탭 줄 아래 선은 없다 — 지금 탭만 강조색 밑줄 */
 .appearance-tabs {
@@ -7333,88 +7342,300 @@ li.group.drop-after::after {
   background: var(--panel);
   border-bottom-color: var(--line);
 }
-/* 앱 전체 Live 띠 (LiveBand.tsx): 켜져 있는 동안 화면 맨 위에 늘 있다 (자리를 차지해 layout 을 민다).
-   윗줄 = 빨간 점(마이크가 열려 있을 때. 말소리를 들으면 깜박임) · 상태 · Turn off, 아랫줄 = 보낸 글·읽는 답·알림. 쉬는 중은 회색 글자 */
-.live-band {
-  flex-shrink: 0;
+/* 앱 전체 Live 통화 카드 (LiveCall.tsx). 데스크톱은 왼쪽 아래(상태 표시줄 위)에 떠 있다 — 뒤 화면은 그대로 보이고 눌린다.
+   오른쪽 아래가 아닌 것은 그 자리가 패널 입력 상자·보내기 버튼이라서다 (따라가기 연출도 거기서 보인다). 상태 표시줄 위 창(사용량·PC 메뉴·Shells, z 8)과 모달(10)이 카드를 덮는다 */
+.live-call {
+  position: fixed;
+  left: 12px;
+  bottom: calc(22px + 12px);
+  z-index: 7;
+  width: 320px;
+  max-width: calc(100vw - 24px);
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 4px 12px;
-  box-sizing: border-box;
+  gap: 8px;
+  padding: 12px;
   font-size: calc(12px * var(--font-scale));
-  color: var(--accent-text);
-  background: var(--accent-soft);
-  border-bottom: 1px solid var(--accent-line);
-}
-.live-band.reading {
-  cursor: pointer;
-}
-.live-band.ended {
+  color: var(--text);
   background: var(--panel);
-  border-bottom-color: var(--line);
+  border-radius: var(--radius-xl);
+  box-shadow: 0 0 0 1px var(--line), var(--shadow-pop);
 }
-.live-band-main {
+.live-call.ended {
+  padding: 10px 14px;
+  border-radius: 16px;
+}
+.live-call-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 22px;
+  gap: 10px;
 }
-.live-band.paused .live-band-status {
-  color: var(--muted);
+/* Pray 얼굴: 강조색 면의 원 안 머리 그림. 말하는 동안 고리가 퍼지고, 내 말을 들으면 빨간 고리 */
+.live-call-face {
+  position: relative;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  display: grid;
+  place-items: center;
 }
-.live-band-status {
+.live-call-face img {
+  width: 24px;
+  height: 24px;
+}
+.live-call-head-art {
+  width: 36px;
+  height: 36px;
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center;
+  image-rendering: pixelated;
+}
+.live-call-face::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+}
+.live-call-face.speaking::after {
+  border-color: var(--accent);
+  animation: live-call-ring 1.4s ease-out infinite;
+}
+.live-call-face.hearing::after {
+  border-color: var(--red);
+}
+@keyframes live-call-ring {
+  0% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1.25);
+    opacity: 0;
+  }
+}
+.live-call-who {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.live-call-who strong {
+  font-size: calc(14px * var(--font-scale));
+}
+.live-call-stage {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--accent-text);
   font-weight: 600;
 }
-.live-band-mic {
-  color: var(--red);
+.live-call.paused .live-call-stage {
+  color: var(--muted);
 }
-.live-dot {
+.live-call.instructing .live-call-stage {
+  color: var(--relay-text);
+}
+/* 소리 파형: 막대 일곱 개. mic 는 스크립트가 높이(scaleY)를 바꾸고, speak 는 CSS 로 출렁이고, rest 는 낮게 */
+.live-wave {
   flex-shrink: 0;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 28px;
 }
-.live-dot.mic {
+.live-wave > span {
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+  transform: scaleY(0.15);
+  transform-origin: center;
+}
+.live-wave.mic > span {
   background: var(--red);
 }
-.live-dot.hearing {
-  animation: live-blink 1s ease-in-out infinite;
+.live-wave.rest > span {
+  background: var(--line-strong);
 }
-@keyframes live-blink {
+.live-wave.speak > span {
+  animation: live-wave-speak 0.9s ease-in-out infinite;
+}
+.live-wave.speak > span:nth-child(odd) {
+  animation-duration: 1.15s;
+}
+@keyframes live-wave-speak {
+  0%,
+  100% {
+    transform: scaleY(0.2);
+  }
   50% {
-    opacity: 0.3;
+    transform: scaleY(0.95);
   }
 }
-.live-band-off {
-  flex-shrink: 0;
-  padding: 1px 10px;
-  font-size: calc(12px * var(--font-scale));
+/* 비서가 다른 세션에 지시하는 중: 지시 말풍선 색 (--relay-*) */
+.live-call-instruct {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  color: var(--relay-text);
+  background: var(--relay-bg);
 }
-.live-band-detail {
-  padding-left: 16px;
+.live-call-instruct-who b {
+  font-weight: 700;
+}
+.live-call-instruct-text {
   color: var(--text);
   overflow: hidden;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
-  white-space: pre-line;
   overflow-wrap: anywhere;
 }
-.live-band-detail.note {
+/* 자막: 최근 세 줄 (내 말·비서 답). 말하는 중 부분 자막은 흐리게 */
+.live-call-captions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.live-call-captions li {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+.live-call-speaker {
+  flex-shrink: 0;
+  width: 30px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.live-call-captions li.assistant .live-call-speaker {
+  color: var(--accent-text);
+}
+.live-call-caption-text {
+  min-width: 0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.live-call-captions li.partial .live-call-caption-text {
   color: var(--muted);
 }
-.live-band-detail.error {
+.live-call-note {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.live-call-note.error {
   color: var(--error);
 }
-.live-band.ended .live-band-detail {
-  padding-left: 0;
+/* 버튼 줄: 음소거 · 따라가기 · (읽는 중 Skip) … 끊기(빨강 원) */
+.live-call-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.live-call-button {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 50%;
+  color: var(--text);
+  background: var(--surface-1);
+}
+.live-call-button.on {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+.live-call-button.mute.on {
+  color: var(--on-red);
+  background: var(--red-fill);
+}
+.live-call-skip {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 15px;
+  font-size: calc(12px * var(--font-scale));
+}
+.live-call-end {
+  margin-left: auto;
+  width: 44px;
+  height: 36px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 18px;
+  color: var(--on-red);
+  background: var(--red-fill);
+}
+.live-call-end:hover {
+  filter: brightness(1.08);
+}
+/* 비서 보내기 연출: 대화 탭 입력칸 자리를 덮어 비서가 치는 글을 보인다 (입력칸 글은 그 아래 그대로).
+   아래에 붙어 글이 길면 위로 자란다(입력 상자가 줄 수만큼 자라는 것처럼, 8줄까지 — 넘으면 끝부분이 보인다) */
+.live-typing {
+  position: absolute;
+  left: -2px;
+  right: -2px;
+  bottom: -2px;
+  min-height: calc(100% + 4px);
+  max-height: calc(8 * 1.4em + 30px);
+  z-index: 2;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 2px;
+  padding: 6px 8px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--relay-bg);
+  box-shadow: 0 0 0 1px var(--relay-line);
+  color: var(--text);
+  align-items: stretch;
+  text-align: start;
+  pointer-events: none;
+}
+.live-typing-label {
+  font-size: calc(11px * var(--font-scale));
+  font-weight: 600;
+  color: var(--relay-text);
+}
+.live-typing-text {
+  line-height: 1.4;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.live-typing-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.1em;
+  margin-left: 1px;
+  vertical-align: text-bottom;
+  background: var(--relay-text);
+  animation: live-blink 1s steps(1) infinite;
+}
+@keyframes live-blink {
+  50% {
+    opacity: 0;
+  }
 }
 /* 헤더 Live 버튼: 켜면 옅은 강조색 면, 마이크가 열려 있으면 오른쪽 위 빨간 점 (마이크 사용 중) */
 :is(header, .titlebar-actions) button.icon.live-button {
@@ -7437,8 +7658,13 @@ li.group.drop-after::after {
   box-shadow: 0 0 0 1.5px var(--panel);
 }
 @media (prefers-reduced-motion: reduce) {
-  .live-dot.hearing {
+  .live-call-face.speaking::after,
+  .live-wave.speak > span,
+  .live-typing-caret {
     animation: none;
+  }
+  .live-wave.speak > span {
+    transform: scaleY(0.6);
   }
 }
 .reconnect-text {
@@ -9325,10 +9551,47 @@ button.machine-row:hover:not(:disabled) {
 /* 폰 폭: 한 열. 기본은 목록 전체 폭이고 세션을 고르면 패널이 화면 전체를 쓴다 (사무실은 App 이 마운트하지 않는다).
    App.tsx 의 NARROW_QUERY 와 같은 값. 이 블록 밖의 규칙은 데스크톱 화면이라 건드리지 않는다 */
 @media (max-width: 768px) {
-  /* 앱 전체 Live 띠: Turn off 를 누르기 쉽게 */
-  .live-band-off {
-    min-height: 32px;
-    padding: 0 14px;
+  /* 앱 전체 Live 통화 카드: 폰은 떠 있지 않고 맨 위에 자리를 차지한다 — 떠 있으면 패널 머리(←)나 입력 상자를 가린다. 버튼 44px */
+  .live-call {
+    position: relative;
+    left: auto;
+    bottom: auto;
+    flex-shrink: 0;
+    width: auto;
+    max-width: none;
+    margin: 6px 8px 4px;
+    padding: 10px 12px;
+    gap: 6px;
+    border-radius: 18px;
+  }
+  .live-call-face {
+    width: 40px;
+    height: 40px;
+  }
+  .live-call-head-art {
+    width: 32px;
+    height: 32px;
+  }
+  .live-call-captions li:not(:nth-last-child(-n + 2)) {
+    display: none;
+  }
+  /* 지시 중에는 지시 글이 자막 자리를 쓴다 (카드가 패널을 너무 밀지 않게) */
+  .live-call.instructing .live-call-captions {
+    display: none;
+  }
+  .live-call-button,
+  .live-call-end {
+    height: 44px;
+  }
+  .live-call-button {
+    width: 44px;
+  }
+  .live-call-end {
+    width: 56px;
+    border-radius: 22px;
+  }
+  .live-call-skip {
+    height: 40px;
   }
   /* 인용 칩: 손가락으로 누르기 쉽게 40px */
   .composer-quote-go {

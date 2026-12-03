@@ -421,6 +421,26 @@ class MainActivity : ComponentActivity() {
             return "ok"
         }
 
+        /**
+         * 웹 설정 창 Voice 탭에서 고른 음성(voiceName, "" = Auto)·속도(rate, 1.0 = 보통)로 읽는다 (앱 0.2.9 부터). 그 밖은 위 ttsSpeak 과 같다.
+         * 웹은 ttsVoices 가 있을 때만 인자 넷으로 부른다 (옛 앱은 이 메서드가 없어 던진다)
+         */
+        @JavascriptInterface
+        fun ttsSpeak(text: String, id: String, voiceName: String, rate: Double): String {
+            if (!isSavedMachinePage()) return "unsupported"
+            isSpeechCreated = true
+            speech.speak(text, id, voiceName.ifEmpty { null }, Speech.rate(rate))
+            return "ok"
+        }
+
+        /** 고를 수 있는 기기 안 한국어 음성 JSON {ready, voices: [이름]} (앱 0.2.9 부터). 준비 전이면 ready false, 준비되면 'pray-tts' {type: 'voices'} */
+        @JavascriptInterface
+        fun ttsVoices(): String {
+            if (!isSavedMachinePage()) return Speech.voicesJson(true, emptyList())
+            isSpeechCreated = true
+            return speech.voicesJson()
+        }
+
         /** 읽기를 멈춘다 (이벤트 없음) */
         @JavascriptInterface
         fun ttsStop() {

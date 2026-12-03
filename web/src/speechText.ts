@@ -86,10 +86,15 @@ export interface SpeechVoiceInfo {
   default: boolean
 }
 
+/** 고를 수 있는 음성 = 기기 내장(localService) 한국어 음성. 클라우드 음성은 읽을 글을 밖으로 보내므로 넣지 않는다 */
+export function onDeviceKoreanVoices<T extends SpeechVoiceInfo>(voices: readonly T[]): T[] {
+  return voices.filter((voice) => voice.localService && /^ko(?:[-_]|$)/i.test(voice.lang))
+}
+
 /**
- * 기기 내장(localService) 한국어 음성. 클라우드 음성은 읽을 글을 밖으로 보내므로 고르지 않는다. 기본 음성이 있으면 그것, 아니면 처음 것. 없으면 null
+ * 읽을 음성. chosen(설정 창에서 고른 이름)이 고를 수 있는 음성에 있으면 그것, 없으면(Auto·없어진 음성) 기본 음성이 그중이면 그것, 아니면 처음 것. 없으면 null
  */
-export function pickSpeechVoice<T extends SpeechVoiceInfo>(voices: readonly T[]): T | null {
-  const korean = voices.filter((voice) => voice.localService && /^ko(?:[-_]|$)/i.test(voice.lang))
-  return korean.find((voice) => voice.default) ?? korean[0] ?? null
+export function pickSpeechVoice<T extends SpeechVoiceInfo>(voices: readonly T[], chosen: string | null = null): T | null {
+  const korean = onDeviceKoreanVoices(voices)
+  return (chosen ? korean.find((voice) => voice.name === chosen) : undefined) ?? korean.find((voice) => voice.default) ?? korean[0] ?? null
 }

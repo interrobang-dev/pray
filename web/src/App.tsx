@@ -77,7 +77,7 @@ import { handOverUnit } from './handOver'
 import { HomePanel } from './HomePanel'
 import { hasTitleBar } from './TitleBar'
 import { UpdateBand } from './UpdateBand'
-import { LiveBand, LiveButton } from './LiveBand'
+import { LiveButton, LiveCall } from './LiveCall'
 import { useAssistantLive } from './useAssistantLive'
 import { NeedsYouTab, NeedsYouView } from './NeedsYouButton'
 import { AllTodosTab, AllTodosView } from './AllTodosButton'
@@ -392,7 +392,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   const [reorderDrag, setReorderDrag] = useState<{ scope: ReorderScope; id: string; dropIndex: number | null } | null>(null)
   const listRef = useRef<HTMLUListElement>(null)
   const isNarrow = useMediaQuery(NARROW_QUERY)
-  /** 앱 전체 Live (헤더 Live 버튼·맨 위 띠 → voice.md "앱 전체 Live") */
+  /** 앱 전체 Live (헤더 Live 버튼·통화 카드 → voice.md "앱 전체 Live"·live-call.md) */
   const assistantLive = useAssistantLive({ sessions: snapshot.sessions, ensureAssistant })
   /** 마우스가 없는 기기. 세션 줄 ⋯ 는 hover 로 나타나서 두지 않는다 */
   const isTouch = useMediaQuery(TOUCH_QUERY)
@@ -469,6 +469,12 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
     () => (dotHeadArt ? withAssistantCharacters(dotHeadArt.sheet.characters, assistantHeadArt?.sheet.characters ?? []) : null),
     [dotHeadArt, assistantHeadArt],
   )
+
+  /** 통화 카드의 Pray 얼굴 (비서 세션의 머리 그림. 판을 못 읽었으면 null — 카드는 로고로 그린다) */
+  const liveAssistant = snapshot.sessions.find((session) => session.isAssistant && attendanceOf(session) !== 'off')
+  const liveAssistantLook = liveAssistant && dotCharacters ? dotLookOf(liveAssistant, dotCharacters) : null
+  const liveHeadArt = liveAssistantLook?.id === ASSISTANT_CHARACTER ? assistantHeadArt : dotHeadArt
+  const assistantFaceUrl = liveAssistantLook && liveHeadArt ? headImageUrl(liveHeadArt, liveAssistantLook) : null
 
   // 첫 목록이 그려진 뒤 한가할 때 나머지 조각을 미리 받는다 (탭을 처음 여는 기다림과 웹 업데이트 뒤 못 받는 일을 줄인다). 사무실은 보일 때만 받는다
   const isListLoaded = snapshot.sessions.length > 0
@@ -895,6 +901,19 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
+
+  // Live 따라가기: 비서가 다른 세션에 보내기 직전(서버 show) 그 세션 패널(대화 탭)을 연다 — 입력칸 자리에서 치는 연출이 보이게.
+  // 보낸 뒤 원래 보던 화면으로 돌아가지 않는다 (→ live-call.md "돌아가지 않는다"). Files 탭에 저장 안 한 편집이 있으면 묻는 창을 띄우지 않고 그대로 둔다 (손 안 대고 쓰는 중이라)
+  const liveShowId = assistantLive.show?.id ?? null
+  useEffect(() => {
+    const show = assistantLive.show
+    if (!show || !assistantLive.isFollowing || hasUnsavedEdit()) return
+    if (!snapshot.sessions.some((session) => session.id === show.sessionId)) return
+    selectSessionRef.current(show.sessionId)
+    // 이미 그 세션을 보고 있으면 selectSession 은 탭을 그대로 두므로 대화 탭으로 (입력칸 연출이 대화 탭에 있다)
+    setTab('chat')
+    // show 가 새로 올 때만 연다 (목록이 바뀔 때마다 다시 열지 않게)
+  }, [liveShowId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // 폰 폭에서 패널을 열면 기록을 하나 쌓아 뒤로 가기(브라우저·안드로이드 앱)가 목록으로 돌아가게 한다 (panelHistory.ts).
   // ← 버튼 등 앱이 패널을 닫으면 쌓은 기록을 되돌린다. 새로고침·다른 PC 에서 돌아와 남은 패널 기록은 처음 그릴 때 state 만 지운다
@@ -2216,7 +2235,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
         </div>
       )}
       {hasTitleBar && <UpdateBand />}
-      <LiveBand live={assistantLive} />
+      <LiveCall live={assistantLive} faceUrl={assistantFaceUrl} />
       <main
         ref={layoutRef}
         className={`layout${hasPanel ? ' with-panel' : ''}${isOfficeHiddenLayout ? ' office-hidden' : ''}${isPanelResizing ? ' panel-resizing' : ''}${isSidebarResizing ? ' sidebar-resizing' : ''}`}
@@ -2640,6 +2659,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
                 modelFullName={selected.model ?? null}
                 modelNextText={nextLabel(selected)}
                 isModelRestarting={restartingIds.has(selected.id)}
+                liveTyping={assistantLive.show?.sessionId === selected.id ? assistantLive.show : null}
                 onChangeModel={() => setModelModalSessionId(selected.id)}
                 // 휴식·퇴근 세션은 훅 상태가 남아 있어도 작업 중·승인 대기로 보지 않는다
                 isApprovalNeeded={isSelectedPresent && selected.status === 'needs-approval'}
@@ -2674,7 +2694,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
             )}
           </section>
         )}
-        {isAppearanceOpen && <AppearanceModal onClose={() => setIsAppearanceOpen(false)} />}
+        {isAppearanceOpen && <AppearanceModal onClose={() => setIsAppearanceOpen(false)} isLiveOn={assistantLive.isOn} />}
         {isCommandPaletteOpen && (
           <CommandPalette
             sessions={snapshot.sessions}

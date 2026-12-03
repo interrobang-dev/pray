@@ -1,9 +1,11 @@
-import { pickSpeechVoice, speechChunks } from './speechText'
+import { speechRateValue, speechSettings } from './speechSettings'
+import { onDeviceKoreanVoices, pickSpeechVoice, speechChunks } from './speechText'
 
 /**
  * 비서 답 읽기(TTS). 기기 내장 음성만 쓴다 — 규칙 → .claude/rules/voice.md "앱 전체 Live"
  * - app: 안드로이드 앱 0.2.8+ 의 네이티브 TextToSpeech (`PrayApp.ttsSpeak`, 'pray-tts' 이벤트). 앱이 기기 내장 한국어 음성만 고른다
  * - browser: `speechSynthesis` 의 한국어이고 `localService === true` 인 음성 (클라우드 음성은 글을 밖으로 보낸다)
+ * 고른 음성·속도는 읽을 때마다 speechSettings() 에서 읽는다 (설정 창 Voice 탭)
  */
 
 export type SpeechKind = 'app' | 'browser'
@@ -53,7 +55,9 @@ function speakBrowser(text: string, onEnd: (result: SpeechResult) => void): Spee
   }
   void loadVoices().then((voices) => {
     if (isDone) return
-    const voice = pickSpeechVoice(voices)
+    const settings = speechSettings()
+    const voice = pickSpeechVoice(voices, settings.voice)
+    const rate = speechRateValue(settings.rate)
     if (!voice) return finish({ ok: false, reason: NO_VOICE })
     const chunks = speechChunks(text)
     if (chunks.length === 0) return finish({ ok: true })
@@ -62,6 +66,7 @@ function speakBrowser(text: string, onEnd: (result: SpeechResult) => void): Spee
       const utterance = new SpeechSynthesisUtterance(chunk)
       utterance.voice = voice
       utterance.lang = voice.lang
+      utterance.rate = rate
       if (index === chunks.length - 1) utterance.onend = () => finish({ ok: true })
       utterance.onerror = (event) => {
         // stop() 의 cancel 은 interrupted·canceled 로 온다 (그때는 이미 isDone)
@@ -83,7 +88,10 @@ function speakBrowser(text: string, onEnd: (result: SpeechResult) => void): Spee
 
 let nextSpeechId = 1
 
-/** 앱 경로: ttsSpeak(text, id) → "ok" | 그 밖. 결과는 'pray-tts' {type: done·error, id, message?} */
+/**
+ * 앱 경로: ttsSpeak(text, id) → "ok" | 그 밖. 결과는 'pray-tts' {type: done·error, id, message?}.
+ * 앱 0.2.9+(ttsVoices 가 있음)이면 ttsSpeak(text, id, voiceName, rate) 로 고른 음성("" = Auto)·속도를 넘긴다 — 옛 앱에 인자 넷으로 부르면 메서드를 못 찾아 던진다
+ */
 function speakApp(text: string, onEnd: (result: SpeechResult) => void): SpeechJob {
   const app = window.PrayApp
   const id = `s${nextSpeechId++}`
@@ -107,7 +115,10 @@ function speakApp(text: string, onEnd: (result: SpeechResult) => void): SpeechJo
   window.addEventListener('pray-tts', onAppEvent)
   let result = 'unsupported'
   try {
-    result = app?.ttsSpeak?.(text, id) ?? 'unsupported'
+    if (typeof app?.ttsVoices === 'function') {
+      const settings = speechSettings()
+      result = app.ttsSpeak?.(text, id, settings.voice ?? '', speechRateValue(settings.rate)) ?? 'unsupported'
+    } else result = app?.ttsSpeak?.(text, id) ?? 'unsupported'
   } catch {
     // unsupported 와 같다
   }
@@ -133,4 +144,68 @@ export function speak(text: string, onEnd: (result: SpeechResult) => void): Spee
   if (kind === 'browser') return speakBrowser(text, onEnd)
   queueMicrotask(() => onEnd({ ok: false, reason: "This browser can't read aloud" }))
   return { stop: () => undefined }
+}
+
+/** 설정 창에 보일 음성 목록. names = 고를 수 있는 기기 내장 한국어 음성 이름, auto = Auto 가 지금 고를 음성 */
+export interface SpeechVoiceList {
+  kind: SpeechKind | null
+  names: string[]
+  auto: string | null
+  /** 음성을 고를 수 있나 (옛 앱 0.2.8 은 못 한다) */
+  canChooseVoice: boolean
+  /** 속도를 넘길 수 있나 (옛 앱 0.2.8 은 못 한다) */
+  canChooseRate: boolean
+}
+
+/** 앱이 엔진을 준비하는 동안 'pray-tts' {type: 'voices'} 를 이만큼 기다린다 */
+const APP_VOICES_WAIT_MS = 5000
+
+/** 앱 ttsVoices() → {ready, voices: [이름]}. 못 읽으면 null */
+function readAppVoices(): { isReady: boolean; names: string[] } | null {
+  try {
+    const parsed = JSON.parse(window.PrayApp?.ttsVoices?.() ?? '') as { ready?: unknown; voices?: unknown }
+    const names = Array.isArray(parsed.voices) ? parsed.voices.filter((name): name is string => typeof name === 'string' && name !== '') : []
+    return { isReady: parsed.ready === true, names }
+  } catch {
+    return null
+  }
+}
+
+function appVoices(): Promise<string[]> {
+  const first = readAppVoices()
+  if (!first) return Promise.resolve([])
+  if (first.isReady) return Promise.resolve(first.names)
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer)
+      window.removeEventListener('pray-tts', onEvent)
+      resolve(readAppVoices()?.names ?? [])
+    }
+    function onEvent(event: Event) {
+      if ((event as CustomEvent<{ type?: unknown }>).detail?.type === 'voices') done()
+    }
+    const timer = setTimeout(done, APP_VOICES_WAIT_MS)
+    window.addEventListener('pray-tts', onEvent)
+  })
+}
+
+export async function listSpeechVoices(): Promise<SpeechVoiceList> {
+  const kind = speechKind()
+  if (kind === 'app') {
+    if (typeof window.PrayApp?.ttsVoices !== 'function') return { kind, names: [], auto: null, canChooseVoice: false, canChooseRate: false }
+    const names = await appVoices()
+    // 앱의 Auto 는 목록의 처음 것 (Speech.pickVoice)
+    return { kind, names, auto: names[0] ?? null, canChooseVoice: true, canChooseRate: true }
+  }
+  if (kind === 'browser') {
+    const voices = await loadVoices()
+    return {
+      kind,
+      names: onDeviceKoreanVoices(voices).map((voice) => voice.name),
+      auto: pickSpeechVoice(voices)?.name ?? null,
+      canChooseVoice: true,
+      canChooseRate: true,
+    }
+  }
+  return { kind, names: [], auto: null, canChooseVoice: false, canChooseRate: false }
 }

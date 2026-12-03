@@ -39,6 +39,7 @@
 | `daily.md` | 오늘 한 일 API(`GET /api/daily`) — 팀마다 그날 커밋·끝난 task·토큰(jsonl)·끝낸 할 일, 출처별 한계·토큰 기준. 화면(Today 창)은 `toolbar.md` |
 | `android.md` | 안드로이드 앱(`android/`): WebView 로 지금 웹을 띄우는 껍데기·PC 목록·알림 서비스(각 PC 의 `/api/notifications/stream` SSE), 앱 업데이트(GitHub 릴리스 `android`), 빌드(`npm run android`, 이 PC debug 키)·올리기(`npm run android:release`) |
 | `assistant.md` | 비서 세션(Pray 가 만든 전용 웹 세션, `~/.claude/pray/assistant/`): hq.json `assistant`·띄우기·늘 띄우기·비서 MCP 도구(`assistant_*`)와 토큰·보내기 확인 2단계(`ConfirmGate`)·비서 지침·고정 인물 `pray`·Hand over |
+| `live-call.md` | 앱 전체 Live 통화 카드(`LiveCall.tsx`, 얼굴·단계·파형·자막·음소거·따라가기·끊기)와 비서 지시 연출: 따라가는 화면 SSE `/api/assistant/live-follow`·보내기 전 연출 시간만큼 미루기(`liveShow.ts`)·그 세션 열기·입력칸에 치는 모습(`LiveTyping.tsx`) |
 | `voice.md` | 음성 입력(눌러서 말하기·Live 계속 듣고 자동 보내기): config `voice`·`/api/voice`·받아쓰기 힌트·whisper-server 수명(`whisperServer.ts`)·입력 상자 마이크·Live 버튼·Live 말 감지(VAD)·부분 자막·카운트다운·녹음 두 경로(브라우저·안드로이드 앱 브리지 계약 `PrayApp.voice*`) |
 
 저절로 읽히는 경로는 각 파일 머리의 `paths:` 를 본다.

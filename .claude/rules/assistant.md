@@ -44,7 +44,7 @@ paths:
   - `GET daily?date=` → `dailySummaryOf` (날짜 꼴·범위 400)
   - `POST reminders` `{ text, at }` → `{ reminder }` (확인 없음, `createdBy: user`)
   - `POST sends` `{ sessionId, text, at? }` → `{ confirmId, target, at, expiresAt, readBack, targetStatus, next }` — 아무것도 보내지 않는다. 글은 `parseScheduledText`(1~10,000자, `/` 로 시작·`\` 로 끝 거절), 시각은 `parseReminderAt`, 대상은 `sendTargetProblem`(꼴 400·비서 자신 400·목록에 없음 404·외부 409·퇴근 409·바로 보내기인데 휴식 409)
-  - `POST sends/:confirmId/confirm` → 게이트 거절이면 409 `{ message, code: unknown·expired·no-reply·stale }`. 통과하면 대상을 다시 검사하고 `addScheduledMessage`(지금 보내기도 지금 시각의 예약) + `recordInstruction`(fromSessionId = 비서). 예약이면 `{ outcome: scheduled, at }`, 지금이면 `scheduledSender.tick()` 을 바로 돌리고 최대 25초 결과를 기다려 `{ outcome: sent, isQueued }`·`{ outcome: deferred, reason }`·`{ outcome: failed, failure }`·`removed`
+  - `POST sends/:confirmId/confirm` → 게이트 거절이면 409 `{ message, code: unknown·expired·no-reply·stale }`. 통과하면 대상을 다시 검사하고 `addScheduledMessage`(지금 보내기도 지금 시각의 예약) + `recordInstruction`(fromSessionId = 비서). 예약이면 `{ outcome: scheduled, at }`, 지금이면 — **Live 로 따라가는 화면이 있으면 보내기 연출을 먼저 알리고 그 시간(최대 4.9초)만큼 뒤 시각의 예약으로 만든다** (`liveShow.ts` → live-call.md) — `scheduledSender.tick()` 을 돌리고 최대 25초 결과를 기다려 `{ outcome: sent, isQueued }`·`{ outcome: deferred, reason }`·`{ outcome: failed, failure }`·`removed`
 
 ## 핵심 개념
 
@@ -56,7 +56,8 @@ paths:
 - **리드와의 관계**: 비서는 리드가 아니고 `team_*` 도구가 없다. 근무 중인 웹 세션(보통 팀장)에 사람 대신 지시를 보낸다. 받는 세션 대화에는 "Instruction from [Assistant] Pray" 말풍선으로 보인다
 - **MCP 권한**: 비서 MCP 만 토큰을 env 로 받는다 (명령줄 인자·화면·세션 목록에는 없다). 서버는 토큰 + 이 PC 요청만 받으므로 리드·팀원 MCP·다른 PC 는 비서 도구를 못 쓴다. **한계**: 같은 PC 의 프로세스는 hq.json 을 읽어 토큰을 얻을 수 있고, `/api/sessions/:id/input` 은 원래 이 PC 무인증이라 의도적인 우회는 막지 못한다 — 막는 것은 claude 의 실수(확인 없이 보내기)다
 - **확인 2단계 (`ConfirmGate`, 서버 메모리)**: `prepare` 가 확인 하나를 만든다 (한 번에 하나, 새 prepare 가 앞 것을 바꾼다). 비서 세션의 `UserPromptSubmit` 훅마다 `notePrompt` 가 사람 입력을 센다 (`<` 로 시작하는 글 = 백그라운드 알림·슬래시 명령은 세지 않는다). `confirm` 은 prepare 뒤 **정확히 한 번** 사람이 말했을 때만 통과한다: 0번 → `no-reply`(확인은 남는다 — 같은 차례에 바로 confirm 한 것), 2번 이상 → `stale`(버림 — 사람이 확인 대신 다른 말을 했고 그 사이 뜻이 바뀌었을 수 있다), 5분 넘음 → `expired`, 모르는 ID·이미 쓰임 → `unknown`. 사람의 답이 승낙인지는 claude 가 판단한다 (서버는 "물은 뒤 사람이 한 번 답했다" 만 보장한다). 서버를 재시작하면 확인이 사라진다 (다시 prepare). 비서가 새로 만들어지면 센 것을 버린다
-- **Live 가 보낸 말도 사람 입력이다**: Live 는 받아쓴 글을 비서 세션 `/input` 에 글 → 300ms 뒤 `` 로 쓰므로 `UserPromptSubmit` 훅이 오고 확인 2단계가 사람 답으로 센다 (받아쓰기 오류도 그대로 센다 — 승낙인지는 claude 가 판단한다). Live 는 켤 때 `ensureAssistant`(App.tsx: 퇴근 아닌 `isAssistant` 세션, 없으면 `POST /api/assistant` — 늘 띄우기를 기다리지 않고 바로 만들거나 깨운다)를 쓴다
+- **Live 가 보낸 말도 사람 입력이다**: Live 는 받아쓴 글을 비서 세션 `/input` 에 글 → 300ms 뒤 `
+` 로 쓰므로 `UserPromptSubmit` 훅이 오고 확인 2단계가 사람 답으로 센다 (받아쓰기 오류도 그대로 센다 — 승낙인지는 claude 가 판단한다). Live 는 켤 때 `ensureAssistant`(App.tsx: 퇴근 아닌 `isAssistant` 세션, 없으면 `POST /api/assistant` — 늘 띄우기를 기다리지 않고 바로 만들거나 깨운다)를 쓴다
 - **보내기는 예약 보내기 경로를 그대로 쓴다** — 직접 pty 에 쓰지 않는다. 그래서 승인 대기·질문·사람이 입력 중·다른 동작(인계·대기 취소·중지·btw) 중이면 미루고(30초마다, 60분 넘으면 실패 → 트레이 알림), 차례 중이면 대기열에 들어가고, 보내는 동안 입력이 잠긴다. 화면 Reminders 창 Scheduled 구역에 사람이 만든 것과 같이 보이고 지울 수 있다
 - **지침** (`assistantSystemPrompt`): 한국어 존댓말·한두 문장, 소리로 읽기 좋게(표·코드 블록·목록·긴 경로·ID 금지, 세션은 이름과 역할로), 중요한 것 먼저 묶어 말하기, 받아쓰기 오류(열에 한두 번)를 전제로 애매하면 되묻기, 보기·읽기·알림은 바로, 보내기는 readBack 을 읽어 주고 묻고 차례를 끝낸 뒤 다음 말이 승낙일 때만 confirm, 결과는 도구 결과 그대로, 나중에 먼저 알려 주겠다는 약속 금지, 할 수 없는 일 목록. 지침은 spawn 때 extraArgs 로 저장돼 **새로 만든 비서부터 적용된다** (바꾼 지침을 쓰려면 Hand over 한다)
 

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { micLevel } from './callStage'
 import { base64ToBytes, encodeWav, hasSpeech, resampleTo16k, toInt16 } from './voice'
 import { micFailure, openMicrophone, transcribe, type VoiceKind } from './voiceInput'
 import { isReadyToSend, LiveVad, shouldRequestPartial } from './voiceLive'
@@ -163,6 +164,8 @@ export function useLiveListen({ isActive, sessionId, onUtterance, onNote, onFail
   callbacks.current = { onUtterance, onNote, onFailure }
   const sessionRef = useRef(sessionId)
   sessionRef.current = sessionId
+  /** 마이크 레벨 0~1 (통화 카드 파형이 rAF 로 읽는다 — state 로 두면 조각마다 App 전체가 다시 그려진다) */
+  const levelRef = useRef(0)
 
   useEffect(() => {
     if (!isActive || !kind) return
@@ -241,6 +244,7 @@ export function useLiveListen({ isActive, sessionId, onUtterance, onNote, onFail
       if (event.type === 'started') {
         setState('listening')
       } else if (event.type === 'pcm') {
+        levelRef.current = micLevel(event.samples)
         for (const vadEvent of vad.push(event.samples)) {
           if (vadEvent.type === 'start') {
             utteranceId += 1
@@ -278,9 +282,10 @@ export function useLiveListen({ isActive, sessionId, onUtterance, onNote, onFail
       stream.stop()
       controller.abort()
       partial?.abort()
+      levelRef.current = 0
       setCaption('')
     }
   }, [isActive, kind])
 
-  return { kind, state, caption }
+  return { kind, state, caption, levelRef }
 }

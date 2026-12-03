@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { pickSpeechVoice, speakableText, speechChunks } from './speechText'
+import { onDeviceKoreanVoices, pickSpeechVoice, speakableText, speechChunks } from './speechText'
 
 describe('speakableText', () => {
   it('강조·제목·목록·인용 기호를 뗀다', () => {
@@ -73,5 +73,23 @@ describe('pickSpeechVoice', () => {
   it('없으면 null (ko 로 시작하는 다른 말 꼴도 아님)', () => {
     expect(pickSpeechVoice([voice('Google 한국의', 'ko-KR', false), voice('X', 'kok-IN', true)])).toBeNull()
     expect(pickSpeechVoice([])).toBeNull()
+  })
+
+  it('고를 수 있는 목록 = 기기 내장 한국어 음성 (차례 그대로)', () => {
+    const voices = [voice('Google 한국의', 'ko-KR', false), voice('Heami', 'ko-KR', true), voice('Zira', 'en-US', true), voice('SunHi', 'ko_KR', true)]
+    expect(onDeviceKoreanVoices(voices).map((item) => item.name)).toEqual(['Heami', 'SunHi'])
+  })
+
+  it('고른 음성이 목록에 있으면 그것', () => {
+    const voices = [voice('Heami', 'ko-KR', true, true), voice('SunHi', 'ko-KR', true)]
+    expect(pickSpeechVoice(voices, 'SunHi')?.name).toBe('SunHi')
+  })
+
+  it('고른 음성이 없어졌거나 클라우드 음성이면 Auto (기본·처음 것)', () => {
+    const voices = [voice('Google 한국의', 'ko-KR', false), voice('Heami', 'ko-KR', true)]
+    expect(pickSpeechVoice(voices, 'SunHi')?.name).toBe('Heami')
+    expect(pickSpeechVoice(voices, 'Google 한국의')?.name).toBe('Heami')
+    expect(pickSpeechVoice(voices, null)?.name).toBe('Heami')
+    expect(pickSpeechVoice([voice('Google 한국의', 'ko-KR', false)], 'Google 한국의')).toBeNull()
   })
 })

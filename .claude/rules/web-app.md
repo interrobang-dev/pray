@@ -50,7 +50,7 @@ paths:
 - 목록 툴바 Needs you·All TODOs 보기·Lead models 창·커맨드 팔레트(Ctrl+K) → toolbar.md
 - 사무실 캔버스(팀 TODO 버튼 그림 포함) → office.md
 - 팀 Tasks 창(`TeamTasksModal.tsx`·`teamTasks.ts`) → team.md
-- 비서 Hand over 메뉴·이름 바꾸기 창·역할 칩 강조색 → assistant.md, 헤더 Live 버튼·맨 위 Live 띠(`LiveBand.tsx`) → voice.md
+- 비서 Hand over 메뉴·이름 바꾸기 창·역할 칩 강조색 → assistant.md, 헤더 Live 버튼·Live 통화 카드(`LiveCall.tsx`)·따라가기 → live-call.md
 - 대화 탭 → chat.md
 - 사용량 창·계정 → accounts.md
 - 모델·effort 바꾸기·세션 이름·역할 저장 → server-api.md

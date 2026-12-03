@@ -97,6 +97,7 @@ import { parseScheduledText } from '@pray/host/scheduledMessage'
 import { parseNotificationPatch } from '@pray/host/notificationSettings'
 import { readNotificationSettings, saveNotificationSettings } from './notificationSettings.js'
 import { NOTICE_PING, NOTICE_PING_MS, NoticeStream } from './noticeStream.js'
+import { LiveShowHub, sendNowWithShow } from './liveShow.js'
 import { ScheduledSender, sendDecision, type SendContext, type SessionActivity, type SubmitOutcome } from './scheduledSend.js'
 import {
   ASSISTANT_NAME,
@@ -4005,6 +4006,8 @@ const ASSISTANT_KEEP_ALIVE_MS = 60_000
 const ASSISTANT_FIRST_CHECK_DELAY_MS = 3_000
 /** 비서 보내기 결과를 기다리는 최대 시간 (예약 보내기의 Enter 최대 8초 + UserPromptSubmit 확인 15초) */
 const ASSISTANT_SEND_WAIT_MS = 25_000
+/** 비서 보내기 연출을 받는 화면들 (앱 전체 Live 의 따라가기) */
+const liveShows = new LiveShowHub()
 
 type AssistantOpenResult = { sessionId: string; state: 'present' | 'break' | 'resumed' | 'created' } | { error: 'host-unreachable' }
 
@@ -4356,40 +4359,44 @@ app.post('/api/assistant/tools/sends/:confirmId/confirm', async (req, res) => {
     return
   }
   const assistantId = readAssistant()?.sessionId ?? null
-  const now = new Date()
-  const message = addScheduledMessage(send.targetId, send.text, send.at ?? now.toISOString(), now)
   // 받는 세션 대화에 "비서가 보낸 지시" 말풍선으로 보이게 (팀장 지시와 같은 기록)
   recordInstruction(send.targetId, assistantId, send.text)
-  broadcastOffice()
-  console.log(`비서 보내기 확인 → ${send.targetId.slice(0, 8)} (${send.at ? `예약 ${send.at}` : '지금'}, 메시지 ${message.id})`)
   if (send.at) {
+    const message = addScheduledMessage(send.targetId, send.text, send.at, new Date())
+    broadcastOffice()
+    console.log(`비서 보내기 확인 → ${send.targetId.slice(0, 8)} (예약 ${send.at}, 메시지 ${message.id})`)
     res.json({ outcome: 'scheduled', at: localTimeText(new Date(send.at)), scheduledMessageId: message.id })
     return
   }
-  const decision = sendDecision(message, { ...scheduledContextOf(send.targetId), now, lastDeferReason: null })
-  // 보내기 직전 받는 세션이 차례 중이었으면 글은 대기열에 들어간다 (그 차례가 끝난 뒤 읽는다)
-  const isQueued = hookStates.get(send.targetId)?.status === 'working'
-  await Promise.all(scheduledSender.tick())
-  const deadline = Date.now() + ASSISTANT_SEND_WAIT_MS
-  let current = listScheduledMessages().find((m) => m.id === message.id)
-  while (current?.status === 'sending' && Date.now() < deadline) {
-    await sleep(200)
-    current = listScheduledMessages().find((m) => m.id === message.id)
-  }
-  if (!current) {
-    res.json({ outcome: 'removed', note: '보내기 전에 사람이 지웠다' })
-    return
-  }
-  if (current.status === 'sent') {
-    res.json({ outcome: 'sent', isQueued, note: isQueued ? '받는 세션이 작업 중이라 대기열에 들어갔다. 지금 차례가 끝난 뒤 읽는다' : '받는 세션이 바로 읽기 시작했다' })
-    return
-  }
-  if (current.status === 'pending') {
-    const reason = decision.kind === 'defer' ? decision.reason : null
-    res.json({ outcome: 'deferred', reason, note: '지금은 보낼 수 없어 미뤘다 (승인 대기·질문·다른 입력 중 등). 30초마다 다시 보고, 60분 안에 못 보내면 실패로 사람에게 알린다' })
-    return
-  }
-  res.json({ outcome: current.status, failure: current.failure ?? null })
+  const { sessions: confirmSessions } = await snapshotPayload()
+  const target = confirmSessions.find((s) => s.id === send.targetId)
+  console.log(`비서 보내기 확인 → ${send.targetId.slice(0, 8)} (지금${liveShows.followerCount > 0 ? `, Live 따라가는 화면 ${liveShows.followerCount}개` : ''})`)
+  // 지금 보내기: Live 로 따라가는 화면이 있으면 연출(그 세션 열기·입력칸에 치기)을 먼저 알리고 그 시간만큼 뒤에 보낸다 (liveShow.ts)
+  // 카드·입력칸에 보이는 이름은 역할 없이 (화면이 역할 칩을 따로 둔다)
+  const result = await sendNowWithShow(send.text, send.targetId, target?.name ?? target?.title ?? send.targetId.slice(0, 8), {
+    now: () => Date.now(),
+    sleep,
+    hub: liveShows,
+    decide: () => sendDecision({ at: new Date().toISOString() }, { ...scheduledContextOf(send.targetId), now: new Date(), lastDeferReason: null }),
+    add: (at) => {
+      const message = addScheduledMessage(send.targetId, send.text, at, new Date())
+      broadcastOffice()
+      return message.id
+    },
+    // 보내기 직전 받는 세션이 차례 중이었으면 글은 대기열에 들어간다 (그 차례가 끝난 뒤 읽는다)
+    isTargetWorking: () => hookStates.get(send.targetId)?.status === 'working',
+    tick: async () => {
+      await Promise.all(scheduledSender.tick())
+    },
+    statusOf: (id) => listScheduledMessages().find((m) => m.id === id) ?? null,
+    resultWaitMs: ASSISTANT_SEND_WAIT_MS,
+  })
+  if (result.outcome === 'removed') res.json({ ...result, note: '보내기 전에 사람이 지웠다' })
+  else if (result.outcome === 'sent')
+    res.json({ ...result, note: 'isQueued' in result && result.isQueued ? '받는 세션이 작업 중이라 대기열에 들어갔다. 지금 차례가 끝난 뒤 읽는다' : '받는 세션이 바로 읽기 시작했다' })
+  else if (result.outcome === 'deferred')
+    res.json({ ...result, note: '지금은 보낼 수 없어 미뤘다 (승인 대기·질문·다른 입력 중 등). 30초마다 다시 보고, 60분 안에 못 보내면 실패로 사람에게 알린다' })
+  else res.json(result)
 })
 
 /**
@@ -4536,6 +4543,16 @@ app.post('/api/hook/ask', (req, res) => {
   void broadcast()
 })
 
+/**
+ * 앱 전체 Live 로 따라가는 화면 (Live 켜짐 + 따라가기 켬). 연결이 열려 있는 동안만 "따라가는 화면" 이다 — 비서의 지금 보내기가 연출(show)을 먼저 알리고 기다린다.
+ * 화면이 닫히면 연결이 닫혀 빠진다 (liveShow.ts)
+ */
+app.get('/api/assistant/live-follow', (req, res) => {
+  openSse(res)
+  const remove = liveShows.add({ write: (chunk) => res.write(chunk) })
+  req.on('close', remove)
+})
+
 app.get('/api/events', (req, res) => {
   openSse(res)
   subscribers.add(res)
@@ -4635,6 +4652,7 @@ setInterval(() => void broadcast(), 5000)
 // 목록이 그대로면 보내는 것이 없어, 죽은 연결을 알아채고 프록시·OS 가 유휴 연결을 끊지 않게 주석 줄을 보낸다 (흔한 유휴 한도 60초보다 짧게, 알림 스트림과 같은 15초)
 setInterval(() => {
   for (const res of subscribers) res.write(NOTICE_PING)
+  liveShows.ping(NOTICE_PING)
 }, NOTICE_PING_MS)
 setInterval(() => void reconcileRestoredTasks(), 5000)
 setInterval(() => tasks.expireUnacknowledged(), 1000)
