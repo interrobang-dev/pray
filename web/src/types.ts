@@ -28,6 +28,8 @@ export interface Session {
   offDuty?: OffDuty | null
   /** 세션 생성 시각. 서버가 이것의 오름차순으로 목록을 준다. 모르면 null, 옛 서버 응답에는 빠져 있다 */
   createdAt?: string | null
+  /** `/clear` 로 바뀌기 전의 세션 ID (웹 세션, 오래된 것 먼저). 옛 서버 응답에는 빠져 있다 — currentSessionId 로 읽는다 */
+  formerIds?: string[]
   lastAt: string | null
   /** 마지막 대화 줄(사람 쪽 user·claude 응답) 시각. 대화가 없으면 null, 옛 서버 응답에는 빠져 있다 (모르는 것으로 본다) */
   turnEndedAt?: string | null
@@ -444,6 +446,15 @@ export interface CommitDetail {
 }
 
 /** 출근 상태. attendance 가 없는 옛 서버 응답은 isAlive 로 본다 (끝난 세션은 퇴근. 다시 출근·기록 지우기는 못 한다) */
+/**
+ * 옛 ID(`/clear` 전, 남긴 세션·알림 해시)를 지금 목록의 ID 로. 그 ID 가 목록에 있으면 그대로, 없고 어느 세션의 formerIds 에 있으면 그 세션,
+ * 둘 다 아니면 그대로 (목록에 없는 세션)
+ */
+export function currentSessionId(sessions: readonly Pick<Session, 'id' | 'formerIds'>[], sessionId: string): string {
+  if (sessions.some((s) => s.id === sessionId)) return sessionId
+  return sessions.find((s) => s.formerIds?.includes(sessionId))?.id ?? sessionId
+}
+
 export function attendanceOf(session: Pick<Session, 'attendance' | 'isAlive'>): Attendance {
   return session.attendance ?? (session.isAlive ? 'present' : 'off')
 }

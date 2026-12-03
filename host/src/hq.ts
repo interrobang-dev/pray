@@ -17,6 +17,8 @@ export interface WebSessionRecord {
   createdAt: string
   /** spawn 때 claude 에 넘긴 추가 인자. resume 때 다시 넘긴다 (--name, --permission-mode, --append-system-prompt 등) */
   extraArgs?: string[]
+  /** `/clear` 로 바뀌기 전의 세션 ID (오래된 것 먼저). 화면이 옛 ID 로 고른 패널을 새 ID 로 따라간다 (renameSessionId) */
+  formerSessionIds?: string[]
 }
 
 /** released = 팀장이 정리한 팀원(team_dismiss), dismissed = 그 밖의 kill 요청(화면 종료 버튼), exit = 종료 코드 0, error = 그 밖의 종료 코드 */
@@ -242,6 +244,45 @@ export function discardWebSession(sessionId: string): boolean {
   delete hq.positions[sessionId]
   delete hq.chatMarks[sessionId]
   delete hq.restedAt[sessionId]
+  writeHq(hq)
+  return true
+}
+
+/**
+ * 웹 세션의 ID 를 바꾼다 (`/clear` 하면 같은 claude 가 새 세션 ID 로 새 jsonl 을 쓴다). 한 번 읽고 한 번 쓴다:
+ * webSessions·offDuty 기록(옛 ID 는 formerSessionIds 끝에), 이름·인물·성별·역할·마크·쉬게 한 시각(새 ID 에 이미 있으면 그대로),
+ * 비서 자리, 팀·파트의 지시자, 파트 소속·옛 책상, 예약 보내기 대상, 리드가 등록한 알림의 리드.
+ * 웹 세션 기록이 없거나(외부 세션) 새 ID 의 기록이 이미 있으면 아무것도 쓰지 않고 false
+ */
+export function renameSessionId(from: string, to: string): boolean {
+  if (from === to) return false
+  const hq = readHq()
+  const isRecorded = (s: WebSessionRecord) => s.sessionId === from
+  if (!hq.webSessions.some(isRecorded) && !hq.offDuty.some(isRecorded)) return false
+  if (hq.webSessions.some((s) => s.sessionId === to) || hq.offDuty.some((s) => s.sessionId === to)) return false
+  const renamed = <T extends WebSessionRecord>(record: T): T =>
+    record.sessionId === from ? { ...record, sessionId: to, formerSessionIds: [...(record.formerSessionIds ?? []), from] } : record
+  hq.webSessions = hq.webSessions.map(renamed)
+  hq.offDuty = hq.offDuty.map(renamed)
+  for (const map of [hq.sessionNames, hq.characters, hq.genders, hq.positions, hq.chatMarks, hq.restedAt] as Record<string, unknown>[]) {
+    if (!(from in map)) continue
+    if (!(to in map)) map[to] = map[from]
+    delete map[from]
+  }
+  if (hq.assistant && typeof hq.assistant === 'object' && hq.assistant.sessionId === from) hq.assistant = { ...hq.assistant, sessionId: to }
+  for (const team of hq.teams) {
+    if (team.leadSessionId === from) team.leadSessionId = to
+    for (const part of team.parts) if (part.leadSessionId === from) part.leadSessionId = to
+    for (const map of [team.partOf, team.desks] as Record<string, unknown>[]) {
+      if (!(from in map)) continue
+      map[to] = map[from]
+      delete map[from]
+    }
+  }
+  hq.scheduledMessages = hq.scheduledMessages.map((m) => (m.sessionId === from ? { ...m, sessionId: to } : m))
+  hq.reminders = hq.reminders.map((r) =>
+    r.createdBy.kind === 'lead' && r.createdBy.sessionId === from ? { ...r, createdBy: { ...r.createdBy, sessionId: to } } : r,
+  )
   writeHq(hq)
   return true
 }

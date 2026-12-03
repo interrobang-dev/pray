@@ -78,6 +78,11 @@ import {
   ScheduledMessageSendingError,
   tidyScheduledMessages,
   updateScheduledMessage,
+  renameSessionId,
+  updateTeam,
+  addPart,
+  updatePart,
+  setPartOf,
 } from './hq.js'
 import { REMINDER_RETENTION_MS } from './reminder.js'
 import { markFailed, markSending, markSent, SCHEDULED_RETENTION_MS } from './scheduledMessage.js'
@@ -1182,5 +1187,89 @@ describe('assistant record', () => {
     mkdirSync(hqDir, { recursive: true })
     writeFileSync(hqPath, JSON.stringify({ assistant: { sessionId: 's', token: 7 } }))
     expect(readAssistant()).toBeNull()
+  })
+})
+
+describe('renameSessionId (/clear)', () => {
+  beforeEach(() => rmSync(hqDir, { recursive: true, force: true }))
+
+  const now = new Date()
+  const soon = new Date(now.getTime() + 60_000).toISOString()
+
+  it('moves every record keyed by the old ID to the new ID in one write, keeping unknown keys', () => {
+    addWebSession({ sessionId: 'old', cwd: 'D:/repo', createdAt: '2026-12-01T00:00:00Z', extraArgs: ['--name', 'x'] })
+    addWebSession({ sessionId: 'other', cwd: 'D:/repo', createdAt: '2026-12-01T00:00:00Z' })
+    setSessionName('old', 'Pray')
+    setPosition('old', 'Assistant')
+    setCharacter('old', { id: 'lead-suit', hair: null, top: null })
+    setGender('old', 'female')
+    addChatMark('old', 'm1', now)
+    setRestedAt('old', now.toISOString())
+    setAssistant({ sessionId: 'old', token: 't', createdAt: '2026-12-01T00:00:00Z' })
+    const group = addGroup('개발')
+    const team = addTeam({ name: '팀', cwd: 'D:/repo', groupId: group.id })
+    updateTeam(team.id, { leadSessionId: 'old' })
+    const part = addPart(team.id, { name: '파트' })!
+    updatePart(team.id, part.id, { leadSessionId: 'old' })
+    setPartOf(team.id, 'old', part.id)
+    const message = addScheduledMessage('old', '가', soon, now)
+    const lead = { kind: 'lead' as const, teamId: team.id, partId: null, sessionId: 'old' }
+    const reminder = addReminder('알림', soon, lead, now)
+    const file = JSON.parse(readFileSync(hqPath, 'utf8'))
+    writeFileSync(hqPath, JSON.stringify({ ...file, futureKey: { keep: true } }))
+
+    expect(renameSessionId('old', 'new')).toBe(true)
+
+    expect(listWebSessions().map((s) => [s.sessionId, s.formerSessionIds])).toEqual([
+      ['new', ['old']],
+      ['other', undefined],
+    ])
+    expect(listWebSessions()[0].extraArgs).toEqual(['--name', 'x'])
+    expect(listSessionNames()).toEqual({ new: 'Pray' })
+    expect(listPositions()).toEqual({ new: 'Assistant' })
+    expect(Object.keys(listCharacters())).toEqual(['new'])
+    expect(listGenders()).toEqual({ new: 'female' })
+    expect(listChatMarks('new').map((m) => m.key)).toEqual(['m1'])
+    expect(Object.keys(listRestedAt())).toEqual(['new'])
+    expect(readAssistant()?.sessionId).toBe('new')
+    const [renamedTeam] = listTeams()
+    expect(renamedTeam.leadSessionId).toBe('new')
+    expect(renamedTeam.parts[0].leadSessionId).toBe('new')
+    expect(renamedTeam.partOf).toEqual({ new: part.id })
+    expect(listScheduledMessages().find((m) => m.id === message.id)?.sessionId).toBe('new')
+    expect(listReminders().find((r) => r.id === reminder.id)?.createdBy).toEqual({ ...lead, sessionId: 'new' })
+    expect(JSON.parse(readFileSync(hqPath, 'utf8')).futureKey).toEqual({ keep: true })
+  })
+
+  it('chains former IDs over several clears and renames an off-duty record too', () => {
+    addWebSession({ sessionId: 'a', cwd: 'D:/repo', createdAt: '2026-12-01T00:00:00Z' })
+    renameSessionId('a', 'b')
+    renameSessionId('b', 'c')
+    expect(listWebSessions()[0]).toMatchObject({ sessionId: 'c', formerSessionIds: ['a', 'b'], createdAt: '2026-12-01T00:00:00Z' })
+    moveToOffDuty('c', { endedAt: now.toISOString(), reason: 'exit', exitCode: 0 })
+    expect(renameSessionId('c', 'd')).toBe(true)
+    expect(listOffDuty()[0]).toMatchObject({ sessionId: 'd', formerSessionIds: ['a', 'b', 'c'] })
+  })
+
+  it('keeps what the new ID already has and writes nothing for an external session or a taken ID', () => {
+    addWebSession({ sessionId: 'old', cwd: 'D:/repo', createdAt: '2026-12-01T00:00:00Z' })
+    addWebSession({ sessionId: 'taken', cwd: 'D:/repo', createdAt: '2026-12-01T00:00:00Z' })
+    setSessionName('external', '터미널')
+    const before = readFileSync(hqPath, 'utf8')
+    expect(renameSessionId('external', 'new')).toBe(false)
+    expect(renameSessionId('old', 'taken')).toBe(false)
+    expect(renameSessionId('old', 'old')).toBe(false)
+    expect(readFileSync(hqPath, 'utf8')).toBe(before)
+
+    setSessionName('old', '옛 이름')
+    setSessionName('new', '새 이름')
+    expect(renameSessionId('old', 'new')).toBe(true)
+    expect(listSessionNames()).toEqual({ external: '터미널', new: '새 이름' })
+  })
+
+  it('refuses a broken file like the other writes', () => {
+    mkdirSync(hqDir, { recursive: true })
+    writeFileSync(hqPath, '{"webSessions": [')
+    expect(() => renameSessionId('old', 'new')).toThrow(/읽을 수 없어/)
   })
 })

@@ -55,6 +55,7 @@ import { ASSISTANT_ATLAS, headImageUrl, loadHeadArt, type HeadArt } from './char
 import { ASSISTANT_CHARACTER, assignCharacter, charactersInUse, dotLookOf, withAssistantCharacters, type DotCharacter, type DotLook } from '@pray/host/dotCharacter'
 import {
   attendanceOf,
+  currentSessionId,
   formatDateTime,
   offDutyLabel,
   statusLabel,
@@ -970,8 +971,16 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
     const sessionId = restoreSessionIdRef.current
     if (!sessionId || !isConnected) return
     restoreSessionIdRef.current = null
-    if (snapshot.sessions.some((session) => session.id === sessionId)) selectSessionRef.current(sessionId)
+    const currentId = currentSessionId(snapshot.sessions, sessionId)
+    if (snapshot.sessions.some((session) => session.id === currentId)) selectSessionRef.current(currentId)
   }, [isConnected, snapshot])
+
+  // 연 세션이 `/clear` 로 새 ID 가 되면 패널이 새 ID 로 따라간다 (대화는 새 jsonl 부터 — /clear 전 대화는 터미널처럼 보이지 않는다)
+  useEffect(() => {
+    if (!selectedId) return
+    const currentId = currentSessionId(snapshot.sessions, selectedId)
+    if (currentId !== selectedId) setSelectedId(currentId)
+  }, [selectedId, snapshot])
 
   // 트레이 앱이 "그 세션이 지금 열려 있으면 알리지 않기" 에 읽는다
   useEffect(() => {

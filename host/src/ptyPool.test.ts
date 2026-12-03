@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import * as pty from 'node-pty'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { addWebSession, discardWebSession, moveToOffDuty, pruneOffDuty, setWebSessionArgs } from './hq.js'
+import { addWebSession, discardWebSession, moveToOffDuty, pruneOffDuty, renameSessionId, setWebSessionArgs } from './hq.js'
 import { offDutyReason, PtyPool, type SpawnOptions } from './ptyPool.js'
 
 // 실제 claude 를 띄우지 않고 넘어간 인자만 본다
@@ -17,6 +17,7 @@ vi.mock('./hq.js', () => ({
   moveToOffDuty: vi.fn(),
   pruneOffDuty: vi.fn(() => []),
   setWebSessionArgs: vi.fn(() => true),
+  renameSessionId: vi.fn(() => true),
 }))
 
 // 모킹이 안 먹었으면 실제 기록을 건드리게 되므로 시작하지 않는다
@@ -289,5 +290,81 @@ describe('PtyPool.restart', () => {
     exit(spawned(0), 1)
     expect(moveToOffDuty).toHaveBeenCalledWith(SESSION_ID, expect.objectContaining({ reason: 'error', exitCode: null }))
     expect(pool.has(SESSION_ID)).toBe(false)
+  })
+})
+
+describe('PtyPool.syncSessionIds (/clear)', () => {
+  const NEW_ID = '00000000-0000-0000-0000-0000000000c1'
+
+  beforeEach(() => {
+    vi.mocked(pty.spawn).mockClear()
+    vi.mocked(moveToOffDuty).mockClear()
+    vi.mocked(renameSessionId).mockClear()
+    vi.mocked(renameSessionId).mockImplementation(() => true)
+  })
+
+  function startPool(pid = 7): { pool: PtyPool; fake: { onData: ReturnType<typeof vi.fn>; onExit: ReturnType<typeof vi.fn> } } {
+    const fake = { pid, cols: 100, rows: 30, onData: vi.fn(), onExit: vi.fn(), kill: vi.fn() }
+    vi.mocked(pty.spawn).mockReturnValueOnce(fake as unknown as pty.IPty)
+    const pool = new PtyPool(() => true)
+    pool.spawn({ sessionId: SESSION_ID, cwd: 'D:/repo' })
+    return { pool, fake }
+  }
+
+  it('renames the hq records and the key when the pid record shows a new session ID, keeping the launch ID for the mod', () => {
+    const { pool, fake } = startPool()
+    const renames: unknown[] = []
+    pool.on('rename', (rename) => renames.push(rename))
+    const outputs: string[] = []
+    pool.on('output', (id: string) => outputs.push(id))
+
+    expect(pool.syncSessionIds((pid) => (pid === 7 ? NEW_ID : null))).toEqual([{ from: SESSION_ID, to: NEW_ID }])
+    expect(renameSessionId).toHaveBeenCalledWith(SESSION_ID, NEW_ID)
+    expect(renames).toEqual([{ from: SESSION_ID, to: NEW_ID }])
+    expect(pool.has(SESSION_ID)).toBe(false)
+    expect(pool.list()).toEqual([{ sessionId: NEW_ID, cwd: 'D:/repo', pid: 7, launchId: SESSION_ID }])
+
+    // 그 뒤 출력·종료는 새 ID 로
+    fake.onData.mock.calls[0][0]('x')
+    expect(outputs).toEqual([NEW_ID])
+    fake.onExit.mock.calls[0][0]({ exitCode: 0 })
+    expect(moveToOffDuty).toHaveBeenCalledWith(NEW_ID, expect.objectContaining({ reason: 'exit' }))
+  })
+
+  it('does nothing when the pid record is missing or shows the same ID', () => {
+    const { pool } = startPool()
+    expect(pool.syncSessionIds(() => null)).toEqual([])
+    expect(pool.syncSessionIds(() => SESSION_ID)).toEqual([])
+    expect(renameSessionId).not.toHaveBeenCalled()
+    expect(pool.has(SESSION_ID)).toBe(true)
+  })
+
+  it('keeps the old key when hq.json cannot be written or refuses the rename, so the record and the key stay together', () => {
+    const { pool } = startPool()
+    vi.mocked(renameSessionId).mockImplementationOnce(() => {
+      throw new Error('hq.json 을 읽을 수 없어')
+    })
+    expect(pool.syncSessionIds(() => NEW_ID)).toEqual([])
+    vi.mocked(renameSessionId).mockImplementationOnce(() => false)
+    expect(pool.syncSessionIds(() => NEW_ID)).toEqual([])
+    expect(pool.has(SESSION_ID)).toBe(true)
+    // 다음 회차에 쓸 수 있으면 바꾼다
+    expect(pool.syncSessionIds(() => NEW_ID)).toEqual([{ from: SESSION_ID, to: NEW_ID }])
+  })
+
+  it('skips a session that is being killed', () => {
+    const { pool } = startPool()
+    pool.kill(SESSION_ID)
+    expect(pool.syncSessionIds(() => NEW_ID)).toEqual([])
+  })
+
+  it('resumes with the new ID (and PRAY_SESSION) after a model change restart', () => {
+    const { pool, fake } = startPool()
+    pool.syncSessionIds(() => NEW_ID)
+    pool.restart(NEW_ID, ['--model', 'opus'])
+    fake.onExit.mock.calls[0][0]({ exitCode: 1 })
+    const [, args, options] = vi.mocked(pty.spawn).mock.lastCall!
+    expect(args).toEqual(['--resume', NEW_ID, '--model', 'opus'])
+    expect((options.env as Record<string, string>).PRAY_SESSION).toBe(NEW_ID)
   })
 })

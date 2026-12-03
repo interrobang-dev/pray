@@ -118,7 +118,7 @@ npm run package           # 설치 파일 release/dist/Pray-Setup-<버전>.exe (
 - **상태**(훅 상태 `HookState.status`)는 훅 이벤트로만 바뀌고 서버 메모리에만 있다 — 서버를 재시작하면 `unknown` 에서 다시 시작하고, 서버가 꺼진 사이 이벤트는 유실된다. 목록에 넣는 기준이 아니다. 예외: 웹 중지는 훅이 오지 않아 서버가 jsonl 로 확인하고 my-turn 으로 돌린다
 - **표시 상태**(`Session.status`, 화면에 보이는 것)는 목록이 내보낼 때만 계산한다: 훅 상태에 waiting(안 끝난 백그라운드 MCP·에이전트. shell 은 아님)·done(물음 없이 끝남·팀원 task 끝)을 더하고, 훅으로 차례를 알 수 없으면 jsonl 의 마지막 차례 `turn` 으로 다시 만들고, 사람이 쉬게 했으면(Rest, `isResting`) idle 이다. **대기 취소·중지·모델 변경 409 같은 서버 판정은 훅 상태를 본다** (jsonl 판정을 쓰지 않는다). 바쁨 `isBusy`(계정 전환)는 표시 상태를 따른다
 - **차례 시작 `workingSince`** 는 `UserPromptSubmit` 때만 정하고 모르면 지어내지 않고 null 이다 (`updatedAt` 은 도구를 쓸 때마다 바뀌어 못 쓴다)
-- **웹 세션 = 호스트 pty 목록에 있는 세션.** `--session-id`로 UUID를 넘겨 pty·jsonl·훅이 같은 키로 묶인다
+- **웹 세션 = 호스트 pty 목록에 있는 세션.** `--session-id`로 UUID를 넘겨 pty·jsonl·훅이 같은 키로 묶인다. `/clear` 하면 같은 프로세스가 새 ID 가 되어 호스트가 pid 기록으로 알아채 pty 키·hq.json 을 새 ID 로 옮긴다 (→ session-state.md)
 - **그룹 → 팀 → 세션.** 그룹은 그래픽 공간일 뿐이고, 팀은 같은 폴더의 세션 묶음(= 그룹 안의 책상 섬), 세션은 팀 안의 책상이다. 세션의 팀은 저장하지 않고 **cwd 로 매번 판정**한다 (`normalizeCwd`: 소문자·`/`·끝 슬래시 제거, 정확히 같은 폴더만). 팀은 사람이 그룹 라벨 "+"(title "Add team to group")로만 만든다
 
 ## 화면 확인 방법 (headless)

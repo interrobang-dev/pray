@@ -43,6 +43,8 @@ export interface Session {
   offDuty: { endedAt: string; reason: 'exit' | 'dismissed' | 'error' | 'released'; exitCode: number | null } | null
   /** 세션 생성 시각 (목록 정렬 기준: 오래된 것 먼저). 웹 세션은 hq 기록의 createdAt, 없으면 jsonl 첫 시각, 둘 다 없으면 null */
   createdAt: string | null
+  /** `/clear` 로 바뀌기 전의 세션 ID (웹 세션, 오래된 것 먼저. hq 기록 formerSessionIds). 화면이 옛 ID 로 고른 패널을 따라간다. 외부 세션은 [] */
+  formerIds: string[]
   lastAt: string | null
   /** 마지막 대화 줄(사람 쪽 user·claude 응답) 시각 (jsonl). 대화가 없으면 null. 화면이 차례가 끝나고 오래된 세션을 졸게 그린다 */
   turnEndedAt: string | null

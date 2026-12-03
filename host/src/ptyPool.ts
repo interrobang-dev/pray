@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import * as pty from 'node-pty'
 import { RingBuffer } from './ringBuffer.js'
 import type { HostSession } from './protocol.js'
-import { addWebSession, discardWebSession, moveToOffDuty, pruneOffDuty, setWebSessionArgs, type OffDutyReason } from './hq.js'
+import { addWebSession, discardWebSession, moveToOffDuty, pruneOffDuty, renameSessionId, setWebSessionArgs, type OffDutyReason } from './hq.js'
+import { pidRecordSessionId } from './sessionSwitch.js'
 import { getArg } from './runtime.js'
 
 const RING_LIMIT = 200_000
@@ -68,6 +69,10 @@ function updateHq(what: string, update: () => void): void {
 }
 
 interface Entry {
+  /** 지금 세션 ID (map 의 키). `/clear` 하면 같은 프로세스가 새 ID 로 바뀌어 syncSessionIds 가 바꾼다 */
+  sessionId: string
+  /** 띄울 때 넘긴 세션 ID (= 자식 env PRAY_SESSION. mod 가 서버에 보내는 키라 `/clear` 뒤에도 그대로다) */
+  launchId: string
   pty: pty.IPty
   ring: RingBuffer
   cwd: string
@@ -89,9 +94,17 @@ export interface SpawnOptions {
   rows?: number
 }
 
-/** 이벤트: output(sessionId, data), exit(sessionId, exitCode), change() */
+/** `/clear` 로 세션 ID 가 바뀐 것 하나 */
+export interface SessionRename {
+  from: string
+  to: string
+}
+
+/** 이벤트: output(sessionId, data), exit(sessionId, exitCode), rename(SessionRename), change() */
 export class PtyPool extends EventEmitter {
   private entries = new Map<string, Entry>()
+  /** 바꾸지 않기로 한 `옛>새` (로그를 1초마다 남기지 않게) */
+  private skippedRenames = new Set<string>()
   private readonly hasTranscript: (sessionId: string) => boolean
 
   constructor(hasTranscript = transcriptExists) {
@@ -100,7 +113,7 @@ export class PtyPool extends EventEmitter {
   }
 
   list(): HostSession[] {
-    return [...this.entries].map(([sessionId, entry]) => ({ sessionId, cwd: entry.cwd, pid: entry.pty.pid }))
+    return [...this.entries].map(([sessionId, entry]) => ({ sessionId, cwd: entry.cwd, pid: entry.pty.pid, launchId: entry.launchId }))
   }
 
   has(sessionId: string): boolean {
@@ -122,28 +135,30 @@ export class PtyPool extends EventEmitter {
       env: childEnv(sessionId),
     })
     const ring = new RingBuffer(RING_LIMIT)
-    const entry: Entry = { pty: child, ring, cwd, killReason: null, restartArgs: null }
+    const entry: Entry = { sessionId, launchId: sessionId, pty: child, ring, cwd, killReason: null, restartArgs: null }
     this.entries.set(sessionId, entry)
     if (!resume) {
       const record = { sessionId, cwd, createdAt: new Date().toISOString(), extraArgs: extraArgs.length ? extraArgs : undefined }
       updateHq(`추가 ${sessionId}`, () => addWebSession(record))
     }
 
+    // `/clear` 뒤에는 entry.sessionId 가 새 ID 다 (syncSessionIds)
     child.onData((data) => {
       ring.push(data)
-      this.emit('output', sessionId, data)
+      this.emit('output', entry.sessionId, data)
     })
     child.onExit(({ exitCode }) => {
-      this.entries.delete(sessionId)
+      const id = entry.sessionId
+      this.entries.delete(id)
       const restartArgs = entry.killReason ? null : entry.restartArgs
       if (restartArgs) {
-        this.resumeAfterRestart(sessionId, entry, restartArgs)
+        this.resumeAfterRestart(id, entry, restartArgs)
       } else {
         // 호스트 자체가 죽을 때는 여기가 돌지 않아 기록이 webSessions 에 남는다 (휴식 → 다음 호스트가 resume)
-        const hasTranscript = this.hasTranscript(sessionId)
-        this.recordEnd(sessionId, offDutyReason({ killReason: entry.killReason, exitCode, hasTranscript }), exitCode)
+        const hasTranscript = this.hasTranscript(id)
+        this.recordEnd(id, offDutyReason({ killReason: entry.killReason, exitCode, hasTranscript }), exitCode)
       }
-      this.emit('exit', sessionId, exitCode)
+      this.emit('exit', id, exitCode)
       this.emit('change')
     })
     this.emit('change')
@@ -192,6 +207,38 @@ export class PtyPool extends EventEmitter {
     const isRestarting = entry.restartArgs !== null
     entry.restartArgs = extraArgs
     if (!isRestarting) entry.pty.kill()
+  }
+
+  /**
+   * `/clear` 로 세션 ID 가 바뀐 프로세스를 따라간다: pid 기록(`~/.claude/sessions/<pid>.json`)의 sessionId 가 키와 다르면
+   * hq.json 의 그 ID 를 모두 새 ID 로 바꾸고(renameSessionId) 키를 바꾼다. 새 ID 가 이미 다른 세션이면 건너뛴다.
+   * hq.json 을 못 쓰면 키도 그대로 두고 다음 회차에 다시 한다 (키만 바꾸면 끝날 때 기록을 못 찾는다). 끝나는 중인 세션은 건너뛴다
+   */
+  syncSessionIds(readSessionId: (pid: number) => string | null = pidRecordSessionId): SessionRename[] {
+    const renames: SessionRename[] = []
+    for (const [from, entry] of [...this.entries]) {
+      if (entry.killReason || entry.restartArgs) continue
+      const to = readSessionId(entry.pty.pid)
+      if (!to || to === from || this.entries.has(to)) continue
+      try {
+        if (!renameSessionId(from, to)) {
+          // 웹 세션 기록이 없거나 새 ID 가 이미 다른 기록(퇴근 세션 등)이다. 키만 바꾸면 기록과 어긋나서 그대로 둔다
+          if (!this.skippedRenames.has(`${from}>${to}`)) console.error(`세션 ID 를 바꾸지 않음 (기록 없음·새 ID 기록 있음) ${from} → ${to}`)
+          this.skippedRenames.add(`${from}>${to}`)
+          continue
+        }
+      } catch (error) {
+        console.error(`hq.json 기록 실패 (세션 ID 바꾸기 ${from} → ${to})`, error)
+        continue
+      }
+      this.entries.delete(from)
+      entry.sessionId = to
+      this.entries.set(to, entry)
+      renames.push({ from, to })
+    }
+    for (const rename of renames) this.emit('rename', rename)
+    if (renames.length) this.emit('change')
+    return renames
   }
 
   /** restart 로 끈 claude 를 같은 폴더·pty 크기·새 인자로 --resume 한다. 띄우지 못하면 claude 가 오류로 끝난 것과 같게 퇴근(error)으로 옮긴다 */

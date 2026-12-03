@@ -6,6 +6,8 @@ export interface HostSession {
   sessionId: string
   cwd: string
   pid: number
+  /** 띄울 때 넘긴 세션 ID (자식 env PRAY_SESSION = mod 가 보내는 키). `/clear` 로 sessionId 가 바뀌어도 그대로다. 옛 호스트는 없다 */
+  launchId?: string
 }
 
 export type ClientMessage =
@@ -33,6 +35,8 @@ export type HostMessage =
   | { type: 'snapshot'; sessionId: string; data: string }
   | { type: 'output'; sessionId: string; data: string }
   | { type: 'exit'; sessionId: string; exitCode: number }
+  /** `/clear` 로 그 프로세스의 세션 ID 가 바뀌었다. hq.json 은 호스트가 이미 바꿨다 (renameSessionId). 뒤이어 sessions 가 온다 */
+  | { type: 'rename'; from: string; to: string }
   | { type: 'error'; sessionId?: string; message: string }
 
 export function encode(message: ClientMessage | HostMessage): string {

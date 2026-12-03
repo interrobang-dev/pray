@@ -15,6 +15,7 @@ const session = (fields: Partial<Session>): Session => ({
   isAlive: true,
   offDuty: null,
   createdAt: null,
+  formerIds: [],
   lastAt: '2026-10-31T01:05:00Z',
   turnEndedAt: '2026-10-31T01:00:00Z',
   lastAssistantText: '끝',

@@ -4433,11 +4433,21 @@ app.post('/api/hook', (req, res) => {
 })
 
 /**
+ * mod 가 보낸 세션 키 → 지금 세션 ID. mod 는 자식 env PRAY_SESSION(띄울 때의 ID)을 보내서 `/clear` 뒤에는 옛 ID 다 —
+ * 호스트 목록의 launchId 로 지금 ID 를 찾는다 (옛 호스트는 launchId 가 없어 그대로)
+ */
+function modSessionId(sessionId: string): string {
+  return host.sessions.find((s) => s.sessionId === sessionId || s.launchId === sessionId)?.sessionId ?? sessionId
+}
+
+/**
  * 입력칸의 Claude Code 다음 입력 제안. 웹 세션에 불러온 mod(mod/hooks/register.ts)가 제안이 놓일 때 글을, 보낼 때 null 을 보낸다.
  * 위 인증 미들웨어의 예외가 아니다 — mod 는 같은 PC 에서 와 loopback 으로 통과하고, 예외로 두면 다른 PC 가 아무 세션 제안이나 써넣는다
  */
 app.post('/api/hook/suggestion', (req, res) => {
-  const update = applySuggestion(suggestions, new Set(host.sessions.map((s) => s.sessionId)), req.body)
+  const body = req.body as { sessionId?: unknown } | undefined
+  const resolved = body && typeof body === 'object' && typeof body.sessionId === 'string' ? { ...body, sessionId: modSessionId(body.sessionId) } : req.body
+  const update = applySuggestion(suggestions, new Set(host.sessions.map((s) => s.sessionId)), resolved)
   if (update === 'invalid') {
     res.status(400).end()
     return
@@ -4453,11 +4463,12 @@ app.post('/api/hook/suggestion', (req, res) => {
  * 진행 중인 것이 없으면 {} (평소에는 아무 일도 없다). suggestion 과 같은 이유로 인증 예외가 아니다 (mod 는 loopback 으로 통과)
  */
 app.post('/api/hook/prompt-box', (req, res) => {
-  const { sessionId, text, origin } = (req.body ?? {}) as { sessionId?: unknown; text?: unknown; origin?: unknown }
-  if (typeof sessionId !== 'string' || typeof text !== 'string' || typeof origin !== 'string') {
+  const { sessionId: modId, text, origin } = (req.body ?? {}) as { sessionId?: unknown; text?: unknown; origin?: unknown }
+  if (typeof modId !== 'string' || typeof text !== 'string' || typeof origin !== 'string') {
     res.status(400).end()
     return
   }
+  const sessionId = modSessionId(modId)
   const progress = unqueues.get(sessionId)
   if (!progress) {
     const box = interrupts.get(sessionId)
@@ -4482,7 +4493,7 @@ app.post('/api/hook/prompt-box', (req, res) => {
  * suggestion 과 같은 이유로 인증 예외가 아니다 (mod 는 loopback 으로 통과)
  */
 app.get('/api/hook/btw/:requestId', (req, res) => {
-  const request = btw.request(String(req.query.sessionId ?? ''), req.params.requestId)
+  const request = btw.request(modSessionId(String(req.query.sessionId ?? '')), req.params.requestId)
   if (!request) {
     res.status(404).json({ message: 'Unknown side question' })
     return
@@ -4492,7 +4503,7 @@ app.get('/api/hook/btw/:requestId', (req, res) => {
 
 /** mod 가 보낸 fork 결과 (ModelForkResult 그대로). pending 요청이 아니면(지움·시간 초과) 404 */
 app.post('/api/hook/btw/:requestId', (req, res) => {
-  const sessionId = String(req.query.sessionId ?? '')
+  const sessionId = modSessionId(String(req.query.sessionId ?? ''))
   const { requestId } = req.params
   const result = parseBtwResult(req.body)
   if (!result) {
@@ -4598,19 +4609,31 @@ host.on('reachable', (isReachable: boolean) => {
   }
   void broadcast()
 })
+/**
+ * 그 세션 프로세스·대화에 묶인 서버 메모리를 버린다: 끝났을 때(exit)와 `/clear` 로 ID 가 바뀌었을 때(rename 의 옛 ID — 새 대화라
+ * 제안·진행 중인 대기 취소·되돌린 글·곁가지 문답·붙잡은 질문·인계 중 표시는 이어지지 않고, 팀원의 running task 는 실패로 끝난다)
+ */
+function forgetSessionProcess(sessionId: string): void {
+  lastOutputAt.delete(sessionId)
+  suggestions.delete(sessionId)
+  unqueues.delete(sessionId)
+  restoredPrompts.delete(sessionId)
+  if (clearBtw(sessionId)) broadcastBtw(sessionId)
+  tasks.markExited(sessionId)
+  releaseQuestion(sessionId)
+  handovers.delete(sessionId)
+}
+
 host.on('message', (message: HostMessage) => {
   if (message.type === 'output') lastOutputAt.set(message.sessionId, Date.now())
-  if (message.type === 'exit') {
-    lastOutputAt.delete(message.sessionId)
-    suggestions.delete(message.sessionId)
-    unqueues.delete(message.sessionId)
-    restoredPrompts.delete(message.sessionId)
-    if (clearBtw(message.sessionId)) broadcastBtw(message.sessionId)
-    tasks.markExited(message.sessionId)
-    releaseQuestion(message.sessionId)
-    handovers.delete(message.sessionId)
+  if (message.type === 'exit') forgetSessionProcess(message.sessionId)
+  if (message.type === 'rename') {
+    // hq.json(이름·역할·비서 자리·지시자·예약 대상 등)은 호스트가 이미 바꿨다. 옛 ID 의 훅 상태는 SessionEnd(clear) 라 목록에서 빠지며 버린다
+    console.log(`세션 ID 바뀜 (/clear) ${message.from.slice(0, 8)} → ${message.to.slice(0, 8)}`)
+    forgetSessionProcess(message.from)
+    hookStates.delete(message.from)
   }
-  if (message.type === 'sessions' || message.type === 'exit') void broadcast()
+  if (message.type === 'sessions' || message.type === 'exit' || message.type === 'rename') void broadcast()
 })
 host.start()
 

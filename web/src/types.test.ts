@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatAgo, offDutyLabel, placeOf } from './types'
+import { currentSessionId, formatAgo, offDutyLabel, placeOf } from './types'
 
 describe('placeOf', () => {
   const teamNames = new Map([['t1', 'Pray']])
@@ -33,5 +33,16 @@ describe('offDutyLabel', () => {
     expect(offDutyLabel({ endedAt: ago(10), reason: 'released', exitCode: 1 }, NOW).isError).toBe(false)
     expect(offDutyLabel({ endedAt: ago(10), reason: 'dismissed', exitCode: 1 }, NOW).isError).toBe(false)
     expect(offDutyLabel({ endedAt: ago(10), reason: 'error', exitCode: 1 }, NOW).isError).toBe(true)
+  })
+})
+
+describe('currentSessionId', () => {
+  const sessions = [{ id: 'c', formerIds: ['a', 'b'] }, { id: 'x' }, { id: 'y', formerIds: [] }]
+
+  it('keeps an ID in the list, follows an ID cleared away to its current session, and leaves an unknown ID as is', () => {
+    expect(currentSessionId(sessions, 'x')).toBe('x')
+    expect(currentSessionId(sessions, 'a')).toBe('c')
+    expect(currentSessionId(sessions, 'b')).toBe('c')
+    expect(currentSessionId(sessions, 'zzz')).toBe('zzz')
   })
 })

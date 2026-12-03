@@ -442,6 +442,7 @@ export async function listSessions(
         gender: genders[id] ?? null,
         title: transcript?.title ?? null,
         createdAt: record?.createdAt || (transcript?.startedAt ?? null),
+        formerIds: record?.formerSessionIds ?? [],
         status: isRestingNow ? 'idle' : status,
         kind: isWeb ? 'web' : 'external',
         attendance,

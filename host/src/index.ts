@@ -3,7 +3,8 @@ import { existsSync } from 'node:fs'
 import { LEGACY_PIPE_PATH, PIPE_PATH, LineDecoder, encode, type ClientMessage, type HostMessage } from './protocol.js'
 import { isPipeAlive } from './legacyHost.js'
 import { PtyPool } from './ptyPool.js'
-import { listOffDuty, listWebSessions, pruneOffDuty, removeOffDuty, removeWebSession, returnFromOffDuty } from './hq.js'
+import { listOffDuty, listWebSessions, pruneOffDuty, removeOffDuty, removeWebSession, renameSessionId, returnFromOffDuty } from './hq.js'
+import { latestClearedId, type ClearEdges } from './sessionSwitch.js'
 import { setupFileLog } from './runtime.js'
 
 setupFileLog()
@@ -13,6 +14,8 @@ const clients = new Set<Socket>()
 const RESTART_EXIT_CODE = 2
 /** 퇴근 기록 정리 주기. 팀장이 정리한 팀원(released)은 6시간 보관이라 시작·종료 때만 정리하면 오래 남는다 */
 const PRUNE_INTERVAL_MS = 60_000
+/** `/clear` 로 바뀐 세션 ID 를 pid 기록에서 보는 주기 (ptyPool.syncSessionIds) */
+const SESSION_ID_SYNC_MS = 1_000
 
 function send(socket: Socket, message: HostMessage): void {
   if (!socket.destroyed) socket.write(encode(message))
@@ -26,6 +29,10 @@ pool.on('output', (sessionId: string, data: string) => broadcast({ type: 'output
 pool.on('exit', (sessionId: string, exitCode: number) => {
   console.log(`exit ${sessionId} code=${exitCode}`)
   broadcast({ type: 'exit', sessionId, exitCode })
+})
+pool.on('rename', ({ from, to }: { from: string; to: string }) => {
+  console.log(`세션 ID 바뀜 (/clear) ${from} → ${to}`)
+  broadcast({ type: 'rename', from, to })
 })
 pool.on('change', () => broadcast({ type: 'sessions', sessions: pool.list() }))
 
@@ -133,6 +140,7 @@ function resumeWebSessions(): void {
     console.error('resume 전부 건너뜀 (hq.json 을 읽을 수 없음)', error)
     return
   }
+  const clearEdges = new Map<string, ClearEdges>()
   for (const record of records) {
     if (!existsSync(record.cwd)) {
       console.log(`resume 건너뜀 (폴더 없음) ${record.sessionId} ${record.cwd}`)
@@ -143,13 +151,29 @@ function resumeWebSessions(): void {
       }
       continue
     }
+    // 꺼져 있던 사이(옛 호스트 코드 때 포함) `/clear` 로 바뀐 ID 면 새 ID 로 resume 한다. 옛 ID 로 resume 하면 /clear 전 대화로 돌아간다
+    const sessionId = followClearedId(record.sessionId, clearEdges)
     try {
-      pool.spawn({ sessionId: record.sessionId, cwd: record.cwd, resume: true, extraArgs: record.extraArgs })
-      console.log(`resume ${record.sessionId} cwd=${record.cwd}`)
+      pool.spawn({ sessionId, cwd: record.cwd, resume: true, extraArgs: record.extraArgs })
+      console.log(`resume ${sessionId} cwd=${record.cwd}`)
     } catch (error) {
       console.error(`resume 실패 ${record.sessionId}`, error)
     }
   }
+}
+
+/** jsonl 의 `/clear` 사슬 끝 ID. 다르면 hq.json 을 바꾼다 — 못 바꾸면 옛 ID 그대로 (기록과 키가 어긋나면 끝날 때 기록을 못 찾는다) */
+function followClearedId(sessionId: string, cache: Map<string, ClearEdges>): string {
+  const latest = latestClearedId(sessionId, undefined, cache)
+  if (latest === sessionId) return sessionId
+  try {
+    if (!renameSessionId(sessionId, latest)) return sessionId
+  } catch (error) {
+    console.error(`hq.json 기록 실패 (세션 ID 바꾸기 ${sessionId} → ${latest})`, error)
+    return sessionId
+  }
+  console.log(`세션 ID 바뀜 (/clear, jsonl) ${sessionId} → ${latest}`)
+  return latest
 }
 
 /** 정리가 hq.json 오류로 실패하는 중. 1분마다 도므로 실패·복구로 바뀔 때만 로그를 남긴다 */
@@ -185,5 +209,6 @@ void isPipeAlive(LEGACY_PIPE_PATH).then((isLegacyAlive) => {
     pruneExpiredOffDuty()
     setInterval(pruneExpiredOffDuty, PRUNE_INTERVAL_MS)
     resumeWebSessions()
+    setInterval(() => pool.syncSessionIds(), SESSION_ID_SYNC_MS)
   })
 })
