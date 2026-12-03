@@ -76,7 +76,7 @@ describe('roomPlantOf · chairToneOf', () => {
 
 describe('floorPattern', () => {
   it('재질마다 칸 값은 0·1·2 뿐이고 크기는 타일(48) 배수', () => {
-    for (const material of ['planks', 'slab'] as const) {
+    for (const material of ['planks', 'slab', 'carpet'] as const) {
       const pattern = floorPattern(material)
       expect(pattern.w % 48).toBe(0)
       expect(pattern.h % 48).toBe(0)

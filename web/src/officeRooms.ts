@@ -8,8 +8,8 @@ import { hashOf } from '@pray/host/dotCharacter'
 
 /** 팀 깔개 색 수 (style.css --office-rug-1..5) */
 export const RUG_COUNT = 5
-/** 바닥 재질: 방 = 널마루(모든 방 같다, --office-room*), 통로 = 큰 판석(--floor·--office-floor-*) */
-export type FloorMaterial = 'planks' | 'slab'
+/** 바닥 재질: 방 = 널마루(모든 방 같다, --office-room*), 통로 = 큰 판석(--floor·--office-floor-*), 비서실 = 마름모 무늬 카펫(--office-assistant-floor*) */
+export type FloorMaterial = 'planks' | 'slab' | 'carpet'
 
 /**
  * ids(만든 순서) 마다 칸 번호(0..count-1)를 고른다 (방 안 팀 깔개 색): 해시가 가리키는 칸부터 돌아가며 앞선 것이 덜 쓴 칸.
@@ -108,7 +108,7 @@ function noise(x: number, y: number, seed: number): number {
 }
 
 export function floorPattern(material: FloorMaterial): FloorPattern {
-  const size = material === 'slab' ? 288 : 96
+  const size = material === 'slab' ? 288 : material === 'carpet' ? 48 : 96
   const cells = new Uint8Array(size * size)
   const set = (x: number, y: number, value: number) => {
     cells[y * size + x] = value
@@ -123,6 +123,11 @@ export function floorPattern(material: FloorMaterial): FloorPattern {
         const isLine = y % 12 === 11 || x === joint || x === (joint + 48) % 96
         const tone = hashOf(`plank:${row}:${plank}`) % 3 === 0 ? 1 : 0
         set(x, y, isLine ? 2 : noise(x >> 2, y, row) < 0.12 ? 1 - tone : tone)
+      } else if (material === 'carpet') {
+        // 마름모 격자 24 px(대각선 1 px 선) + 마름모마다 두 톤 번갈아. 48 로 이음매 없이 반복된다
+        const isLine = (x + y) % 24 === 0 || (x - y + 48) % 24 === 0
+        const tone = (Math.floor((x + y) / 24) + Math.floor((x - y + 48) / 24)) % 2
+        set(x, y, isLine ? 2 : tone)
       } else {
         // 통로 큰 판석 96 + 1 px 줄눈. 3×3 판 중 몇 장만 다른 톤, 판 안에 잔 점
         const slab = Math.floor(x / 96) + 3 * Math.floor(y / 96)

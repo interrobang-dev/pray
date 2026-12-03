@@ -54,12 +54,13 @@ export const LOUNGE_W = 10
 /** 라운지 최소 높이: 탕비 줄 + 지그재그 원탁 둘 + 소파 띠 (안의 그림은 officeFixtures.ts) */
 export const LOUNGE_MIN_H = 10
 /**
- * 안내 데스크(비서 세션 전용, Front desk): 내용(x 0) 왼쪽 여백에 고정. 폭 3 = 이름표 "Front desk" 와 정면 책상 자리(2타일)가 드는 폭,
- * 높이 5 = 이름표 줄 1 + 자리 3 + 책상 앞 1. 그 오른쪽 1타일(GAP)이 내용과의 통로다
+ * 비서실(비서 세션 전용 방, 이름판 "Assistant"): 내용(x 0) 왼쪽 여백에 고정. 폭 4 = 정면 책상 자리 2타일 + 양옆 1타일 —
+ * 그룹 방과 같은 아래 벽 문(officeRooms.ts doorOf: 양 끝 1타일 비움 + 문 2타일)이 드는 가장 좁은 폭이고, 위 벽 이름판 "Assistant" 와 벽시계도 이 폭에 든다.
+ * 높이 5 = 위 벽(이름판) 줄 1 + 자리 3 + 책상 앞(아래 벽·문) 1. 그 오른쪽 1타일(GAP)이 내용과의 통로다
  */
-const FRONT_DESK_W = 3
+const FRONT_DESK_W = 4
 const FRONT_DESK_H = 5
-/** 내용(x 0)의 왼쪽 여백 (타일) = 안내 데스크 + 통로. 그룹·섬은 x 0 미만으로 끌거나 놓을 수 없어 이 여백은 늘 빈다 (Office.tsx PAD_X) */
+/** 내용(x 0)의 왼쪽 여백 (타일) = 비서실 + 통로. 그룹·섬은 x 0 미만으로 끌거나 놓을 수 없어 이 여백은 늘 빈다 (Office.tsx PAD_X) */
 export const LEFT_MARGIN_TILES = FRONT_DESK_W + GAP
 
 export interface Point {
@@ -78,7 +79,7 @@ export type SeatDirection = 'down' | 'up' | 'right'
 /** 자리 사각형 (절대 타일). 그림은 블록 줄 단위로 그리고 이 사각형은 클릭·선택·포커스·승인 화살표·자리 카드가 쓴다 */
 export interface Seat extends Rect {
   dir: SeatDirection
-  /** Focus Zone 1인 부스 (아니고 블록 줄에도 없으면 안내 데스크 자리) */
+  /** Focus Zone 1인 부스 (아니고 블록 줄에도 없으면 비서실 자리) */
   isBooth: boolean
 }
 
@@ -140,9 +141,9 @@ export interface OfficeLayout {
   booths: Seat[]
   /** 라운지: 로비 오른쪽에 붙는 고정 공간 (세션은 앉지 않는다). 로비와 높이가 같다 */
   lounge: Rect
-  /** 안내 데스크: 내용 왼쪽 여백(음수 x)의 고정 공간. 비서가 없어도 그린다 (Focus Zone·라운지처럼 0명이어도 보이는 고정 공간) */
+  /** 비서실: 내용 왼쪽 여백(음수 x)의 고정 방. 비서가 없어도 그린다 (Focus Zone·라운지처럼 0명이어도 보이는 고정 공간) */
   frontDesk: Rect
-  /** 안내 데스크 자리 (정면 down, 구역 가로 가운데·이름표 줄 아래). 근무·휴식 비서(isAssistant)가 여기 앉는다 */
+  /** 비서실 자리 (정면 down, 방 가로 가운데·위 벽 줄 아래). 근무·휴식 비서(isAssistant)가 여기 앉는다 */
   frontDeskSeat: Seat
   /** 내용 전체(라운지까지)의 오른쪽·아래 끝 */
   right: number
@@ -284,7 +285,7 @@ export function pushRight(rects: Rect[], gap: number): number[] {
 
 export function layoutOffice(office: Office, sessions: Session[]): OfficeLayout {
   const teamIds = new Set(office.teams.map((t) => t.id))
-  // 비서는 폴더와 상관없이 늘 안내 데스크 (팀 섬·Focus Zone 에 넣지 않는다)
+  // 비서는 폴더와 상관없이 늘 비서실 (팀 섬·Focus Zone 에 넣지 않는다)
   const seated = sessions.filter((s) => attendanceOf(s) !== 'off' && (s.isAssistant || !s.teamId || teamIds.has(s.teamId)))
   const seats = new Map<string, Seat>()
   const assistant = seated.find((s) => s.isAssistant)

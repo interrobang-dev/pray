@@ -130,7 +130,7 @@ export function CommandPalette({ sessions, office, now, isHostReachable, isNarro
               {nameOf(session)}
             </span>
             <span className="search-row-meta">
-              {place} · {stateLabelOf(session)}
+              {place && `${place} · `}{stateLabelOf(session)}
             </span>
             <span className="search-row-end" title={iso ? formatDateTime(iso) : undefined}>
               {iso ? formatAgo(iso, now) : ''}

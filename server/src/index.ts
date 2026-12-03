@@ -4064,7 +4064,7 @@ async function startAssistant(): Promise<AssistantOpenResult> {
 }
 
 /**
- * 새 비서 세션을 준비한다: 새 ID·새 토큰을 hq.json assistant 에 넣고(이 순간부터 옛 비서는 비서가 아니다 — 목록 isAssistant·토큰·안내 데스크가 새 세션으로),
+ * 새 비서 세션을 준비한다: 새 ID·새 토큰을 hq.json assistant 에 넣고(이 순간부터 옛 비서는 비서가 아니다 — 목록 isAssistant·토큰·비서실이 새 세션으로),
  * 이름·역할, 폴더 신뢰. 인물은 저장하지 않는다 (비서는 늘 전용 인물 → dotLookOf).
  * **hq.json 쓰기는 호스트에 kill·spawn 을 보내기 전에 끝낸다** — 보낸 뒤에 쓰면 호스트가 같은 때 webSessions·offDuty 를 쓰며 서로 덮어쓴다 (→ office-art.md 팀원 spawn)
  */
@@ -4091,7 +4091,7 @@ type AssistantHandOverResult = { sessionId: string; previousSessionId: string } 
 
 /**
  * 비서 Hand over: 지금 비서를 끝내고(화면 종료와 같은 kill, dismissed 퇴근) 새 세션을 비서로 띄운 뒤 옛 비서 히스토리를 첫 메시지로 보낸다 (지시자 인계와 같은 handOverHistory).
- * 이름·역할은 옛 비서 것을 잇고, 인물·안내 데스크·도구는 hq.json assistant 를 따라 새 세션으로 간다. 옛 비서는 토큰이 바뀌어 도구를 못 쓰고 다시 출근도 막힌다
+ * 이름·역할은 옛 비서 것을 잇고, 인물·비서실·도구는 hq.json assistant 를 따라 새 세션으로 간다. 옛 비서는 토큰이 바뀌어 도구를 못 쓰고 다시 출근도 막힌다
  */
 async function handOverAssistant(): Promise<AssistantHandOverResult> {
   const record = readAssistant()

@@ -116,7 +116,7 @@ const TILE = 16
 const WALL_H = 40
 /**
  * 그룹·책상 원점. 바닥 격자가 x=0, y=WALL_H 부터 TILE 간격이라 둘 다 TILE 배수여야 격자선과 맞는다.
- * 왼쪽 여백은 안내 데스크 + 통로 (officeLayout.ts LEFT_MARGIN_TILES. 배치 x 가 음수인 안내 데스크가 여기 그려진다)
+ * 왼쪽 여백은 비서실 + 통로 (officeLayout.ts LEFT_MARGIN_TILES. 배치 x 가 음수인 비서실이 여기 그려진다)
  */
 const PAD_X = LEFT_MARGIN_TILES * TILE
 const PAD_Y = WALL_H + TILE
@@ -124,8 +124,6 @@ const PAD_Y = WALL_H + TILE
 const COLOR = {
   floor: 0xdcdde6,
   frame: 0xffffff,
-  partition: 0xffffff,
-  partitionShadow: 0xc9cbd6,
   text: 0x2b2f3a,
   /** 공간 라벨(그룹·Lounge) 글자: 바닥에 쓴 진회색 */
   spaceLabel: 0x4a4f5c,
@@ -268,7 +266,7 @@ interface DotSheetMeta {
 
 /**
  * 자리(96×144 도트 px) 안 배치 (office-v5-props.json meta.jkCorp.seat). 좌표는 스프라이트 왼쪽 위, order 는 그리는 순서.
- * booth = Focus Zone 부스, down = 안내 데스크(정면 책상 desk-down 하나). 메타의 seat.up·right·partition 은 책상을 자리마다 따로 그리던 때의 것이라
+ * booth = Focus Zone 부스, down = 비서실(정면 책상 desk-down 하나). 메타의 seat.up·right·partition 은 책상을 자리마다 따로 그리던 때의 것이라
  * 화면이 읽지 않는다 (섬은 block)
  */
 interface SeatLayoutMeta {
@@ -625,6 +623,15 @@ interface RoomColors {
   /** 방 바닥 (모든 방 같은 널마루) */
   room: FloorColors
   rugs: number[]
+  /** 비서실 바닥 (마름모 카펫) */
+  assistantFloor: FloorColors
+  /** Focus Zone·라운지 바닥 타일(아틀라스)에 곱하는 색 — 라이트는 원래 그림 그대로·따뜻하게, 다크는 어둡게 */
+  focusTint: number
+  loungeTint: number
+  /** 라운지 낮은 파티션: 윗면·그늘·아래 걸레받이 */
+  partition: { top: number; shade: number; base: number }
+  /** 라운지 바닥에 쓴 공간 라벨 글자 */
+  spaceLabel: number
   /** 다크 모드 (파트 글자만 모드로 가른다) */
   isDark: boolean
 }
@@ -648,6 +655,11 @@ function readRoomColors(): RoomColors {
     signText: read('office-sign-text'),
     room: [read('office-room'), read('office-room-alt'), read('office-room-line')] as FloorColors,
     rugs: Array.from({ length: RUG_COUNT }, (_, i) => read(`office-rug-${i + 1}`)),
+    assistantFloor: [read('office-assistant-floor'), read('office-assistant-floor-alt'), read('office-assistant-floor-line')] as FloorColors,
+    focusTint: read('office-focus-tint'),
+    loungeTint: read('office-lounge-tint'),
+    partition: { top: read('office-partition'), shade: read('office-partition-shade'), base: read('office-partition-base') },
+    spaceLabel: read('office-space-label'),
   }
   return { ...colors, isDark, key: `${isDark ? 'dark' : 'light'},${values.join(',')}` }
 }
@@ -814,26 +826,27 @@ function drawDotBackground(widthPx: number, heightPx: number, art: DotArt, phase
   return container
 }
 
-/** 데스크존·라운지의 낮은 흰 파티션 (위·왼쪽·오른쪽, 아래는 회색 걸레받이) + 외곽선. w·h 는 도트 px */
-function dotPartitions(w: number, h: number): Graphics {
+/** 라운지의 낮은 파티션 (위·왼쪽·오른쪽, 아래는 걸레받이) + 외곽선. 색은 --office-partition* (라이트 흰색). w·h 는 도트 px */
+function dotPartitions(w: number, h: number, colors: RoomColors): Graphics {
   const wall = PARTITION_W
+  const { top, shade, base } = colors.partition
   return (
     new Graphics()
       // 파티션 윗면(밝게)과 앞면 그늘
       .rect(0, 0, w, wall)
-      .fill(COLOR.partition)
+      .fill(top)
       .rect(0, wall, w, 3)
-      .fill(COLOR.partitionShadow)
+      .fill(shade)
       .rect(0, 0, wall, h)
-      .fill(COLOR.partition)
+      .fill(top)
       .rect(wall, wall, 3, h - wall)
-      .fill(COLOR.partitionShadow)
+      .fill(shade)
       .rect(w - wall, 0, wall, h)
-      .fill(COLOR.partition)
+      .fill(top)
       .rect(0, h - 9, w, 9)
-      .fill(0xe9eaef)
+      .fill(base)
       .rect(0, h - 9, w, 2)
-      .fill(COLOR.partitionShadow)
+      .fill(shade)
       .rect(0, 0, w, h)
       .stroke({ width: 2, color: DOT_OUTLINE, alignment: 1 })
   )
@@ -997,8 +1010,28 @@ function drawDotGroup(area: GroupArea, art: DotArt, colors: RoomColors): GroupPa
   const w = area.w * TILE * DOT_SCALE
   const h = area.h * TILE * DOT_SCALE
   const floorColors = colors.room
+
+  // 이름판: 위 벽 앞면에 건 판 (끌기 손잡이). 마우스 올림 테두리는 판 둘레 3px 밖
+  const plate = roomSign(group.name, colors)
+  const { sign, hover } = dragLabel(SPACE_LABEL.x, plate.y, plate.w, plate.h)
+  sign.addChild(plate.container)
+
+  dot.addChild(floorTiling('planks', floorColors, w, h), roomWalls(w, h, doorOf(group.id, area.w), floorColors[2], colors))
+  // 구석 화분: 이름판과 겹치면(좁은 그룹·긴 이름) 두지 않는다. 소품·뒤집기는 그룹 ID 해시
+  for (const item of groupFixtures(area, sign.x + plate.w)) dot.addChild(sidePropSprite(art, roomPlantOf(group.id), item.x, item.y))
+  dot.addChild(sign)
+
+  container.eventMode = 'static'
+  container.cursor = 'grab'
+  return { container, sign, hover }
+}
+
+/**
+ * 방 벽 (도트 px, 방 왼쪽 위 기준. 그룹 방·비서실): 위(뒤) 벽 — 윗면 + 앞면 + 바닥 이음선 색(floorLine) 허리 띠 — 과
+ * 왼쪽·오른쪽·아래(앞) 벽(위에서 본 두께), 아래 벽의 문(door, 타일. null 이면 문 없음) + 바깥 외곽선
+ */
+function roomWalls(w: number, h: number, door: { x: number; w: number } | null, floorLine: number, colors: RoomColors): Graphics {
   const wallLine = mixColor(colors.wall, DOT_OUTLINE, 0.45)
-  const door = doorOf(group.id, area.w)
   const doorX = door ? door.x * DOT_TILE : 0
   const doorW = door ? door.w * DOT_TILE : 0
   const { capH, faceBottom, side, front } = ROOM_WALL
@@ -1011,7 +1044,7 @@ function drawDotGroup(area: GroupArea, art: DotArt, colors: RoomColors): GroupPa
     .rect(0, capH, w, faceBottom - capH)
     .fill(colors.wall)
     .rect(0, faceBottom - ROOM_WALL_RAIL.fromBottom, w, ROOM_WALL_RAIL.h)
-    .fill(floorColors[2])
+    .fill(floorLine)
     .rect(0, faceBottom - 2, w, 2)
     .fill(wallLine)
     .rect(side, faceBottom, w - 2 * side, 4)
@@ -1035,7 +1068,7 @@ function drawDotGroup(area: GroupArea, art: DotArt, colors: RoomColors): GroupPa
   if (door) {
     walls
       .rect(doorX, frontY + front - 4, doorW, 4)
-      .fill(floorColors[2])
+      .fill(floorLine)
       .rect(doorX - 4, frontY - 4, 4, front + 4)
       .fill(wallLine)
       .rect(doorX + doorW, frontY - 4, 4, front + 4)
@@ -1046,25 +1079,22 @@ function drawDotGroup(area: GroupArea, art: DotArt, colors: RoomColors): GroupPa
   for (const [x0, x1] of segments) if (x1 > x0) walls.rect(x0, h - 2, x1 - x0, 2)
   walls.fill(DOT_OUTLINE)
 
-  // 이름판: 위 벽 앞면에 건 판 (끌기 손잡이). 마우스 올림 테두리는 판 둘레 3px 밖
-  const name = dotLabelText(group.name, DOT_FONT.space, colors.signText, 'bold', 1)
-  const signW = Math.ceil(name.width) + 2 * ROOM_SIGN_PAD.x
-  const signH = Math.ceil(name.height) + 2 * ROOM_SIGN_PAD.y
-  const signY = Math.max(capH + 1, Math.round((capH + faceBottom - ROOM_WALL_RAIL.fromBottom - signH) / 2))
-  const { sign, hover } = dragLabel(SPACE_LABEL.x, signY, signW, signH)
-  const plate = dotRoundRect(new Graphics(), 0, 0, signW, signH, wallLine, { color: colors.sign, alpha: 1 })
-  plate.eventMode = 'none'
+  return walls
+}
+
+/** 위 벽 앞면에 건 이름판 (판 왼쪽 위 기준. 그룹 방은 끌기 손잡이 안에 넣는다): 판 + 굵은 글자. y = 방 위 끝에서 판 위 끝 */
+function roomSign(title: string, colors: RoomColors): { container: Container; w: number; h: number; y: number } {
+  const { capH, faceBottom } = ROOM_WALL
+  const name = dotLabelText(title, DOT_FONT.space, colors.signText, 'bold', 1)
+  const w = Math.ceil(name.width) + 2 * ROOM_SIGN_PAD.x
+  const h = Math.ceil(name.height) + 2 * ROOM_SIGN_PAD.y
+  const y = Math.max(capH + 1, Math.round((capH + faceBottom - ROOM_WALL_RAIL.fromBottom - h) / 2))
+  const container = new Container()
+  container.eventMode = 'none'
+  const plate = dotRoundRect(new Graphics(), 0, 0, w, h, mixColor(colors.wall, DOT_OUTLINE, 0.45), { color: colors.sign, alpha: 1 })
   name.position.set(ROOM_SIGN_PAD.x, ROOM_SIGN_PAD.y)
-  sign.addChild(plate, name)
-
-  dot.addChild(floorTiling('planks', floorColors, w, h), walls)
-  // 구석 화분: 이름판과 겹치면(좁은 그룹·긴 이름) 두지 않는다. 소품·뒤집기는 그룹 ID 해시
-  for (const item of groupFixtures(area, sign.x + signW)) dot.addChild(sidePropSprite(art, roomPlantOf(group.id), item.x, item.y))
-  dot.addChild(sign)
-
-  container.eventMode = 'static'
-  container.cursor = 'grab'
-  return { container, sign, hover }
+  container.addChild(plate, name)
+  return { container, w, h, y }
 }
 
 /**
@@ -1188,15 +1218,18 @@ function drawDotIsland(island: Island, memberCount: number, onEdit: () => void, 
  * 도트 Focus Zone(집중공간): 남색 카펫 + 테두리, 빈 부스(화면 꺼짐 + 빈 의자. 앉은 자리는 drawBoothSeat 가 부스째 그린다) + 화분·이름표.
  * 부스 자리는 officeLayout.ts 의 layout.booths, occupied = 앉은 부스의 "x,y" (절대 타일)
  */
-function drawDotZone(zone: Rect, booths: Seat[], art: DotArt, occupied: Set<string>): Container {
+function drawDotZone(zone: Rect, booths: Seat[], art: DotArt, occupied: Set<string>, colors: RoomColors): Container {
   const container = new Container()
   container.position.set(PAD_X + zone.x * TILE, PAD_Y + zone.y * TILE)
   const dot = dotLayer()
   container.addChild(dot)
   const width = zone.w * DOT_TILE
   const height = zone.h * DOT_TILE
+  // 남색 카펫 타일에 --office-focus-tint 를 곱한다 (라이트는 흰색 = 원래 그림, 다크는 한 단 어둡게)
+  const floor = dotTiling(art, 'focus-navy', width, height)
+  floor.tint = colors.focusTint
   dot.addChild(
-    dotTiling(art, 'focus-navy', width, height),
+    floor,
     new Graphics()
       .rect(0, 0, width, height)
       .stroke({ width: 4, color: COLOR.navyDark, alignment: 1 })
@@ -1220,31 +1253,41 @@ function drawDotZone(zone: Rect, booths: Seat[], art: DotArt, occupied: Set<stri
   return container
 }
 
+/** 비서실 이름판 글자 (화면 문구) */
+const ASSISTANT_ROOM_TITLE = 'Assistant'
+/** 비서실 소품 (도트 px, 아래 가운데): 위 벽 앞면 오른쪽 벽시계(앞면 아래 끝에서 올린 높이)·아래 왼쪽 구석 작은 화분(문 왼쪽, 아래 벽 안쪽) */
+const ASSISTANT_ROOM_PROPS = { clockFromRight: 29, clockBottom: 38, plantX: 30, plantFromBottom: 14 }
+
 /**
- * 도트 안내 데스크 (비서 전용 고정 공간, 내용 왼쪽 여백. 끌 수 없다): 데스크존과 같은 카펫·낮은 흰 파티션 + 왼쪽 위 "Front desk" 이름표.
+ * 도트 비서실 (비서 전용 고정 방, 내용 왼쪽 여백. 끌 수 없고 이름을 바꿀 수 없다): 그룹 방과 같은 꼴 — 마름모 카펫 바닥(--office-assistant-floor*) +
+ * 위 벽(앞면에 이름판 "Assistant"·벽시계) + 왼쪽·오른쪽·아래 벽과 아래 벽 가운데 문 + 아래 왼쪽 구석 작은 화분.
  * 비서가 자리에 없으면(비서 없음·퇴근) 빈 책상(빈 의자)을 여기서 그리고, 앉은 자리는 drawFrontDeskSeat 가 책상째 그린다
  */
-function drawDotFrontDesk(zone: Rect, seat: Seat, art: DotArt, isOccupied: boolean): Container {
+function drawDotFrontDesk(zone: Rect, seat: Seat, art: DotArt, isOccupied: boolean, colors: RoomColors): Container {
   const container = new Container()
   container.position.set(PAD_X + zone.x * TILE, PAD_Y + zone.y * TILE)
   const dot = dotLayer()
   container.addChild(dot)
   const w = zone.w * DOT_TILE
   const h = zone.h * DOT_TILE
-  dot.addChild(dotTiling(art, 'desk-carpet', w, h), dotPartitions(w, h))
+  const { side, front } = ROOM_WALL
+  const { clockFromRight, clockBottom, plantX, plantFromBottom } = ASSISTANT_ROOM_PROPS
+  // 문은 그룹 방과 같은 규칙 (폭 4 라 늘 가운데 2타일)
+  dot.addChild(floorTiling('carpet', colors.assistantFloor, w, h), roomWalls(w, h, doorOf('assistant', zone.w), colors.assistantFloor[2], colors))
+  dot.addChild(
+    fixtureSprite(art, { sheet: 'props', prop: 'wall-clock', x: w - side - clockFromRight, y: clockBottom }),
+    fixtureSprite(art, { sheet: 'env', prop: 'plant-small', x: plantX, y: h - front - plantFromBottom }),
+  )
   if (!isOccupied) {
     const desk = drawFrontDeskArt(art, null)
     desk.position.set((seat.x - zone.x) * DOT_TILE, (seat.y - zone.y) * DOT_TILE)
     dot.addChild(desk)
   }
-  const name = spaceLabelText('Front desk', COLOR.spaceLabel)
-  name.position.set(SPACE_LABEL.x, SPACE_LABEL.y)
-  dot.addChild(name)
+  const sign = roomSign(ASSISTANT_ROOM_TITLE, colors)
+  sign.container.position.set(SPACE_LABEL.x, sign.y)
+  dot.addChild(sign.container)
   return container
 }
-
-/** 라운지 바닥 = 통로 타일에 따뜻한 색을 곱한 것 (통로·데스크존과 구분) */
-const LOUNGE_FLOOR_TINT = 0xfaf0e2
 
 /**
  * v5-props 텍스처(textureKey) 안 frame 조각. 조합마다 한 번 만들어 art.fronts 에 둔다 —
@@ -1267,7 +1310,7 @@ function frontTexture(art: DotArt, prop: string, frame: Rect): Texture {
 }
 
 /**
- * 도트 라운지 (Focus Zone 오른쪽 고정 공간. 끌 수 없다): 따뜻한 바닥 + 데스크존과 같은 낮은 흰 파티션 +
+ * 도트 라운지 (Focus Zone 오른쪽 고정 공간. 끌 수 없다): 따뜻한 바닥(통로 타일 × --office-lounge-tint) + 낮은 파티션(--office-partition*) +
  * 고정 꾸미기(탕비 줄·원탁·소파 띠, officeFixtures.ts 의 loungeFixtures. 아래 끝 y 순) + 왼쪽 위 이름표 (탕비 줄은 그 오른쪽부터).
  * 차례가 끝난 지 30분 넘은 사람(배치는 lounge.ts 의 planLounge)은 소품마다 "소품 → 앉은 사람(자리 y 순), 사람마다 바로 그 자리의 front" 로 그리고,
  * 못 앉은 사람은 이름표 아래 "+N". 선택 테두리는 책상과 같은 초록 사각형. 클릭·마우스 올림은 부르는 쪽이 얹는다
@@ -1279,6 +1322,7 @@ function drawDotLounge(
   plan: LoungePlan,
   looks: Map<string, DotLook>,
   selectedId: string | null,
+  colors: RoomColors,
 ): { container: Container; animations: AnimatedSprite[]; plate: Rect | null } {
   const container = new Container()
   container.position.set(PAD_X + lounge.x * TILE, PAD_Y + lounge.y * TILE)
@@ -1287,8 +1331,8 @@ function drawDotLounge(
   const w = lounge.w * DOT_TILE
   const h = lounge.h * DOT_TILE
   const floor = dotTiling(art, 'corridor', w, h)
-  floor.tint = LOUNGE_FLOOR_TINT
-  dot.addChild(floor, dotPartitions(w, h))
+  floor.tint = colors.loungeTint
+  dot.addChild(floor, dotPartitions(w, h, colors))
   const animations: AnimatedSprite[] = []
   fixtures.forEach((item, index) => {
     dot.addChild(fixtureSprite(art, item))
@@ -1303,7 +1347,7 @@ function drawDotLounge(
     }
   })
   // 그룹 라벨과 같은 자리·모양
-  const name = spaceLabelText('Lounge', COLOR.spaceLabel)
+  const name = spaceLabelText('Lounge', colors.spaceLabel)
   name.position.set(SPACE_LABEL.x, SPACE_LABEL.y)
   dot.addChild(name)
   const plate = plan.more ? drawMorePlate(dot, plan.more.count, () => plan.more!) : null
@@ -1523,7 +1567,7 @@ function drawBoothArt(art: DotArt, person: AnimatedSprite | null, isOn: boolean,
 }
 
 /**
- * 안내 데스크 그림 (도트 px, 자리 왼쪽 위 기준): office-v5-props 메타 seat.down 의 순서대로 의자 → 사람(정면) → 책상(desk-down, 모니터 뒷면).
+ * 비서실 그림 (도트 px, 자리 왼쪽 위 기준): office-v5-props 메타 seat.down 의 순서대로 의자 → 사람(정면) → 책상(desk-down, 모니터 뒷면).
  * person 이 null 이면 빈 의자만 (down 은 emptyChair 가 없어 의자 자리 그대로 — 책상 뒤라 밀어 넣을 필요가 없다)
  */
 function drawFrontDeskArt(art: DotArt, person: AnimatedSprite | null): Container {
@@ -1539,7 +1583,7 @@ function drawFrontDeskArt(art: DotArt, person: AnimatedSprite | null): Container
   return container
 }
 
-/** 안내 데스크에 앉은 비서 (휴식·라운지에 갔으면 빈 의자). 클릭은 자리 사각형(hit), 아이콘은 자리 위 층 */
+/** 비서실에 앉은 비서 (휴식·라운지에 갔으면 빈 의자). 클릭은 자리 사각형(hit), 아이콘은 자리 위 층 */
 function drawFrontDeskSeat(session: Session, seat: Seat, art: DotArt, now: number): { container: Container; animation: AnimatedSprite | null } {
   const container = new Container()
   container.position.set(PAD_X + seat.x * TILE, PAD_Y + seat.y * TILE)
@@ -1618,7 +1662,7 @@ function drawSeatOverlay(session: Session, place: OverlayPlace, isSelected: bool
 function overlayPlaceOf(seat: Seat, row: BlockRow | null, art: DotArt): OverlayPlace {
   const seatOrigin = { x: PAD_X + seat.x * TILE, y: PAD_Y + seat.y * TILE }
   if (!row) {
-    // 부스 또는 안내 데스크
+    // 부스 또는 비서실
     const icon = (seat.isBooth ? art.propsMeta.seat.booth : art.propsMeta.seat.down).icon
     return { origin: seatOrigin, icon, rect: { x: 0, y: 0, w: seat.w * TILE, h: seat.h * TILE } }
   }
@@ -2448,7 +2492,7 @@ export function Office(props: Props) {
          * 사람 = 클릭(5px 미만)은 세션 선택, 마우스 올림은 자리 카드. "+N" = 마우스 올림은 못 앉은 사람 이름 카드, 클릭은 아무것도 안 한다. 그 이상 끌면 맵 이동.
          * 자리가 있는 세션(layout.seated)만 간다. 배치(앉아 보이는 세션은 figures)를 돌려준다
          */
-        const drawLounge = (layout: OfficeLayout, now: number, selectedId: string | null, moreCards: Map<string, HoveredCard>): LoungePlan => {
+        const drawLounge = (layout: OfficeLayout, now: number, selectedId: string | null, moreCards: Map<string, HoveredCard>, colors: RoomColors): LoungePlan => {
           const looks = new Map<string, DotLook>()
           const people: LoungePerson[] = []
           for (const session of layout.seated) {
@@ -2463,7 +2507,7 @@ export function Office(props: Props) {
           const { lounge } = layout
           const fixtures = loungeFixtures(lounge, art.propSizes)
           const plan = planLounge(loungeMetaOf(art), fixtures, art.propSizes, people)
-          const drawn = drawDotLounge(lounge, art, fixtures, plan, looks, selectedId)
+          const drawn = drawDotLounge(lounge, art, fixtures, plan, looks, selectedId, colors)
           world.addChild(drawn.container)
           for (const animation of drawn.animations) animations.add(animation)
           /** 라운지의 도트 px 사각형 → 자리 사각형과 같은 타일 좌표 */
@@ -2625,9 +2669,9 @@ export function Office(props: Props) {
               return seat ? [`${seat.x},${seat.y}`] : []
             }),
           )
-          world.addChild(drawDotZone(layout.lobby, layout.booths, art, occupied))
-          world.addChild(drawDotFrontDesk(layout.frontDesk, layout.frontDeskSeat, art, layout.seated.some((s) => s.isAssistant)))
-          const loungePlan = drawLounge(layout, now, selectedId, moreCards)
+          world.addChild(drawDotZone(layout.lobby, layout.booths, art, occupied, roomColors))
+          world.addChild(drawDotFrontDesk(layout.frontDesk, layout.frontDeskSeat, art, layout.seated.some((s) => s.isAssistant), roomColors))
+          const loungePlan = drawLounge(layout, now, selectedId, moreCards, roomColors)
           for (const island of layout.islands) {
             const { team } = island
             const onEdit = () => {

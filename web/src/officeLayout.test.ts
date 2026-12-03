@@ -448,19 +448,19 @@ describe('Focus Zone 부스', () => {
   })
 })
 
-describe('안내 데스크 (비서)', () => {
+describe('비서실 (비서)', () => {
   const assistant = (attendance: 'present' | 'break' | 'off', teamId: string | null = null) =>
     ({ id: 'PRAY', teamId, attendance, isAssistant: true }) as Session
 
   it('내용 왼쪽 여백(음수 x)의 고정 공간이고 그룹·섬·Focus Zone 과 겹치지 않는다', () => {
     const layout = layoutOffice(office(), small)
-    expect(layout.frontDesk).toEqual({ x: -LEFT_MARGIN_TILES, y: 0, w: 3, h: 5 })
+    expect(layout.frontDesk).toEqual({ x: -LEFT_MARGIN_TILES, y: 0, w: 4, h: 5 })
     expect(layout.frontDesk.x + layout.frontDesk.w + 1).toBe(0)
     for (const rect of [...layout.groupAreas, ...layout.islands, layout.lobby, layout.lounge]) expect(isApart(layout.frontDesk, rect, 1)).toBe(true)
-    expect(layout.frontDeskSeat).toEqual({ x: -3.5, y: 1, w: 2, h: 3, dir: 'down', isBooth: false })
+    expect(layout.frontDeskSeat).toEqual({ x: -4, y: 1, w: 2, h: 3, dir: 'down', isBooth: false })
   })
 
-  it('근무·휴식 비서는 안내 데스크에 앉고 Focus Zone 부스를 차지하지 않는다', () => {
+  it('근무·휴식 비서는 비서실에 앉고 Focus Zone 부스를 차지하지 않는다', () => {
     const lobby = [{ id: 'L0', teamId: null, attendance: 'present' } as Session]
     for (const attendance of ['present', 'break'] as const) {
       const layout = layoutOffice({ groups: [], teams: [] }, [assistant(attendance), ...lobby])
@@ -470,7 +470,7 @@ describe('안내 데스크 (비서)', () => {
     }
   })
 
-  it('퇴근한 비서는 자리가 없다 (빈 안내 데스크). 같은 폴더 팀이 있어도 섬에 넣지 않는다', () => {
+  it('퇴근한 비서는 자리가 없다 (빈 비서실). 같은 폴더 팀이 있어도 섬에 넣지 않는다', () => {
     expect(layoutOffice({ groups: [], teams: [] }, [assistant('off')]).seats.has('PRAY')).toBe(false)
     const layout = layoutOffice(office(), [assistant('present', 'A'), ...small])
     expect(layout.seats.get('PRAY')).toEqual(layout.frontDeskSeat)

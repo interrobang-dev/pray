@@ -73,7 +73,8 @@
   /* 사무실 통로 바닥 (캔버스가 그리기 전 바탕이자 캔버스 통로 판석 바탕). 캔버스 색과 같아야 해서 팔레트와 관계없이 모드 값 그대로 */
   --floor: #e4e2dc;
   /* 사무실 방 구조 (Office.tsx 가 그릴 때 읽는다, 규칙은 officeRooms.ts): 통로 판석 결·줄눈, 방 벽 앞면·윗면, 벽 이름판·글자,
-     방 바닥 널마루(바탕·다른 결·이음선, 모든 방 같다), 팀 깔개 5색. 다크는 아래 블록. 팔레트는 바꾸지 않는다 (--floor 와 같다) */
+     방 바닥 널마루(바탕·다른 결·이음선, 모든 방 같다), 팀 깔개 5색,
+     비서실 카펫(바탕·다른 톤·선), Focus Zone·라운지 바닥 타일에 곱하는 색, 라운지 파티션(윗면·그늘·걸레받이), 라운지 바닥 글자. 다크는 아래 블록. 팔레트는 바꾸지 않는다 (--floor 와 같다) */
   --office-floor-alt: #dbd8d0;
   --office-floor-line: #cdc9bf;
   --office-wall: #d6d3ca;
@@ -88,6 +89,15 @@
   --office-rug-3: #bacdab;
   --office-rug-4: #a9cfc9;
   --office-rug-5: #c5b9da;
+  --office-assistant-floor: #b48a8c;
+  --office-assistant-floor-alt: #ab8184;
+  --office-assistant-floor-line: #92696c;
+  --office-focus-tint: #ffffff;
+  --office-lounge-tint: #faf0e2;
+  --office-partition: #ffffff;
+  --office-partition-shade: #c9cbd6;
+  --office-partition-base: #e9eaef;
+  --office-space-label: #4a4f5c;
   /* 대화 마크다운 기본 글자 색: 제목·인라인 코드·숫자·파일 경로 (.chat-scope, .markdown .num·.path). 설정 창 Chat 탭 Colors 가 --chat-* 로 덮는다 */
   --md-heading: #6a51a5;
   --md-code: #9e486a;
@@ -240,6 +250,15 @@
   --office-rug-3: #485a3f;
   --office-rug-4: #3c5b58;
   --office-rug-5: #52496a;
+  --office-assistant-floor: #5b3d42;
+  --office-assistant-floor-alt: #54383d;
+  --office-assistant-floor-line: #422c30;
+  --office-focus-tint: #a7aec4;
+  --office-lounge-tint: #6e6458;
+  --office-partition: #5a606d;
+  --office-partition-shade: #3b404b;
+  --office-partition-base: #474c58;
+  --office-space-label: #d6d9e0;
 }
 html,
 body,

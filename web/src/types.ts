@@ -448,9 +448,9 @@ export function attendanceOf(session: Pick<Session, 'attendance' | 'isAlive'>): 
   return session.attendance ?? (session.isAlive ? 'present' : 'off')
 }
 
-/** 세션 자리 글자 (Needs you·커맨드 팔레트·첫 화면 Recent): 비서는 Front desk, 팀이 있으면 팀 이름, 없으면 Focus Zone */
-export function placeOf(session: Pick<Session, 'teamId' | 'isAssistant'>, teamNames: Map<string, string>): string {
-  if (session.isAssistant) return 'Front desk'
+/** 세션 자리 글자 (Needs you·커맨드 팔레트·첫 화면 Recent): 팀이 있으면 팀 이름, 없으면 Focus Zone. 비서는 null — 역할 칩 "Assistant" 와 비서실 이름이 같아 한 줄에 두 번 보여서 자리 글자를 뺀다 */
+export function placeOf(session: Pick<Session, 'teamId' | 'isAssistant'>, teamNames: Map<string, string>): string | null {
+  if (session.isAssistant) return null
   return (session.teamId ? teamNames.get(session.teamId) : undefined) ?? 'Focus Zone'
 }
 

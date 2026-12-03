@@ -2148,7 +2148,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   const orphanTeams = office.teams.filter((t) => !office.groups.some((g) => g.id === t.groupId))
   /** 팀·로비에는 근무·휴식 세션. 휴식은 호스트가 다시 띄우면 저절로 돌아오므로 자리를 지킨다. 비서는 로비가 아니라 맨 위 Assistant 구역 */
   const lobbySessions = snapshot.sessions.filter((s) => !s.teamId && !s.isAssistant && attendanceOf(s) !== 'off')
-  /** 맨 위 Assistant 구역: 근무·휴식 비서 (사무실 안내 데스크와 같다). 퇴근한 비서는 다른 세션처럼 Off Duty */
+  /** 맨 위 Assistant 구역: 근무·휴식 비서 (사무실 비서실과 같다). 퇴근한 비서는 다른 세션처럼 Off Duty */
   const assistantSessions = snapshot.sessions.filter((s) => s.isAssistant && attendanceOf(s) !== 'off')
   /** 퇴근 세션은 맨 아래 "Off Duty" 에 모은다. 서버가 준 순서 그대로 */
   const offDutySessions = snapshot.sessions.filter((s) => attendanceOf(s) === 'off')

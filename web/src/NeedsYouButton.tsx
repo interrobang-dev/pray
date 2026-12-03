@@ -53,7 +53,7 @@ export function NeedsYouView({ sessions, teams, now, renderAvatar, onSelect }: V
               {iso ? formatAgo(iso, now) : ''}
             </span>
             <span className="needs-you-meta">
-              {place} · {statusLabel[session.status]}
+              {place && `${place} · `}{statusLabel[session.status]}
             </span>
           </button>
         )

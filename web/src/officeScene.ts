@@ -12,12 +12,12 @@ export function sessionSceneOf(session: Session, now: number): unknown[] {
   const character = session.character ? [session.character.id, session.character.hair, session.character.top] : null
   return [
     session.id,
-    // 배치(팀 섬·파트·Focus Zone·안내 데스크)·명패(팀장 금·파트장 은·외부 회색)·외부 책상 소품·인물이 없을 때의 기본 인물
+    // 배치(팀 섬·파트·Focus Zone·비서실)·명패(팀장 금·파트장 은·외부 회색)·외부 책상 소품·인물이 없을 때의 기본 인물
     session.teamId,
     session.partId,
     session.role,
     session.kind,
-    // 비서는 안내 데스크에 앉는다
+    // 비서는 비서실에 앉는다
     session.isAssistant ?? false,
     // 인물 그림·상태 아이콘·모니터·승인 대기 화살표
     session.status,

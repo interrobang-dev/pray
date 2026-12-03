@@ -93,7 +93,7 @@ export function HomePanel({ sessions, teams, now, isHostReachable, renderAvatar,
                       {nameOf(session)}
                     </span>
                     <span className="home-row-meta">
-                      {place} · {stateLabelOf(session)}
+                      {place && `${place} · `}{stateLabelOf(session)}
                     </span>
                     <span className="home-row-time" title={iso ? formatDateTime(iso) : undefined}>
                       {iso ? formatAgo(iso, now) : ''}

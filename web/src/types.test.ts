@@ -3,7 +3,7 @@ import { formatAgo, offDutyLabel, placeOf } from './types'
 
 describe('placeOf', () => {
   const teamNames = new Map([['t1', 'Pray']])
-  it('비서는 Front desk', () => expect(placeOf({ teamId: null, isAssistant: true }, teamNames)).toBe('Front desk'))
+  it('비서는 자리 글자 없음', () => expect(placeOf({ teamId: null, isAssistant: true }, teamNames)).toBeNull())
   it('팀이 있으면 팀 이름', () => expect(placeOf({ teamId: 't1' }, teamNames)).toBe('Pray'))
   it('팀이 없으면 Focus Zone', () => expect(placeOf({ teamId: null }, teamNames)).toBe('Focus Zone'))
 })

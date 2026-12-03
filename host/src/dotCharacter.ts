@@ -17,7 +17,7 @@ export const TOP_COLORS = ['#f2f2f0', '#2f2f34', '#2e3a66', '#4a7ad2', '#9cc8f0'
  * — .claude/rules/assistant.md "Pray 인물 그림 (전용 아틀라스)"
  */
 export const ASSISTANT_CHARACTER = 'pray'
-/** 인물 목록에 'pray' 가 없을 때 비서를 그릴 기존 인물 (정장 차림이라 안내 데스크에 맞고, 세 방향·마스크·머리 아틀라스가 다 있다) */
+/** 인물 목록에 'pray' 가 없을 때 비서를 그릴 기존 인물 (정장 차림이라 비서실에 맞고, 세 방향·마스크·머리 아틀라스가 다 있다) */
 export const ASSISTANT_FALLBACK_CHARACTER = 'lead-suit'
 /**
  * 비서 전용 인물 판의 정면 이름 (뒷모습·옆모습은 office-pray-up·-right, 마스크·머리는 office-v5 와 같은 꼴의 -recolor·-head).
