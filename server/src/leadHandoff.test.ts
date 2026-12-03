@@ -134,6 +134,16 @@ describe('handoffMessage', () => {
     expect(handoffMessage('lead', 'Pray', 'BODY')).toBe("아래는 이전 팀장(Pray) 세션의 요약이다. 숙지하고, 이어받았다는 것을 존댓말 한 문장으로 짧게 답하라 (예: \"Pray 팀장 작업을 이어받았습니다. 다음 지시 주세요.\")\n\nBODY")
     expect(handoffMessage('part-lead', 'Mina', 'B').startsWith('아래는 이전 파트장(Mina)')).toBe(true)
   })
+
+  it('names the previous assistant and voids the confirmation it was waiting for', () => {
+    const message = handoffMessage('assistant', 'Pray', 'BODY')
+    expect(message.startsWith('아래는 이전 비서(Pray) 세션의 요약이다.')).toBe(true)
+    expect(message).toContain('assistant_prepare_send 부터 다시')
+    expect(message.endsWith('\n\nBODY')).toBe(true)
+    // 다음 비서 인계에서는 앞선 인계 글이 요약이 된다
+    const source = collect([human(message), reply('이어받았습니다'), human('task'), reply('ok')])
+    expect(source.summary).toBe(message)
+  })
 })
 
 describe('projectSlug', () => {

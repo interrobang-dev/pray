@@ -1240,8 +1240,10 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
     // 바뀐 것만 보낸다: id null(그대로 Auto) 은 지금이 직접 고른 인물일 때만 { id: null }(서버가 새로 배정), Auto 카드로 뽑은 후보는 isAuto 로
     const current = renameTarget.character ?? null
     const isSameLook = current !== null && renameCharacter.id === current.id && renameCharacter.hair === current.hair && renameCharacter.top === current.top
-    const isCharacterChanged =
-      renameCharacter.id === null
+    // 비서는 늘 전용 인물이라 보내지 않는다 (서버도 409)
+    const isCharacterChanged = renameTarget.isAssistant
+      ? false
+      : renameCharacter.id === null
         ? current !== null && !current.isAuto
         : !isSameLook || Boolean(renameCharacter.isAuto) !== Boolean(current?.isAuto)
     if (isCharacterChanged) {
@@ -1254,6 +1256,26 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
     }
     setRenameTarget(null)
   }
+
+  /** 이름 바꾸기 창의 Role·Name 칸 (인물 고르기 카드 안, 비서는 카드 없이) */
+  const renameFields = renameTarget && (
+    <div className="field-row">
+      <label className="field role">
+        <span>Role</span>
+        <input name="position" defaultValue={positionOf(renameTarget) ?? ''} placeholder="e.g. FE" />
+      </label>
+      <label className="field">
+        <span>Name</span>
+        <input
+          name="name"
+          value={renameName}
+          onChange={(event) => setRenameName(event.target.value)}
+          placeholder="Empty = back to the auto title"
+          autoFocus
+        />
+      </label>
+    </div>
+  )
 
   /** 이름 바꾸기 창의 지금 이름 성별: Auto 가 준 이름 그대로면 그 성별, 원래 이름 그대로면 세션 성별, 직접 고쳤으면 없음 */
   function renameGenderOf(session: Session): 'male' | 'female' | null {
@@ -1434,6 +1456,27 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
 
   async function endSession(sessionId: string) {
     if (await confirmDialog('End this session?', { confirmLabel: 'End', isDanger: true })) void fetch(`/api/sessions/${sessionId}`, { method: 'DELETE' })
+  }
+
+  /** 비서 Hand over: 새 세션이 이 비서의 히스토리를 받아 비서가 되고 이 세션은 끝난다 (→ assistant.md). 이 비서를 보고 있었으면 새 비서로 옮긴다 */
+  async function handOverAssistant(session: Session) {
+    const isConfirmed = await confirmDialog("A new session takes over as the assistant with this one's history. This session ends.", {
+      title: 'Hand over the assistant?',
+      confirmLabel: 'Hand over',
+    })
+    if (!isConfirmed) return
+    const wasSelected = selectedId === session.id
+    try {
+      const response = await postJson('/api/assistant/hand-over', 'POST', {})
+      const body = (await response.json().catch(() => ({}))) as { sessionId?: string; message?: string }
+      if (!response.ok || !body.sessionId) {
+        void alertDialog(`Couldn't hand over: ${body.message ?? `HTTP ${response.status}`}`)
+        return
+      }
+      if (wasSelected) selectSession(body.sessionId, false)
+    } catch {
+      void alertDialog("Couldn't hand over: Network error")
+    }
   }
 
   /** 목록 ⋯ 메뉴의 Clock in. 받아들여지면 패널 퇴근 막대와 같이 근무로 바뀔 때까지 "Clocking in…" 으로 막는다 */
@@ -1922,6 +1965,8 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
             : { label: 'Model & effort…', onClick: () => setModelModalSessionId(session.id) }
         case 'rest':
           return restMenuItems(session)
+        case 'hand-over':
+          return { label: 'Hand over…', onClick: () => void handOverAssistant(session) }
         case 'end':
           return { label: 'End session', onClick: () => void endSession(session.id) }
         case 'clock-in': {
@@ -2092,7 +2137,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   /** 오른쪽 패널(세션)이 열려 있는지 */
   const hasPanel = selected !== null
   /** 사이드바 헤더 버튼: 브라우저는 헤더 줄, 트레이 창은 제목 띠에 그린다 */
-  /** 비서 세션 ID. 없거나 퇴근했으면 서버가 띄운다 (비서 규칙은 서버 assistant.ts). 실패면 화면 문구를 던진다 */
+  /** Live 가 쓰는 비서 세션 ID. 없거나 퇴근했으면 서버가 띄운다 (비서는 서버가 늘 띄워 두는 고정 직원 → assistant.md). 실패면 화면 문구를 던진다 */
   async function ensureAssistant(): Promise<string> {
     const assistant = snapshot.sessions.find((s) => s.isAssistant && attendanceOf(s) !== 'off')
     if (assistant) return assistant.id
@@ -2107,20 +2152,8 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
     return body.sessionId
   }
 
-  /** 비서 세션을 연다 (헤더 Assistant 버튼) */
-  async function openAssistant() {
-    try {
-      selectSession(await ensureAssistant(), false)
-    } catch (error) {
-      void alertDialog((error as Error).message)
-    }
-  }
-
   const headerButtons = (
     <>
-      <button className="icon" onClick={() => void openAssistant()} title="Assistant" aria-label="Assistant">
-        <AssistantIcon />
-      </button>
       <LiveButton live={assistantLive} />
       <button className="icon" onClick={() => setIsAppearanceOpen(true)} title="Settings" aria-label="Settings">
         <AppearanceIcon />
@@ -2381,37 +2414,28 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
             title="Rename session"
             subtitle={renameTarget.title ?? renameTarget.id}
             onClose={() => setRenameTarget(null)}
-            className="character-modal"
+            className={renameTarget.isAssistant ? undefined : 'character-modal'}
           >
             <form className="create" onSubmit={renameSession}>
-              {/* 프로필 카드는 역할과 상관없이 모든 세션 (팀장·파트장·팀원·외부). 이름은 팀 세션만 Auto 가 바꾼다 */}
-              <CharacterPicker
-                currentAutoLook={(characters) => dotLookOf(renameTarget, characters)}
-                value={renameCharacter}
-                onChange={setRenameCharacter}
-                onAuto={() => void pressAuto('rename')}
-                isAutoBusy={isAutoBusy}
-                autoHint={renameTarget.teamId ? 'Pick a name and a character for me' : 'Pick a character for me'}
-                pulse={autoPulse}
-                fields={
-                  <div className="field-row">
-                    <label className="field role">
-                      <span>Role</span>
-                      <input name="position" defaultValue={positionOf(renameTarget) ?? ''} placeholder="e.g. FE" />
-                    </label>
-                    <label className="field">
-                      <span>Name</span>
-                      <input
-                        name="name"
-                        value={renameName}
-                        onChange={(event) => setRenameName(event.target.value)}
-                        placeholder="Empty = back to the auto title"
-                        autoFocus
-                      />
-                    </label>
-                  </div>
-                }
-              />
+              {renameTarget.isAssistant ? (
+                // 비서는 늘 전용 인물이라 인물 고르기·색 바꾸기가 없다 (→ assistant.md)
+                <>
+                  {renameFields}
+                  <p className="form-hint">The assistant always looks the same, so its character can't be changed.</p>
+                </>
+              ) : (
+                // 프로필 카드는 역할과 상관없이 모든 세션 (팀장·파트장·팀원·외부). 이름은 팀 세션만 Auto 가 바꾼다
+                <CharacterPicker
+                  currentAutoLook={(characters) => dotLookOf(renameTarget, characters)}
+                  value={renameCharacter}
+                  onChange={setRenameCharacter}
+                  onAuto={() => void pressAuto('rename')}
+                  isAutoBusy={isAutoBusy}
+                  autoHint={renameTarget.teamId ? 'Pick a name and a character for me' : 'Pick a character for me'}
+                  pulse={autoPulse}
+                  fields={renameFields}
+                />
+              )}
               <div className="actions">
                 <button type="submit" className="primary">
                   Save
@@ -2501,6 +2525,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
                       ...(shownTab === 'chat' ? [{ label: isChatSearchOpen ? 'Close search' : 'Search conversation', onClick: toggleChatSearch }] : []),
                       { label: 'Rename…', onClick: () => openRename(selected) },
                       ...restMenuItems(selected),
+                      ...(isSelectedLiveWeb && selected.isAssistant ? [{ label: 'Hand over…', onClick: () => void handOverAssistant(selected) }] : []),
                       ...(isSelectedLiveWeb ? (['separator', { label: 'End session', onClick: () => void endSession(selected.id) }] as MenuItem[]) : []),
                     ]}
                   />
@@ -2578,8 +2603,16 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
                 isWritable={isSelectedLiveWeb}
                 footer={renderPanelFooter(selected)}
                 contextSize={selectedContext}
-                handOverTitle={selectedHandOver && `Hand over: start a new ${selectedHandOver.partId ? 'part lead' : 'lead'} with this one's history`}
-                onHandOver={selectedHandOver && (() => openHandOver(selectedHandOver.teamId, selectedHandOver.partId))}
+                handOverTitle={
+                  selected.isAssistant
+                    ? "Hand over: start a new assistant with this one's history"
+                    : selectedHandOver && `Hand over: start a new ${selectedHandOver.partId ? 'part lead' : 'lead'} with this one's history`
+                }
+                onHandOver={
+                  selected.isAssistant
+                    ? () => void handOverAssistant(selected)
+                    : selectedHandOver && (() => openHandOver(selectedHandOver.teamId, selectedHandOver.partId))
+                }
                 turnCache={selected ? turnCacheOf(selected.turnUsage) : null}
                 modelText={modelLabel(selected)}
                 modelFullName={selected.model ?? null}
@@ -2894,16 +2927,6 @@ function OfficeToggleIcon({ isShown }: { isShown: boolean }) {
           <path d="M9.5 1.5v11" stroke="currentColor" />
         </>
       )}
-    </svg>
-  )
-}
-
-/** 헤더의 Assistant 버튼 아이콘: 말풍선 안 반짝임 */
-function AssistantIcon() {
-  return (
-    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round">
-      <path d="M2.5 3.5a1.5 1.5 0 0 1 1.5-1.5h8a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H7l-3 2.5V11h0a1.5 1.5 0 0 1-1.5-1.5z" />
-      <path d="M8 4.2l.6 1.6 1.6.6-1.6.6L8 8.6l-.6-1.6-1.6-.6 1.6-.6z" fill="currentColor" strokeWidth="0.5" />
     </svg>
   )
 }

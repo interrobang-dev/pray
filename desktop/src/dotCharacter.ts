@@ -25,10 +25,21 @@ export function hashOf(id: string): number {
   return hash
 }
 
-/** 역할과 상관없이 전체. 성별이 있으면 같은 성별 — 없으면 성별 무시 */
+/** 비서 전용 인물 ID 와 아틀라스에 없을 때의 대체 인물 */
+export const ASSISTANT_CHARACTER = 'pray'
+export const ASSISTANT_FALLBACK_CHARACTER = 'lead-suit'
+
+/** 역할과 상관없이 전체(비서 전용 인물 제외). 성별이 있으면 같은 성별 — 없으면 성별 무시 */
 export function candidatesOf(characters: DotCharacter[], gender: 'male' | 'female' | null = null): DotCharacter[] {
-  const sameGender = gender ? characters.filter((character) => character.gender === gender) : []
-  return sameGender.length > 0 ? sameGender : characters
+  const pool = characters.filter((character) => character.id !== ASSISTANT_CHARACTER)
+  const sameGender = gender ? pool.filter((character) => character.gender === gender) : []
+  return sameGender.length > 0 ? sameGender : pool
+}
+
+/** 비서의 인물: 'pray' → 대체 인물 → 첫 인물, 색은 기본색 */
+export function assistantLookOf(characters: DotCharacter[]): DotLook | null {
+  const id = [ASSISTANT_CHARACTER, ASSISTANT_FALLBACK_CHARACTER].find((wanted) => characters.some((character) => character.id === wanted)) ?? characters[0]?.id
+  return id ? { id, hair: null, top: null } : null
 }
 
 export function pickDotCharacter(sessionId: string, characters: DotCharacter[], gender: 'male' | 'female' | null = null): string | null {
@@ -37,13 +48,14 @@ export function pickDotCharacter(sessionId: string, characters: DotCharacter[], 
   return candidates[hashOf(sessionId) % candidates.length].id
 }
 
-/** 저장된 인물(아틀라스에 있을 때만)과 그 색 → 없으면 세션 ID 해시로 고른 인물(색 없음). 인물이 없으면 null */
+/** 비서면 늘 assistantLookOf. 그 밖은 저장된 인물(아틀라스에 있고 비서 전용이 아닐 때만)과 그 색 → 없으면 세션 ID 해시로 고른 인물(색 없음). 인물이 없으면 null */
 export function dotLookOf(
-  session: { id: string; role: string | null; character?: DotLook | null; gender?: 'male' | 'female' | null },
+  session: { id: string; role: string | null; character?: DotLook | null; gender?: 'male' | 'female' | null; isAssistant?: boolean },
   characters: DotCharacter[],
 ): DotLook | null {
+  if (session.isAssistant) return assistantLookOf(characters)
   const saved = session.character
-  if (saved && characters.some((character) => character.id === saved.id)) return { id: saved.id, hair: saved.hair, top: saved.top }
+  if (saved && saved.id !== ASSISTANT_CHARACTER && characters.some((character) => character.id === saved.id)) return { id: saved.id, hair: saved.hair, top: saved.top }
   const id = pickDotCharacter(session.id, characters, session.gender ?? null)
   return id ? { id, hair: null, top: null } : null
 }

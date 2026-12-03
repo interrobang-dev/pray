@@ -11,6 +11,14 @@ export const HAIR_COLORS = ['#2a2522', '#4a3226', '#7b4a2a', '#e3b860', '#b4462a
 /** 윗옷 고르기 칸 (기본색 다음) */
 export const TOP_COLORS = ['#f2f2f0', '#2f2f34', '#2e3a66', '#4a7ad2', '#9cc8f0', '#3c8a4a', '#f2c230', '#e8782a', '#c83a3a', '#8a5ac8']
 
+/**
+ * 비서(Assistant) 전용 인물 ID. 비서는 늘 이 인물이고 다른 세션의 후보(candidatesOf)·인물 고르기 격자에 들어가지 않는다.
+ * 아틀라스(meta.jkCorp.characters)에 아직 없으면 ASSISTANT_FALLBACK_CHARACTER 로 그린다 — 넣는 법은 .claude/rules/assistant.md "Pray 인물 그림 넣기"
+ */
+export const ASSISTANT_CHARACTER = 'pray'
+/** 아틀라스에 'pray' 가 없을 때 비서를 그릴 기존 인물 (정장 차림이라 안내 데스크에 맞고, 세 방향·마스크·머리 아틀라스가 다 있다) */
+export const ASSISTANT_FALLBACK_CHARACTER = 'lead-suit'
+
 /** 세션 ID → 32비트 해시 (FNV-1a). 같은 세션은 늘 같은 인물 */
 export function hashOf(id: string): number {
   let hash = 2166136261
@@ -30,8 +38,20 @@ export interface DotCharacter {
  * 성별(서버가 이름을 지을 때 정한 것)이 있으면 같은 성별 인물 — 없거나 그 성별 인물이 없으면 성별을 무시한다
  */
 export function candidatesOf(characters: DotCharacter[], gender: 'male' | 'female' | null = null): DotCharacter[] {
-  const sameGender = gender ? characters.filter((character) => character.gender === gender) : []
-  return sameGender.length > 0 ? sameGender : characters
+  const pool = poolOf(characters)
+  const sameGender = gender ? pool.filter((character) => character.gender === gender) : []
+  return sameGender.length > 0 ? sameGender : pool
+}
+
+/** 사람이 고르거나 자동으로 받을 수 있는 인물 (비서 전용 인물을 뺀 아틀라스 순서). 인물 고르기 격자도 이것 */
+export function poolOf(characters: DotCharacter[]): DotCharacter[] {
+  return characters.filter((character) => character.id !== ASSISTANT_CHARACTER)
+}
+
+/** 비서의 인물: 아틀라스에 'pray' 가 있으면 그것, 없으면 대체 인물(그것도 없으면 첫 인물). 색은 늘 기본색. 인물이 없으면 null */
+export function assistantLookOf(characters: DotCharacter[]): DotLook | null {
+  const id = [ASSISTANT_CHARACTER, ASSISTANT_FALLBACK_CHARACTER].find((wanted) => characters.some((character) => character.id === wanted)) ?? characters[0]?.id
+  return id ? { id, hair: null, top: null } : null
 }
 
 /** 고른 것도 배정도 없는 세션의 인물: 후보 중 세션 ID 해시로. 인물이 없으면 null */
@@ -57,7 +77,8 @@ export interface SavedCharacter extends DotLook {
 }
 
 /**
- * 저장된 인물(고른 것·자동 배정, 아틀라스에 있을 때만)과 그 색 → 없으면 세션 ID 해시로 고른 프리셋(색 없음. 세션 성별이 있으면 그 성별 인물). 인물이 하나도 없으면 null
+ * 비서(isAssistant)는 저장된 것과 상관없이 늘 assistantLookOf (세션 ID 가 바뀌어도 같다).
+ * 그 밖은 저장된 인물(고른 것·자동 배정, 아틀라스에 있고 비서 전용이 아닐 때만)과 그 색 → 없으면 세션 ID 해시로 고른 프리셋(색 없음. 세션 성별이 있으면 그 성별 인물). 인물이 하나도 없으면 null
  */
 export function dotLookOf(
   session: {
@@ -65,11 +86,13 @@ export function dotLookOf(
     role: string | null
     character?: SavedCharacter | null
     gender?: 'male' | 'female' | null
+    isAssistant?: boolean
   },
   characters: DotCharacter[],
 ): DotLook | null {
+  if (session.isAssistant) return assistantLookOf(characters)
   const saved = session.character
-  if (saved && characters.some((character) => character.id === saved.id)) return { id: saved.id, hair: saved.hair, top: saved.top }
+  if (saved && saved.id !== ASSISTANT_CHARACTER && characters.some((character) => character.id === saved.id)) return { id: saved.id, hair: saved.hair, top: saved.top }
   const id = pickDotCharacter(session.id, characters, session.gender ?? null)
   return id ? { id, hair: null, top: null } : null
 }
@@ -86,7 +109,14 @@ export interface CharacterInUse {
  * 인물이 없어 보이는 것이 없으면 뺀다
  */
 export function charactersInUse(
-  sessions: { id: string; role: string | null; teamId: string | null; character?: SavedCharacter | null; gender?: 'male' | 'female' | null }[],
+  sessions: {
+    id: string
+    role: string | null
+    teamId: string | null
+    character?: SavedCharacter | null
+    gender?: 'male' | 'female' | null
+    isAssistant?: boolean
+  }[],
   characters: DotCharacter[],
 ): CharacterInUse[] {
   return sessions.flatMap((session) => {

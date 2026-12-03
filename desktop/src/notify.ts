@@ -23,6 +23,8 @@ export interface NotifySession {
   character?: DotLook | null
   /** 서버가 이름을 지을 때 정한 성별 (해시 인물 후보를 좁힌다) */
   gender?: 'male' | 'female' | null
+  /** 비서 세션 (인물이 늘 비서 전용 인물이다). 옛 서버 응답엔 없다 */
+  isAssistant?: true
 }
 
 export type NotifyKind = 'done' | 'my-turn' | 'needs-approval' | 'hand-over'

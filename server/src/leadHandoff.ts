@@ -31,13 +31,16 @@ export interface HandoffSource {
   items: HandoffItem[]
 }
 
-/** 지시자 종류: 팀장 또는 파트장 */
-export type LeadKind = 'lead' | 'part-lead'
+/** 인계받는 쪽 종류: 팀장·파트장, 또는 비서(Assistant Hand over → assistant.md) */
+export type LeadKind = 'lead' | 'part-lead' | 'assistant'
 
-const LEAD_TITLE: Record<LeadKind, string> = { lead: '팀장', 'part-lead': '파트장' }
+const LEAD_TITLE: Record<LeadKind, string> = { lead: '팀장', 'part-lead': '파트장', assistant: '비서' }
 
 /** 인계 메시지 첫 줄. 이 꼴로 시작하는 사람 글은 앞선 인계라 다음 인계에서 요약으로 쓴다 */
-const HANDOFF_HEAD = /^아래는 이전 (팀장|파트장)\(/
+const HANDOFF_HEAD = /^아래는 이전 (팀장|파트장|비서)\(/
+
+/** 비서 인계에만 붙는 말: 확인 2단계는 서버 메모리라 새 비서에게 넘어가지 않는다 */
+const ASSISTANT_HANDOFF_NOTE = ' 요약 속에서 사람의 확인을 기다리던 보내기는 이어지지 않는다 — 사람이 다시 원하면 assistant_prepare_send 부터 다시 하라.'
 
 /** Claude Code 요약의 꼬리: 같은 세션이 이어 가라는 지시라 새 지시자에게는 맞지 않는다 */
 const SUMMARY_TAIL = '\nContinue the conversation from where it left off'
@@ -197,7 +200,8 @@ export function formatHandoff(source: HandoffSource, limit: number): string | nu
 /** 새 지시자의 첫 메시지 */
 export function handoffMessage(kind: LeadKind, previousName: string, body: string): string {
   const title = LEAD_TITLE[kind]
-  return `아래는 이전 ${title}(${previousName}) 세션의 요약이다. 숙지하고, 이어받았다는 것을 존댓말 한 문장으로 짧게 답하라 (예: "${previousName} ${title} 작업을 이어받았습니다. 다음 지시 주세요.")\n\n${body}`
+  const note = kind === 'assistant' ? ASSISTANT_HANDOFF_NOTE : ''
+  return `아래는 이전 ${title}(${previousName}) 세션의 요약이다. 숙지하고, 이어받았다는 것을 존댓말 한 문장으로 짧게 답하라 (예: "${previousName} ${title} 작업을 이어받았습니다. 다음 지시 주세요.")${note}\n\n${body}`
 }
 
 /** Claude Code 의 프로젝트 폴더 이름: cwd 의 영문·숫자 밖 글자를 `-` 로 (예 `D:\workspace\@private\jk-corp` → `D--workspace--private-jk-corp`) */

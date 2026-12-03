@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { CONFIRM_TTL_MS, ConfirmGate, isAssistantToken, newAssistantToken, overviewOf, parseReadCount, recentConversationOf, spokenNameOf } from './assistant.js'
+import {
+  ASSISTANT_RETRY_BASE_MS,
+  ASSISTANT_RETRY_MAX_MS,
+  assistantPlanOf,
+  AssistantRetry,
+  CONFIRM_TTL_MS,
+  ConfirmGate,
+  isAssistantToken,
+  newAssistantToken,
+  overviewOf,
+  parseReadCount,
+  recentConversationOf,
+  spokenNameOf,
+} from './assistant.js'
 import { assistantExtraArgs, assistantSystemPrompt } from './assistantPrompt.js'
 import { modelSettingOf, withModelSetting } from './memberModel.js'
 import type { ChatMessage } from './messages.js'
@@ -163,5 +176,47 @@ describe('assistantExtraArgs', () => {
     expect(prompt).toContain('assistant_prepare_send')
     expect(prompt).toContain('이 차례에는 assistant_confirm_send 를 부르지 않는다')
     expect(prompt).toContain('할 수 없는 일')
+  })
+})
+
+describe('assistantPlanOf (always-on assistant)', () => {
+  const base = { hasRecord: true, isRunning: false, isOnBreak: false, hasOffDutyWithFolder: false }
+  it('creates one when there is none yet — no button needed', () => {
+    expect(assistantPlanOf({ ...base, hasRecord: false })).toBe('create')
+  })
+  it('leaves a running or on-break assistant alone (the host resumes a break by itself)', () => {
+    expect(assistantPlanOf({ ...base, isRunning: true })).toBe('present')
+    expect(assistantPlanOf({ ...base, isOnBreak: true })).toBe('break')
+  })
+  it('resumes an off-duty assistant, even one a person ended, and recreates one whose record is gone', () => {
+    expect(assistantPlanOf({ ...base, hasOffDutyWithFolder: true })).toBe('resume')
+    expect(assistantPlanOf(base)).toBe('create')
+  })
+})
+
+describe('AssistantRetry', () => {
+  it('tries right away, then backs off 55s → 110s → 220s … up to 60 minutes while starts keep failing', () => {
+    const retry = new AssistantRetry()
+    let now = 1_000_000
+    expect(retry.canTry(now)).toBe(true)
+    const waits: number[] = []
+    for (let index = 0; index < 9; index++) {
+      retry.noteStarted(now)
+      let wait = 0
+      while (!retry.canTry(now + wait)) wait += 1000
+      waits.push(wait)
+      now += wait
+    }
+    expect(waits.slice(0, 4)).toEqual([55_000, 110_000, 220_000, 440_000])
+    expect(Math.max(...waits)).toBe(ASSISTANT_RETRY_MAX_MS)
+    expect(retry.failures).toBe(8)
+  })
+  it('starts over once the assistant is seen alive', () => {
+    const retry = new AssistantRetry()
+    retry.noteStarted(0)
+    retry.noteStarted(ASSISTANT_RETRY_BASE_MS)
+    retry.noteAlive()
+    expect(retry.canTry(ASSISTANT_RETRY_BASE_MS)).toBe(true)
+    expect(retry.failures).toBe(0)
   })
 })

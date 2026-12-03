@@ -249,3 +249,51 @@ export function localTimeText(date: Date): string {
   const pad = (value: number) => String(value).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
+
+/**
+ * 비서를 어떻게 띄울지 (순수, 띄우기·늘 띄우기가 같이 쓴다). 비서는 늘 있는 고정 직원이라 사람이 화면에서 끝낸 것(dismissed)도 되살린다.
+ * present = 근무 중(호스트 목록) · break = 휴식(호스트가 저절로 resume) · resume = 퇴근 기록이 있고 폴더가 있음 · create = 기록이 없음(처음·대화 없이 끝나 지워짐·퇴근 기록을 지움)
+ */
+export type AssistantPlan = 'present' | 'break' | 'resume' | 'create'
+
+export function assistantPlanOf(state: { hasRecord: boolean; isRunning: boolean; isOnBreak: boolean; hasOffDutyWithFolder: boolean }): AssistantPlan {
+  if (!state.hasRecord) return 'create'
+  if (state.isRunning) return 'present'
+  if (state.isOnBreak) return 'break'
+  return state.hasOffDutyWithFolder ? 'resume' : 'create'
+}
+
+/** 늘 띄우기 다시 시도 간격의 첫 값·상한. 첫 값은 1분 점검보다 조금 짧아 다음 점검에 바로 다시 볼 수 있다 */
+export const ASSISTANT_RETRY_BASE_MS = 55_000
+export const ASSISTANT_RETRY_MAX_MS = 60 * 60_000
+
+/**
+ * 늘 띄우기가 같은 실패(띄우면 곧 꺼짐 — claude 로그인 없음·실행 파일 없음 등)를 1분마다 되풀이하지 않게 하는 간격 (순수, 시계는 부른 쪽).
+ * 띄우기(resume·create)를 보낼 때마다 다음 시도를 55초 → 110초 → 220초 … 60분까지 늘리고, 근무·휴식으로 보이면 처음으로 돌린다
+ */
+export class AssistantRetry {
+  private attempts = 0
+  private nextAt = 0
+
+  /** 지금 띄워 봐도 되는지 */
+  canTry(now: number): boolean {
+    return now >= this.nextAt
+  }
+
+  /** 띄우기를 보냈다 */
+  noteStarted(now: number): void {
+    this.nextAt = now + Math.min(ASSISTANT_RETRY_MAX_MS, ASSISTANT_RETRY_BASE_MS * 2 ** this.attempts)
+    this.attempts += 1
+  }
+
+  /** 근무·휴식으로 보였다 (띄우기가 성공했다) */
+  noteAlive(): void {
+    this.attempts = 0
+    this.nextAt = 0
+  }
+
+  /** 연달아 실패한 띄우기 수 (로그용) */
+  get failures(): number {
+    return Math.max(0, this.attempts - 1)
+  }
+}

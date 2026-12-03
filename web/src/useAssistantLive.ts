@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
-import { assistantStateOf, lastReplyOf, LIVE_OFF, liveReducer, WAKE_TIMEOUT_MS, type AssistantState } from './assistantLive'
+import { assistantStateOf, lastReplyOf, LIVE_OFF, liveReducer, liveTargetOf, WAKE_TIMEOUT_MS, type AssistantState } from './assistantLive'
 import { submitInput } from './sessionInput'
 import { speak, type SpeechJob } from './speech'
 import { speakableText } from './speechText'
@@ -78,14 +78,20 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
     }
   }, [isOn, ensureAssistant, turnOff, setDetail])
 
-  // 비서 상태 → 전이. 켠 뒤 비서가 퇴근·사라지면 끈다
-  const assistantState: AssistantState = assistantStateOf(sessions, assistantId)
+  // 비서 상태 → 전이. 비서가 Hand over 로 바뀌면 새 비서를 따라가고(liveTargetOf), 켠 뒤 비서가 퇴근·사라지면 끈다
+  const target = liveTargetOf(sessions, assistantId)
+  const assistantState: AssistantState = target.state
   useEffect(() => {
     if (!isOn || !assistantId) return
+    if (target.id && target.id !== assistantId) {
+      setAssistantId(target.id)
+      setDetail({ kind: 'note', text: 'Live moved to the new assistant' })
+      return
+    }
     if (assistantState === 'missing' && phase.kind !== 'waking') turnOff('Live turned off · The assistant ended')
     else dispatch({ type: 'assistant', state: assistantState, now: Date.now() })
     // phase 는 넣지 않는다: 상태가 바뀔 때만 알린다
-  }, [isOn, assistantId, assistantState, turnOff]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isOn, assistantId, target.id, assistantState, turnOff, setDetail]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // 시간 확인: 보낸 뒤 기다림·깨우기 시간 초과
   const phaseRef = useRef(phase)

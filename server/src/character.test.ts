@@ -5,6 +5,11 @@ import { describe, expect, it } from 'vitest'
 import { charactersOfSheet, makeCharacterSheetReader, parseCharacter } from './character.js'
 
 describe('parseCharacter', () => {
+  it("rejects the assistant's own character", () => {
+    expect(parseCharacter({ id: 'pray' })).toBeUndefined()
+    expect(parseCharacter({ id: 'pray-2' })).toEqual({ id: 'pray-2', hair: null, top: null })
+  })
+
   it('accepts a preset id with default colors', () => {
     expect(parseCharacter({ id: 'lead-suit' })).toEqual({ id: 'lead-suit', hair: null, top: null })
     expect(parseCharacter({ id: 'afro', hair: null, top: null })).toEqual({ id: 'afro', hair: null, top: null })

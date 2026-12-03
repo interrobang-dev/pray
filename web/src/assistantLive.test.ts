@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { assistantStateOf, lastReplyOf, LIVE_OFF, liveReducer, SENT_WAIT_MS, WAKE_TIMEOUT_MS, type LiveEvent, type LivePhase } from './assistantLive'
+import { assistantStateOf, lastReplyOf, LIVE_OFF, liveReducer, liveTargetOf, SENT_WAIT_MS, WAKE_TIMEOUT_MS, type LiveEvent, type LivePhase } from './assistantLive'
 import type { ChatMessage, Session } from './types'
 
 function run(phase: LivePhase, ...events: LiveEvent[]): LivePhase {
@@ -101,6 +101,26 @@ describe('assistantStateOf', () => {
     expect(assistantStateOf([make({})], 'b')).toBe('missing')
     expect(assistantStateOf([make({ isAssistant: undefined })], 'a')).toBe('missing')
     expect(assistantStateOf([make({})], null)).toBe('missing')
+  })
+  it('Hand over 로 막 뜬 비서는 인계 답 전까지 busy', () => {
+    expect(assistantStateOf([make({ handover: { fromName: 'Pray' } })], 'a')).toBe('busy')
+  })
+})
+
+describe('liveTargetOf (Hand over 를 따라간다)', () => {
+  const make = (patch: Partial<Session>) =>
+    ({ id: 'a', isAssistant: true, attendance: 'present', isAlive: true, status: 'my-turn', ...patch }) as Session
+  it('그대로면 묶인 비서와 그 상태', () => {
+    expect(liveTargetOf([make({})], 'a')).toEqual({ id: 'a', state: 'idle' })
+    expect(liveTargetOf([make({})], null)).toEqual({ id: null, state: 'missing' })
+  })
+  it('새 비서가 목록에 오면 그 비서로 바꾼다', () => {
+    const sessions = [make({ isAssistant: undefined, attendance: 'off', isAlive: false }), make({ id: 'b', handover: { fromName: 'Pray' } })]
+    expect(liveTargetOf(sessions, 'a')).toEqual({ id: 'b', state: 'busy' })
+  })
+  it('넘겨줬는데 새 비서가 아직 목록에 없으면 break (깨우기처럼 기다린다), 그냥 끝났으면 missing', () => {
+    expect(liveTargetOf([make({ isAssistant: undefined })], 'a')).toEqual({ id: 'a', state: 'break' })
+    expect(liveTargetOf([make({ attendance: 'off', isAlive: false })], 'a')).toEqual({ id: 'a', state: 'missing' })
   })
 })
 

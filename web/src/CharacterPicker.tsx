@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { CHARACTER_ATLAS, loadCharacterSheet, loadRecolorArt, paintCharacter, type CharacterSheet, type Rect, type RecolorArt } from './characterArt'
-import { HAIR_COLORS, TOP_COLORS, type DotCharacter, type DotLook } from '@pray/host/dotCharacter'
+import { HAIR_COLORS, poolOf, TOP_COLORS, type DotCharacter, type DotLook } from '@pray/host/dotCharacter'
 
 /** 도트 사무실이 읽는 정면 인물 아틀라스 그림 */
 const IMAGE_URL = `/office/${CHARACTER_ATLAS.down}.png`
@@ -180,7 +180,8 @@ export function CharacterPicker({
         <p className="form-hint">Loading characters…</p>
       ) : (
         <div ref={gridRef} className="character-picker" role="radiogroup" aria-label="Office character">
-          {sheet.characters.map((character) => {
+          {/* 비서 전용 인물(pray)은 고를 수 없다 */}
+          {poolOf(sheet.characters).map((character) => {
             const isSelected = shown?.id === character.id
             return (
               <button

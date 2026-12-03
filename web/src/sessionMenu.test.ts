@@ -13,6 +13,18 @@ describe('sessionMenuEntries', () => {
     expect(sessionMenuEntries({ kind: 'web', attendance: 'break', isAlive: false, status, isResting: false })).toEqual(['rename'])
     expect(sessionMenuEntries({ kind: 'web', attendance: 'off', isAlive: false, status, isResting: false })).toEqual(['rename', 'clock-in', 'separator', 'delete-record'])
   })
+  it('근무 중인 비서는 종료 앞에 Hand over (휴식·퇴근 비서는 없음)', () => {
+    expect(sessionMenuEntries({ kind: 'web', attendance: 'present', isAlive: true, status, isResting: false, isAssistant: true })).toEqual([
+      'rename',
+      'model',
+      'rest',
+      'hand-over',
+      'separator',
+      'end',
+    ])
+    expect(sessionMenuEntries({ kind: 'web', attendance: 'break', isAlive: false, status, isAssistant: true })).toEqual(['rename'])
+    expect(sessionMenuEntries({ kind: 'web', attendance: 'off', isAlive: false, status, isAssistant: true })).not.toContain('hand-over')
+  })
   it('휴식 웹 세션은 이름만', () => {
     expect(sessionMenuEntries({ kind: 'web', attendance: 'break', isAlive: false, status })).toEqual(['rename'])
   })

@@ -44,4 +44,17 @@ describe('dotCharacter (host/src/dotCharacter.ts 사본)', () => {
     }
     expect(dotLookOf({ id: 'x', role: null }, [])).toBeNull()
   })
+
+  it('비서·비서 전용 인물 규칙이 같다 (pray 가 있는 아틀라스·없는 아틀라스)', () => {
+    const withPray = [...characters, { id: 'pray', pool: 'member' as const, gender: 'female' as const }]
+    for (const list of [characters, withPray]) {
+      for (const gender of genders) expect(candidatesOf(list, gender)).toEqual(host.candidatesOf(list, gender))
+      for (const id of ids.slice(0, 40)) {
+        const assistant = { id, role: null, isAssistant: true, character: { id: characters[2].id, hair: '#e3b860', top: null } }
+        expect(dotLookOf(assistant, list)).toEqual(host.dotLookOf(assistant, list))
+        const chosePray = { id, role: null, character: { id: 'pray', hair: null, top: null } }
+        expect(dotLookOf(chosePray, list)).toEqual(host.dotLookOf(chosePray, list))
+      }
+    }
+  })
 })

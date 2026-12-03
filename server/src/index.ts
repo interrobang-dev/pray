@@ -106,6 +106,8 @@ import {
   CONFIRM_TTL_MS,
   ConfirmGate,
   dailySummaryOf,
+  assistantPlanOf,
+  AssistantRetry,
   isAssistantToken,
   newAssistantToken,
   overviewOf,
@@ -1795,6 +1797,11 @@ app.put('/api/sessions/:id/character', async (req, res) => {
     return
   }
   const sessionId = req.params.id
+  // 비서는 늘 전용 인물이다 (dotLookOf). 저장해도 보이지 않아 받지 않는다
+  if (sessionId === readAssistant()?.sessionId) {
+    res.status(409).json({ message: "The assistant's character can't be changed" })
+    return
+  }
   if (character) setCharacter(sessionId, character)
   else {
     const session = (await snapshotPayload()).sessions.find((s) => s.id === sessionId)
@@ -1948,8 +1955,13 @@ app.post('/api/sessions/:id/resume', async (req, res) => {
   const isStillCommander = teams.some(
     (t) => t.leadSessionId === sessionId || t.parts.some((p) => p.leadSessionId === sessionId),
   )
-  // 비서도 --mcp-config 가 있다. 지금 비서면 다시 출근할 수 있다
-  if (isCommander && !isStillCommander && readAssistant()?.sessionId !== sessionId) {
+  // 비서도 --mcp-config 가 있다. 지금 비서면 다시 출근할 수 있고, Hand over 로 바뀐 옛 비서는 안 된다 (토큰이 바뀌어 도구가 없다)
+  const isAssistantNow = readAssistant()?.sessionId === sessionId
+  if (!isAssistantNow && record.extraArgs?.some((arg) => arg.includes('PRAY_ASSISTANT_TOKEN'))) {
+    res.status(409).json({ message: "Can't clock in: the assistant was handed over" })
+    return
+  }
+  if (isCommander && !isStillCommander && !isAssistantNow) {
     res.status(409).json({ message: "Can't clock in: the lead has changed" })
     return
   }
@@ -3975,10 +3987,12 @@ app.delete('/api/scheduled-messages/:messageId', (req, res) => {
 const assistantGate = new ConfirmGate()
 /** assistantGate 가 세던 비서 세션. 비서가 새로 만들어지면 센 것을 버린다 */
 let assistantGateSessionId: string | null = null
-/** 비서를 띄우는 중 (화면 버튼·늘 띄우기가 겹쳐 둘을 만들지 않게) */
-let assistantStarting: Promise<AssistantOpenResult> | null = null
+/** 비서를 바꾸는 중인 마지막 일 (Live·늘 띄우기·Hand over 가 겹쳐 둘을 만들지 않게. runAssistantStep) */
+let assistantStarting: Promise<unknown> | null = null
 /** 늘 띄우기 간격 */
 const ASSISTANT_KEEP_ALIVE_MS = 60_000
+/** 호스트가 붙은 뒤 첫 늘 띄우기까지 (호스트 세션 목록을 기다린다) */
+const ASSISTANT_FIRST_CHECK_DELAY_MS = 3_000
 /** 비서 보내기 결과를 기다리는 최대 시간 (예약 보내기의 Enter 최대 8초 + UserPromptSubmit 확인 15초) */
 const ASSISTANT_SEND_WAIT_MS = 25_000
 
@@ -4008,29 +4022,53 @@ function noteAssistantPrompt(sessionId: string, prompt: unknown): void {
 }
 
 /**
- * 비서를 띄워 둔다: 근무·휴식이면 그대로, 퇴근 기록이면 resume, 기록이 없으면(처음·대화 없이 끝나 지워짐) 새로 만든다.
- * 동시에 불리면 하나를 기다린다. hq.json 을 못 읽으면 던진다
+ * 비서를 띄워 둔다 (assistantPlanOf): 근무·휴식이면 그대로, 퇴근 기록이면 resume, 기록이 없으면(처음·대화 없이 끝나 지워짐) 새로 만든다.
+ * 동시에 불리면 하나를 기다린다 (Hand over 도 같은 줄). hq.json 을 못 읽으면 던진다
  */
 function ensureAssistant(): Promise<AssistantOpenResult> {
-  assistantStarting ??= startAssistant().finally(() => {
-    assistantStarting = null
+  return runAssistantStep(startAssistant)
+}
+
+/** 비서를 바꾸는 일(띄우기·Hand over)을 한 번에 하나씩 */
+function runAssistantStep<T extends AssistantOpenResult | AssistantHandOverResult>(step: () => Promise<T>): Promise<T> {
+  const previous = assistantStarting ?? Promise.resolve()
+  const next = previous.catch(() => undefined).then(step)
+  const settled = next.finally(() => {
+    if (assistantStarting === settled) assistantStarting = null
   })
-  return assistantStarting
+  assistantStarting = settled
+  return next
 }
 
 async function startAssistant(): Promise<AssistantOpenResult> {
   const record = readAssistant()
-  if (record) {
-    if (host.sessions.some((s) => s.sessionId === record.sessionId)) return { sessionId: record.sessionId, state: 'present' }
-    if (listWebSessions().some((s) => s.sessionId === record.sessionId)) return { sessionId: record.sessionId, state: 'break' }
-    const offDuty = listOffDuty().find((r) => r.sessionId === record.sessionId)
-    if (offDuty && existsSync(offDuty.cwd)) {
-      if (!host.send({ type: 'resume', sessionId: record.sessionId })) return { error: 'host-unreachable' }
-      console.log(`비서 다시 출근 (${record.sessionId.slice(0, 8)})`)
-      return { sessionId: record.sessionId, state: 'resumed' }
-    }
+  const offDuty = record ? listOffDuty().find((r) => r.sessionId === record.sessionId) : undefined
+  const plan = assistantPlanOf({
+    hasRecord: record !== null,
+    isRunning: record !== null && host.sessions.some((s) => s.sessionId === record.sessionId),
+    isOnBreak: record !== null && listWebSessions().some((s) => s.sessionId === record.sessionId),
+    hasOffDutyWithFolder: offDuty !== undefined && existsSync(offDuty.cwd),
+  })
+  if (record && (plan === 'present' || plan === 'break')) return { sessionId: record.sessionId, state: plan }
+  if (record && plan === 'resume') {
+    if (!host.send({ type: 'resume', sessionId: record.sessionId })) return { error: 'host-unreachable' }
+    console.log(`비서 다시 출근 (${record.sessionId.slice(0, 8)}${offDuty ? `, 퇴근 이유 ${offDuty.reason}` : ''})`)
+    return { sessionId: record.sessionId, state: 'resumed' }
   }
   if (!host.isReachable) return { error: 'host-unreachable' }
+  const next = prepareAssistant(ASSISTANT_NAME, ASSISTANT_POSITION)
+  if (!sendAssistantSpawn(next)) return { error: 'host-unreachable' }
+  const { sessionId } = next
+  console.log(`비서 새로 만듦 (${sessionId.slice(0, 8)}${record ? `, 이전 ${record.sessionId.slice(0, 8)}` : ''})`)
+  return { sessionId, state: 'created' }
+}
+
+/**
+ * 새 비서 세션을 준비한다: 새 ID·새 토큰을 hq.json assistant 에 넣고(이 순간부터 옛 비서는 비서가 아니다 — 목록 isAssistant·토큰·안내 데스크가 새 세션으로),
+ * 이름·역할, 폴더 신뢰. 인물은 저장하지 않는다 (비서는 늘 전용 인물 → dotLookOf).
+ * **hq.json 쓰기는 호스트에 kill·spawn 을 보내기 전에 끝낸다** — 보낸 뒤에 쓰면 호스트가 같은 때 webSessions·offDuty 를 쓰며 서로 덮어쓴다 (→ office-art.md 팀원 spawn)
+ */
+function prepareAssistant(name: string, position: string): { sessionId: string; token: string; cwd: string } {
   const cwd = assistantDir()
   mkdirSync(cwd, { recursive: true })
   const sessionId = randomUUID()
@@ -4038,38 +4076,115 @@ async function startAssistant(): Promise<AssistantOpenResult> {
   setAssistant({ sessionId, token, createdAt: new Date().toISOString() })
   assistantGate.reset()
   assistantGateSessionId = sessionId
-  setSessionName(sessionId, ASSISTANT_NAME)
-  setPosition(sessionId, ASSISTANT_POSITION)
-  const character = await autoCharacterFor({ id: sessionId, gender: null, teamId: null })
-  if (character) setCharacter(sessionId, character)
+  setSessionName(sessionId, name)
+  setPosition(sessionId, position)
   if (markFolderTrusted(cwd) === false) console.error(`비서 폴더 신뢰 기록 실패: ${cwd}`)
-  if (!host.send({ type: 'spawn', sessionId, cwd, extraArgs: assistantExtraArgs(token, `http://127.0.0.1:${PORT}`) })) return { error: 'host-unreachable' }
-  console.log(`비서 새로 만듦 (${sessionId.slice(0, 8)}${record ? `, 이전 ${record.sessionId.slice(0, 8)}` : ''})`)
-  return { sessionId, state: 'created' }
+  return { sessionId, token, cwd }
 }
 
+/** 준비한 비서를 띄운다. 호스트에 못 보냈으면 false */
+function sendAssistantSpawn({ sessionId, token, cwd }: { sessionId: string; token: string; cwd: string }): boolean {
+  return host.send({ type: 'spawn', sessionId, cwd, extraArgs: assistantExtraArgs(token, `http://127.0.0.1:${PORT}`) })
+}
+
+type AssistantHandOverResult = { sessionId: string; previousSessionId: string } | { error: 'host-unreachable' | 'no-assistant' | 'on-break' | 'handing-over' }
+
 /**
- * 늘 띄우기 (1분마다). 한 번 만든 비서만 — 퇴근했으면 resume, 기록이 지워졌으면 새로 만든다.
- * 사람이 화면에서 끝낸 것(dismissed)은 다시 띄우지 않는다 (화면 Assistant 버튼이 다시 띄운다). 요청 처리 밖이라 던지지 않는다
+ * 비서 Hand over: 지금 비서를 끝내고(화면 종료와 같은 kill, dismissed 퇴근) 새 세션을 비서로 띄운 뒤 옛 비서 히스토리를 첫 메시지로 보낸다 (지시자 인계와 같은 handOverHistory).
+ * 이름·역할은 옛 비서 것을 잇고, 인물·안내 데스크·도구는 hq.json assistant 를 따라 새 세션으로 간다. 옛 비서는 토큰이 바뀌어 도구를 못 쓰고 다시 출근도 막힌다
+ */
+async function handOverAssistant(): Promise<AssistantHandOverResult> {
+  const record = readAssistant()
+  if (!record) return { error: 'no-assistant' }
+  if (!host.isReachable) return { error: 'host-unreachable' }
+  const oldId = record.sessionId
+  if (activeHandover(oldId)) return { error: 'handing-over' }
+  const isRunning = host.sessions.some((s) => s.sessionId === oldId)
+  // 휴식 중인 비서는 kill 이 닿지 않고 호스트가 나중에 되살려 비서 아닌 옛 세션이 다시 뜬다
+  if (!isRunning && listWebSessions().some((s) => s.sessionId === oldId)) return { error: 'on-break' }
+  const names = listSessionNames()
+  const name = names[oldId] ?? ASSISTANT_NAME
+  const position = listPositions()[oldId] ?? ASSISTANT_POSITION
+  const next = prepareAssistant(name, position)
+  // 옛 비서를 먼저 끝낸다 (같은 폴더의 두 claude 가 겹치는 때를 줄인다). 못 보냈으면 옛 비서를 되돌린다
+  if (isRunning && !endWebSession(oldId)) {
+    setAssistant(record)
+    return { error: 'host-unreachable' }
+  }
+  if (!sendAssistantSpawn(next)) return { error: 'host-unreachable' }
+  const { sessionId } = next
+  console.log(`비서 Hand over (${oldId.slice(0, 8)} → ${sessionId.slice(0, 8)})`)
+  handovers.set(sessionId, startHandover(oldId, name, Date.now()))
+  void handOverHistory(sessionId, oldId, 'assistant')
+  return { sessionId, previousSessionId: oldId }
+}
+
+/** 늘 띄우기 다시 시도 간격 (같은 실패를 1분마다 되풀이하지 않게) */
+const assistantRetry = new AssistantRetry()
+/** 늘 띄우기 실패 로그를 실패·복구로 바뀔 때만 */
+let isAssistantKeepFailing = false
+
+/**
+ * 늘 띄우기 (서버가 뜨고 호스트가 붙을 때, 그 뒤 1분마다). 비서는 늘 있는 고정 직원이라 처음부터 만들고, 사람이 화면에서 끝낸 것도 다시 띄운다.
+ * 호스트가 없으면 조용히 넘어가고, 띄웠는데 다음 점검에도 근무가 아니면 간격을 늘린다 (AssistantRetry). 요청 처리 밖이라 던지지 않는다
  */
 async function keepAssistantAlive(): Promise<void> {
+  if (!host.isReachable) return
   try {
+    const now = Date.now()
     const record = readAssistant()
-    if (!record || !host.isReachable) return
-    const offDuty = listOffDuty().find((r) => r.sessionId === record.sessionId)
-    if (offDuty?.reason === 'dismissed') return
+    const isAlive = record !== null && (host.sessions.some((s) => s.sessionId === record.sessionId) || listWebSessions().some((s) => s.sessionId === record.sessionId))
+    if (isAlive) {
+      assistantRetry.noteAlive()
+      isAssistantKeepFailing = false
+      return
+    }
+    if (!assistantRetry.canTry(now)) return
     const result = await ensureAssistant()
-    if ('sessionId' in result && result.state !== 'present' && result.state !== 'break') void broadcast()
+    if ('error' in result) return
+    if (result.state === 'present' || result.state === 'break') {
+      assistantRetry.noteAlive()
+      return
+    }
+    if (assistantRetry.failures > 0) console.error(`비서가 떠 있지 않아 다시 띄움 (연달아 ${assistantRetry.failures}번째, 다음 시도는 점점 늦게)`)
+    assistantRetry.noteStarted(now)
+    void broadcast()
+    isAssistantKeepFailing = false
   } catch (error) {
-    console.error(`비서 늘 띄우기 실패: ${error}`)
+    if (!isAssistantKeepFailing) console.error(`비서 늘 띄우기 실패: ${error}`)
+    isAssistantKeepFailing = true
   }
 }
 
-/** 화면 Assistant 버튼: 비서를 띄워 두고 그 세션 ID 를 준다 (없으면 만든다) */
+/** Live 가 비서를 잡을 때 (목록에 근무·휴식 비서가 없으면): 비서를 띄워 두고 그 세션 ID 를 준다 (없으면 만든다) */
 app.post('/api/assistant', async (_req, res) => {
   const result = await ensureAssistant()
   if ('error' in result) {
     res.status(503).json({ message: 'Not connected to session host' })
+    return
+  }
+  res.json(result)
+  void broadcast()
+})
+
+/** 화면 Hand over: 새 세션이 비서를 잇는다 → { sessionId, previousSessionId } */
+app.post('/api/assistant/hand-over', async (_req, res) => {
+  let result: AssistantHandOverResult
+  try {
+    result = await runAssistantStep(handOverAssistant)
+  } catch (error) {
+    console.error(`비서 Hand over 실패: ${error}`)
+    res.status(500).json({ message: "Couldn't hand over the assistant" })
+    return
+  }
+  if ('error' in result) {
+    const [status, message] = {
+      'host-unreachable': [503, 'Not connected to session host'],
+      'no-assistant': [404, 'There is no assistant yet'],
+      'on-break': [409, 'The assistant is on a break — hand over once it is back'],
+      'handing-over': [409, 'The assistant is still taking over — wait for its reply'],
+    }[result.error] as [number, string]
+    res.status(status).json({ message })
     return
   }
   res.json(result)
@@ -4450,6 +4565,9 @@ host.on('reachable', (isReachable: boolean) => {
     for (const { timer } of btwTimers.values()) clearTimeout(timer)
     btwTimers.clear()
     for (const sessionId of btw.clearAll()) broadcastBtw(sessionId)
+  } else {
+    // 붙은 뒤 호스트의 세션 목록이 먼저 와야 근무 중인 비서를 없다고 보지 않는다
+    setTimeout(() => void keepAssistantAlive(), ASSISTANT_FIRST_CHECK_DELAY_MS)
   }
   void broadcast()
 })
@@ -4539,7 +4657,7 @@ setInterval(fireReminders, REMINDER_TICK_MS)
 // 보내는 중에 꺼졌던 것은 interrupted 실패로, 꺼져 있던 사이 지난 것은 60분 안이면 늦게 보낸다 (호스트가 아직 안 붙었으면 다음 회차). 그 뒤 30초마다
 void scheduledSender.tick(true)
 setInterval(() => void scheduledSender.tick(), SCHEDULED_TICK_MS)
-// 한 번 만든 비서는 늘 띄워 둔다 (호스트가 아직 안 붙었으면 다음 회차)
+// 비서는 늘 띄워 둔다: 호스트가 붙으면(서버 시작 포함) 목록이 오도록 잠깐 뒤에, 그 뒤 1분마다 (호스트가 없으면 다음 회차)
 setInterval(() => void keepAssistantAlive(), ASSISTANT_KEEP_ALIVE_MS)
 
 // 빌드된 웹이 있으면 서버 하나로 화면까지 제공한다 (개발 중에는 Vite 4711 을 쓴다)

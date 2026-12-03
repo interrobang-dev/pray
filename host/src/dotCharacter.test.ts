@@ -1,5 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import { assignCharacter, charactersInUse, dotLookOf, HAIR_COLORS, pickDotCharacter, TOP_COLORS, type CharacterInUse, type DotCharacter, type DotLook } from './dotCharacter.js'
+import {
+  ASSISTANT_CHARACTER,
+  ASSISTANT_FALLBACK_CHARACTER,
+  assignCharacter,
+  assistantLookOf,
+  candidatesOf,
+  charactersInUse,
+  dotLookOf,
+  HAIR_COLORS,
+  pickDotCharacter,
+  poolOf,
+  TOP_COLORS,
+  type CharacterInUse,
+  type DotCharacter,
+  type DotLook,
+} from './dotCharacter.js'
 
 const characters: DotCharacter[] = [
   { id: 'boss-a', pool: 'lead' },
@@ -213,5 +228,41 @@ describe('charactersInUse', () => {
       { sessionId: ids[1], teamId: null, look: { id: pickDotCharacter(ids[1], characters), hair: null, top: null } },
     ])
     expect(charactersInUse(sessions, [])).toEqual([])
+  })
+})
+
+describe('assistant character (fixed "pray")', () => {
+  const atlas: DotCharacter[] = [
+    { id: 'lead', pool: 'lead', gender: 'male' },
+    { id: 'lead-suit', pool: 'lead', gender: 'female' },
+    { id: 'member', pool: 'member', gender: 'female' },
+  ]
+  const withPray: DotCharacter[] = [...atlas, { id: 'pray', pool: 'member', gender: 'female' }]
+
+  it('draws the fallback until the atlas has pray, then pray — whatever is saved and whatever the session ID', () => {
+    for (const id of ['a1', 'b2', 'c3']) {
+      const assistant = { id, role: null, isAssistant: true, character: { id: 'member', hair: '#e3b860', top: '#c83a3a' } }
+      expect(dotLookOf(assistant, atlas)).toEqual({ id: ASSISTANT_FALLBACK_CHARACTER, hair: null, top: null })
+      expect(dotLookOf(assistant, withPray)).toEqual({ id: ASSISTANT_CHARACTER, hair: null, top: null })
+    }
+    expect(assistantLookOf([{ id: 'x', pool: 'member' }])).toEqual({ id: 'x', hair: null, top: null })
+    expect(assistantLookOf([])).toBeNull()
+  })
+
+  it('keeps pray out of everyone else: candidates, hash picks, saved picks and auto assignment', () => {
+    expect(poolOf(withPray).map((c) => c.id)).toEqual(['lead', 'lead-suit', 'member'])
+    expect(candidatesOf(withPray, 'female').map((c) => c.id)).toEqual(['lead-suit', 'member'])
+    for (let index = 0; index < 200; index++) {
+      const id = `s-${index}`
+      expect(pickDotCharacter(id, withPray)).not.toBe('pray')
+      expect(pickDotCharacter(id, withPray)).toBe(pickDotCharacter(id, atlas))
+      expect(dotLookOf({ id, role: null, character: { id: 'pray', hair: null, top: null } }, withPray)?.id).not.toBe('pray')
+      expect(assignCharacter({ id, gender: null, teamId: null }, withPray, [])?.id).not.toBe('pray')
+    }
+  })
+
+  it('counts the assistant as using its fixed character', () => {
+    const inUse = charactersInUse([{ id: 'asst', role: null, teamId: null, isAssistant: true }], atlas)
+    expect(inUse).toEqual([{ sessionId: 'asst', teamId: null, look: { id: 'lead-suit', hair: null, top: null } }])
   })
 })

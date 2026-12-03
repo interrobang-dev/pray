@@ -100,7 +100,23 @@ export function assistantStateOf(sessions: readonly Session[], assistantId: stri
   const attendance = attendanceOf(session)
   if (attendance === 'off') return 'missing'
   if (attendance === 'break') return 'break'
+  // Hand over 로 막 뜬 비서는 인계 글에 답할 때까지 입력이 막혀 있다 (서버 409) — 비서 차례로 본다
+  if (session.handover) return 'busy'
   return session.status === 'working' || session.status === 'needs-approval' ? 'busy' : 'idle'
+}
+
+/**
+ * Live 가 묶일 비서와 그 상태 (순수). 비서가 Hand over 로 바뀌면 새 비서를 따라간다:
+ * 지금 비서(isAssistant, 퇴근 아님)가 묶인 것과 다르면 그것으로 바꾸고, 묶인 세션이 비서 표시를 잃었는데(넘겨줌) 새 비서가 아직 목록에 없으면 break 로 본다
+ * (waking 으로 마이크를 닫고 기다리다 WAKE_TIMEOUT_MS 넘으면 끈다). 그 밖은 assistantStateOf 그대로
+ */
+export function liveTargetOf(sessions: readonly Session[], assistantId: string | null): { id: string | null; state: AssistantState } {
+  if (!assistantId) return { id: null, state: 'missing' }
+  const current = sessions.find((s) => s.isAssistant && attendanceOf(s) !== 'off')
+  if (current && current.id !== assistantId) return { id: current.id, state: assistantStateOf(sessions, current.id) }
+  const bound = sessions.find((s) => s.id === assistantId)
+  if (!current && bound && !bound.isAssistant) return { id: assistantId, state: 'break' }
+  return { id: assistantId, state: assistantStateOf(sessions, assistantId) }
 }
 
 /**

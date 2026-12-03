@@ -1,5 +1,5 @@
 import { readFileSync, statSync } from 'node:fs'
-import type { DotCharacter } from '@pray/host/dotCharacter'
+import { ASSISTANT_CHARACTER, type DotCharacter } from '@pray/host/dotCharacter'
 import type { SessionCharacter } from '@pray/host/hq'
 
 /** 인물 프리셋 id 꼴 (아틀라스 meta.jkCorp.characters 의 id). 서버는 아틀라스를 읽지 않아 꼴만 본다 */
@@ -16,6 +16,8 @@ export function parseCharacter(body: unknown): SessionCharacter | null | undefin
   const { id, hair, top, isAuto } = body as { id?: unknown; hair?: unknown; top?: unknown; isAuto?: unknown }
   if (id === null) return null
   if (typeof id !== 'string' || !CHARACTER_ID.test(id)) return undefined
+  // 비서 전용 인물은 다른 세션이 고를 수 없다
+  if (id === ASSISTANT_CHARACTER) return undefined
   const color = (value: unknown): string | null | undefined =>
     value === null || value === undefined ? null : typeof value === 'string' && COLOR.test(value) ? value.toLowerCase() : undefined
   const hairColor = color(hair)
