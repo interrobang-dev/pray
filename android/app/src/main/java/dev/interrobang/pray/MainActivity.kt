@@ -103,6 +103,9 @@ class MainActivity : ComponentActivity() {
     private val voicePermissionPending = AtomicBoolean(false)
     /** Live 계속 듣기 (→ Voice.kt VoiceLiveStreamer). 눌러서 말하기와 마이크를 같이 쓰지 않는다 */
     private val voiceLive = VoiceLiveStreamer { type, pcm, message -> dispatchVoiceLive(type, pcm, message) }
+    /** 비서 답 읽기 (→ Speech.kt). 앱 전체 Live 가 쓴다 (앱 0.2.8 부터) */
+    private val speech by lazy { SpeechReader(this) { type, id, message -> dispatchSpeech(type, id, message) } }
+    @Volatile private var isSpeechCreated = false
     /** 권한 창을 띄운 것이 Live 요청인지 (결과가 오면 그쪽을 시작한다) */
     @Volatile private var isLivePermissionRequest = false
 
@@ -193,6 +196,8 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         isResumedNow = false
         voice.cancel(wait = false)
+        dispatchApp("pause") // 웹이 앱 전체 Live 를 끈다 (옛 웹은 이 이벤트를 모르고 아래 stopped 로 끈다)
+        if (isSpeechCreated) speech.stop()
         voiceLive.stop(notify = true, wait = false) // 웹이 Live 를 끈다 (돌아와도 저절로 다시 듣지 않는다)
         landing.stop()
         AppState.visibleMachineName = null
@@ -239,6 +244,7 @@ class MainActivity : ComponentActivity() {
         backHandler.removeCallbacks(backLongPress)
         voice.cancel(wait = false)
         voiceLive.stop(notify = false, wait = false)
+        if (isSpeechCreated) speech.shutdown()
         fileCallback?.onReceiveValue(null)
         fileCallback = null
         web.destroy()
@@ -282,6 +288,7 @@ class MainActivity : ComponentActivity() {
                 pageUrl = url
                 voice.cancel(wait = false) // 다른 페이지로 가면 녹음을 버린다
                 voiceLive.stop(notify = false, wait = false)
+                if (isSpeechCreated) speech.stop()
                 noteUrl(url)
             }
 
@@ -401,13 +408,45 @@ class MainActivity : ComponentActivity() {
         /** 마지막 녹음 wav(base64). 없으면 "". 한 번 가져가면 비운다 */
         @JavascriptInterface
         fun voiceTakeWav(): String = voice.takeWavBase64()
+
+        /**
+         * 비서 답 읽기: "ok" | "unsupported"(저장한 PC 가 아닌 페이지). 기기 안 한국어 음성으로 읽고 결과는 'pray-tts' {type: done·error, id} 로 (앱 0.2.8 부터).
+         * 앞의 읽기는 멈춘다 (그 id 의 이벤트는 오지 않는다)
+         */
+        @JavascriptInterface
+        fun ttsSpeak(text: String, id: String): String {
+            if (!isSavedMachinePage()) return "unsupported"
+            isSpeechCreated = true
+            speech.speak(text, id)
+            return "ok"
+        }
+
+        /** 읽기를 멈춘다 (이벤트 없음) */
+        @JavascriptInterface
+        fun ttsStop() {
+            if (isSpeechCreated) speech.stop()
+        }
     }
 
     /** 브리지는 모든 페이지·frame 에 노출되니 마이크는 저장한 PC 페이지에서만 연다 */
     private fun canRecordFromPage(): Boolean {
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)) return false
+        return isSavedMachinePage()
+    }
+
+    private fun isSavedMachinePage(): Boolean {
         val url = pageUrl ?: return false
         return Machines.machineFor(url, store.machines) != null
+    }
+
+    private fun dispatchSpeech(type: String, id: String, message: String?) {
+        val script = Speech.eventScript(type, id, message)
+        runOnUiThread { if (!isDestroyed) web.evaluateJavascript(script, null) }
+    }
+
+    private fun dispatchApp(type: String) {
+        val script = Speech.appEventScript(type)
+        runOnUiThread { if (!isDestroyed) web.evaluateJavascript(script, null) }
     }
 
     private fun dispatchVoice(type: String, message: String?) {
