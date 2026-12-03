@@ -2,11 +2,13 @@
  * 알림 그림에 넣을 세션 도트 인물 머리 (순수, Electron 없음). 화면 목록 아바타(web/src/characterArt.ts 의 headImageUrl)와 같은 판·같은 자리:
  * 정면 아틀라스(office-v5-down)의 idle 첫 칸(없으면 typing 첫 칸) 안 머리 정사각형(headRectOf, 보통 44px)을 정면 마스크(office-v5-down-recolor)로 색을 바꾼다
  */
-import type { DotCharacter, DotLook } from './dotCharacter'
+import { ASSISTANT_CHARACTER, type DotCharacter, type DotLook } from './dotCharacter'
 import { parseHex, recolorPixels, type RecolorSlot } from './recolor'
 
 /** 정면 아틀라스 판 이름 (host/src/dotCharacter.ts 의 CHARACTER_SHEET 와 같다) */
 export const FACE_SHEET = 'office-v5-down'
+/** 비서 전용 인물(pray) 정면 판 이름 (host/src/dotCharacter.ts 의 ASSISTANT_SHEET 와 같다). 꼴은 FACE_SHEET 와 같고 인물은 pray 하나 */
+export const ASSISTANT_FACE_SHEET = 'office-pray-down'
 
 interface Rect {
   x: number
@@ -140,4 +142,15 @@ export function facePixels(art: FaceArt, look: DotLook): { pixels: Uint8Array; s
 export function faceFileKey(look: DotLook): string {
   const color = (value: string | null) => (value ? value.replace(/^#/, '') : 'base')
   return `${look.id}-${color(look.hair)}-${color(look.top)}`.replace(/[^A-Za-z0-9-]/g, '_')
+}
+
+/**
+ * 기존 머리 칸에 비서 전용 판의 pray 를 더한 것 (host withAssistantCharacters 와 같은 규칙: 전용 판의 다른 인물은 무시, 이미 있으면 그대로).
+ * 전용 판을 못 받았으면(null) 그대로 — 비서는 dotLookOf 가 대체 인물로 고른다
+ */
+export function withAssistantFaces(art: FaceArt, assistant: FaceArt | null): FaceArt {
+  const character = assistant?.characters.find(({ id }) => id === ASSISTANT_CHARACTER)
+  const head = assistant?.heads.get(ASSISTANT_CHARACTER)
+  if (!character || !head || art.characters.some(({ id }) => id === ASSISTANT_CHARACTER)) return art
+  return { characters: [...art.characters, character], heads: new Map([...art.heads, [ASSISTANT_CHARACTER, head]]) }
 }

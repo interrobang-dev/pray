@@ -228,8 +228,8 @@ import {
 import type { AskQuestion } from './types.js'
 import { serialRunner } from './serialRunner.js'
 import { applySuggestion } from './suggestion.js'
-import { makeCharacterSheetReader, parseCharacter } from './character.js'
-import { assignCharacter, CHARACTER_SHEET, charactersInUse, type CharacterInUse } from '@pray/host/dotCharacter'
+import { makeCharacterListReader, parseCharacter } from './character.js'
+import { ASSISTANT_SHEET, assignCharacter, CHARACTER_SHEET, charactersInUse, type CharacterInUse } from '@pray/host/dotCharacter'
 import { answerBox, decideOutcome, judgeQueue, type QueueJudgement, type UnqueueProgress } from './unqueue.js'
 import { hasBusyWebSessions, switchImpact } from './switchImpact.js'
 import { BTW_TIMEOUT_MESSAGE, BTW_TIMEOUT_MS, BtwStore, parseBtwQuestion, parseBtwResult } from './btw.js'
@@ -677,9 +677,9 @@ app.get('/api/sessions', async (_req, res) => {
 /** 화면과 같은 인물 목록 (정면 아틀라스 meta). 빌드 결과가 아니라 원본을 읽는다 — 서버는 web/dist 없이도 뜬다 */
 /** 설치판 트레이는 앱 리소스의 빌드 결과를 PRAY_APP_WEB_DIST 로 준다 (없으면 저장소 web/dist·web/public) */
 const appWebDist = process.env.PRAY_APP_WEB_DIST
-const readCharacterSheet = makeCharacterSheetReader(
-  appWebDist ? join(appWebDist, 'office', `${CHARACTER_SHEET}.json`) : join(import.meta.dirname, '..', '..', 'web', 'public', 'office', `${CHARACTER_SHEET}.json`),
-)
+const officeArtDir = appWebDist ? join(appWebDist, 'office') : join(import.meta.dirname, '..', '..', 'web', 'public', 'office')
+/** 기존 인물 + 비서 전용 판의 pray (전용 판이 없으면 빼고 — 비서는 대체 인물) */
+const readCharacterSheet = makeCharacterListReader(join(officeArtDir, `${CHARACTER_SHEET}.json`), join(officeArtDir, `${ASSISTANT_SHEET}.json`))
 /** 방금 배정한 인물. 호스트가 띄워 세션 목록에 들기 전에 다음 배정이 오면(팀장이 팀원을 연달아 띄움) 같은 인물을 주지 않게 */
 const recentCharacters = new Map<string, CharacterInUse>()
 const RECENT_CHARACTER_MS = 60_000

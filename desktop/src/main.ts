@@ -34,11 +34,13 @@ import {
   type NotificationSettings,
 } from './notificationSettings'
 import {
+  ASSISTANT_FACE_SHEET,
   buildFaceArt,
   FACE_SHEET,
   faceFileKey,
   facePixels,
   rgbaFromBgra,
+  withAssistantFaces,
   type FaceArt,
   type FaceRecolorJson,
   type FaceSheetJson,
@@ -415,20 +417,23 @@ async function fetchImage(path: string): Promise<RgbaImage> {
  * 화면 목록 아바타와 같은 정면 아틀라스·마스크를 서버에서 받아 인물마다 머리 칸만 잘라 메모리에 둔다 (한 번만. 실패하면 다음 알림 때 다시).
  * 아틀라스 전체 픽셀은 들고 있지 않는다
  */
-let faceArtPromise: Promise<FaceArt> | null = null
-function loadFaceArt(): Promise<FaceArt> {
-  faceArtPromise ??= (async () => {
+const faceArtPromises = new Map<string, Promise<FaceArt>>()
+function loadFaceArt(faceSheet: string = FACE_SHEET): Promise<FaceArt> {
+  const cached = faceArtPromises.get(faceSheet)
+  if (cached) return cached
+  const promise = (async () => {
     const [sheet, recolor] = await Promise.all([
-      fetchOk(`/office/${FACE_SHEET}.json`).then((response) => response.json() as Promise<FaceSheetJson>),
-      fetchOk(`/office/${FACE_SHEET}-recolor.json`).then((response) => response.json() as Promise<FaceRecolorJson>),
+      fetchOk(`/office/${faceSheet}.json`).then((response) => response.json() as Promise<FaceSheetJson>),
+      fetchOk(`/office/${faceSheet}-recolor.json`).then((response) => response.json() as Promise<FaceRecolorJson>),
     ])
-    const [atlas, mask] = await Promise.all([fetchImage(`/office/${FACE_SHEET}.png`), fetchImage(`/office/${encodeURIComponent(recolor.mask)}`)])
+    const [atlas, mask] = await Promise.all([fetchImage(`/office/${faceSheet}.png`), fetchImage(`/office/${encodeURIComponent(recolor.mask)}`)])
     return buildFaceArt(sheet, recolor, atlas, mask)
   })().catch((error: unknown) => {
-    faceArtPromise = null
+    faceArtPromises.delete(faceSheet)
     throw error
   })
-  return faceArtPromise
+  faceArtPromises.set(faceSheet, promise)
+  return promise
 }
 
 /** 세션 도트 인물 머리 그림 (화면과 같은 dotLookOf 규칙). 아틀라스를 못 받았거나 인물이 아틀라스·마스크에 없으면 null (Pray 마크) */
@@ -440,6 +445,14 @@ async function sessionFace(session: NotifySession | undefined): Promise<{ key: s
   } catch (error) {
     console.warn(`알림 인물 그림을 못 받아 Pray 마크로 띄운다: ${String(error)}`)
     return null
+  }
+  // 비서는 전용 판(pray)을 더 받는다. 못 받으면 대체 인물(lead-suit) 얼굴
+  if (session.isAssistant) {
+    const assistant = await loadFaceArt(ASSISTANT_FACE_SHEET).catch((error: unknown) => {
+      console.warn(`비서 전용 인물 판을 못 받아 대체 인물로 띄운다: ${String(error)}`)
+      return null
+    })
+    art = withAssistantFaces(art, assistant)
   }
   const look = dotLookOf(session, art.characters)
   const face = look ? facePixels(art, look) : null

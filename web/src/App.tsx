@@ -51,8 +51,8 @@ import { LEAD_POSITION, MEMBER_POSITION, editableNameOf, modalName, modalPositio
 import { PositionChip } from './PositionChip'
 import { CharacterPicker, type CharacterChoice } from './CharacterPicker'
 import { seatPlaceOf } from './dotState'
-import { headImageUrl, loadHeadArt, type HeadArt } from './characterArt'
-import { assignCharacter, charactersInUse, dotLookOf, type DotCharacter, type DotLook } from '@pray/host/dotCharacter'
+import { ASSISTANT_ATLAS, headImageUrl, loadHeadArt, type HeadArt } from './characterArt'
+import { ASSISTANT_CHARACTER, assignCharacter, charactersInUse, dotLookOf, withAssistantCharacters, type DotCharacter, type DotLook } from '@pray/host/dotCharacter'
 import {
   attendanceOf,
   formatDateTime,
@@ -400,6 +400,8 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   const [isOfficeHidden, setIsOfficeHidden] = useState(readIsOfficeHidden)
   /** 목록 아바타를 도트 인물 머리로 그릴 아틀라스. 읽기 전·못 읽으면 빈 칩 */
   const [dotHeadArt, setDotHeadArt] = useState<HeadArt | null>(null)
+  /** 비서 전용 판(pray)의 머리 아틀라스. 비서가 목록에 있을 때만 받는다. 읽기 전·못 읽으면 비서는 대체 인물(lead-suit) 머리 */
+  const [assistantHeadArt, setAssistantHeadArt] = useState<HeadArt | null>(null)
   /** 데스크톱에서 사무실을 숨긴 화면: 패널이 목록 오른쪽 폭을 다 쓰고, 세션을 안 골랐으면 그 자리에 안내 */
   const isOfficeHiddenLayout = !isNarrow && isOfficeHidden
   /** 사무실이 보일 때 오른쪽 패널 폭. 패널 왼쪽 가장자리를 끌어 바꾼다 (CSS 가 창 폭에 맞춰 다시 줄인다) */
@@ -448,6 +450,25 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
       isCurrent = false
     }
   }, [])
+
+  // 비서 머리 판은 비서가 목록에 생길 때 받는다 (못 읽으면 다음에 비서가 생길 때·새로고침 때 다시)
+  const hasAssistant = snapshot.sessions.some((s) => s.isAssistant)
+  useEffect(() => {
+    if (!hasAssistant || assistantHeadArt) return
+    let isCurrent = true
+    loadHeadArt(ASSISTANT_ATLAS.down).then(
+      (art) => isCurrent && setAssistantHeadArt(art),
+      (error: unknown) => console.warn('비서 전용 인물 판을 읽지 못해 대체 인물로 그린다', error),
+    )
+    return () => {
+      isCurrent = false
+    }
+  }, [hasAssistant, assistantHeadArt])
+  /** 목록 아바타·자동 인물이 보는 인물 목록 (기존 + 비서 전용 판을 읽었으면 pray). 머리 판을 읽기 전이면 null */
+  const dotCharacters = useMemo(
+    () => (dotHeadArt ? withAssistantCharacters(dotHeadArt.sheet.characters, assistantHeadArt?.sheet.characters ?? []) : null),
+    [dotHeadArt, assistantHeadArt],
+  )
 
   // 첫 목록이 그려진 뒤 한가할 때 나머지 조각을 미리 받는다 (탭을 처음 여는 기다림과 웹 업데이트 뒤 못 받는 일을 줄인다). 사무실은 보일 때만 받는다
   const isListLoaded = snapshot.sessions.length > 0
@@ -962,7 +983,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
       if (!(await confirmDialog(message, { confirmLabel: 'End & start', isDanger: true }))) return
     }
     // 인물: 직접 고른 것·뽑은 후보는 그대로, 그대로 Auto 면 창에 보이던 자동 인물을 자동 배정으로 (아틀라스를 못 읽었으면 빼서 서버가 배정)
-    const characters = dotHeadArt?.sheet.characters
+    const characters = dotCharacters ?? undefined
     const autoCharacter = sessionCharacter.id === null && characters ? newSessionAutoLook(sessionForm.teamId, characters) : null
     const character = sessionCharacter.id ? sessionCharacter : autoCharacter ? { ...autoCharacter, isAuto: true } : undefined
     setIsSessionSubmitting(true)
@@ -1292,7 +1313,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
     const target = kind === 'new' ? sessionForm : renameTarget
     if (!target || isAutoBusy) return
     const teamId = target.teamId ?? null
-    const characters = dotHeadArt?.sheet.characters ?? []
+    const characters = dotCharacters ?? []
     const choice = kind === 'new' ? sessionCharacter : renameCharacter
     let gender = kind === 'new' ? newSessionGender(teamId) : renameTarget ? renameGenderOf(renameTarget) : null
     if (teamId) {
@@ -2001,8 +2022,9 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
 
   /** 세션 아바타: 도트 인물 머리 그림 + 상태 테두리 클래스 (목록 세션 줄·첫 화면 최근 세션) */
   function renderAvatar(session: Session) {
-    const look = dotHeadArt ? dotLookOf(session, dotHeadArt.sheet.characters) : null
-    const headUrl = look && dotHeadArt ? headImageUrl(dotHeadArt, look) : null
+    const look = dotCharacters ? dotLookOf(session, dotCharacters) : null
+    const headArt = look?.id === ASSISTANT_CHARACTER ? assistantHeadArt : dotHeadArt
+    const headUrl = look && headArt ? headImageUrl(headArt, look) : null
     const attendance = attendanceOf(session)
     const ring = attendance === 'present' ? (seatPlaceOf(session, now) === 'desk' ? session.status : 'lounge') : attendance
     const roleLabel = session.role === 'lead' ? (session.partId ? 'Part lead' : 'Lead') : null

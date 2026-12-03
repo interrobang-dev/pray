@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as web from '../../web/src/headRect'
-import { buildFaceArt, cutRgba, faceFileKey, facePixels, headRectOf, rgbaFromBgra, type FaceRecolorJson, type FaceSheetJson, type RgbaImage } from './noticeFace'
+import { dotLookOf } from './dotCharacter'
+import { buildFaceArt, cutRgba, faceFileKey, facePixels, headRectOf, rgbaFromBgra, withAssistantFaces, type FaceArt, type FaceRecolorJson, type FaceSheetJson, type RgbaImage } from './noticeFace'
 import { parseHex, recolorPixels } from './recolor'
 
 function image(width: number, height: number, pixelAt: (x: number, y: number) => number[]): RgbaImage {
@@ -120,5 +121,24 @@ describe('faceFileKey', () => {
     expect(faceFileKey({ id: 'lead-suit', hair: null, top: null })).toBe('lead-suit-base-base')
     expect(faceFileKey({ id: 'afro', hair: '#e3b860', top: '#2E3A66' })).toBe('afro-e3b860-2E3A66')
     expect(faceFileKey({ id: '../x', hair: null, top: null })).toBe('___x-base-base')
+  })
+})
+
+describe('withAssistantFaces', () => {
+  const head = (value: number) => ({ size: 1, pixels: new Uint8Array([value, 0, 0, 255]), mask: new Uint8Array(4), bases: { hair: '#000000', top: '#000000' } })
+  const main: FaceArt = { characters: [{ id: 'lead-suit', pool: 'lead' }], heads: new Map([['lead-suit', head(1)]]) }
+  const pray: FaceArt = {
+    characters: [{ id: 'pray', pool: 'member' }, { id: 'stray', pool: 'member' }],
+    heads: new Map([['pray', head(2)], ['stray', head(3)]]),
+  }
+
+  it('비서는 전용 판이 있으면 pray 얼굴, 없으면 대체 인물 얼굴', () => {
+    const merged = withAssistantFaces(main, pray)
+    expect(merged.characters.map(({ id }) => id)).toEqual(['lead-suit', 'pray'])
+    expect([...merged.heads.keys()]).toEqual(['lead-suit', 'pray'])
+    const assistant = { id: 'a', role: null, isAssistant: true }
+    expect(facePixels(merged, dotLookOf(assistant, merged.characters)!)?.pixels[0]).toBe(2)
+    expect(withAssistantFaces(main, null)).toBe(main)
+    expect(dotLookOf(assistant, main.characters)?.id).toBe('lead-suit')
   })
 })

@@ -19,10 +19,10 @@ import {
 import { attendanceOf, offDutyLabel, statusLabel, type Office as OfficeData, type Session, type Team } from './types'
 import { officeSceneKey } from './officeScene'
 import { remainingCount } from './teamTodos'
-import { dotLookOf, type DotCharacter, type DotLook } from '@pray/host/dotCharacter'
+import { ASSISTANT_CHARACTER, dotLookOf, withAssistantCharacters, type DotCharacter, type DotLook } from '@pray/host/dotCharacter'
 import { dotStateOf, loungeLabel, seatPlaceKey, seatPlaceOf, turnEndedAtOf, type DotState } from './dotState'
 import { overflowNames, planLounge, type LoungeDirection, type LoungeMeta, type LoungePerson, type LoungePlan } from './lounge'
-import { CHARACTER_ATLAS, loadRecolorArt, paintCharacter, type CharacterDirection, type RecolorArt } from './characterArt'
+import { ASSISTANT_ATLAS, CHARACTER_ATLAS, loadRecolorArt, withAssistantByState, paintCharacter, type CharacterDirection, type RecolorArt } from './characterArt'
 import {
   GROUP_LABEL_H,
   dropGroup,
@@ -308,8 +308,13 @@ interface PropsSheetMeta extends DotSheetMeta {
 interface DotArt {
   /** 방향별 인물 (office-v5-down·up·right). left 는 right 를 뒤집어 그린다 */
   people: Record<CharacterDirection, Spritesheet>
-  /** 인물 프리셋 (정면 아틀라스의 목록. 세 방향 모두 같은 인물) */
+  /** 인물 프리셋 (정면 아틀라스의 목록. 세 방향 모두 같은 인물). 비서 전용 판을 읽었으면 pray 를 더한 것은 charactersOf */
   characters: DotCharacter[]
+  /**
+   * 비서 전용 인물 판 (office-pray-down·up·right, 인물은 pray 하나). 비서가 있는 장면을 처음 그릴 때 읽기 시작한다 (null = 아직 안 읽음).
+   * 읽는 중·실패면 비서는 대체 인물(lead-suit)로 그리고, 다 읽으면 onRecolorLoaded 로 다시 그린다
+   */
+  assistantPeople: Record<CharacterDirection, Spritesheet> | 'loading' | 'failed' | null
   /** 책상·의자·칸막이·부스·아이콘·화분 (office-v5-props) */
   props: Spritesheet
   propsMeta: PropsSheetMeta
@@ -333,7 +338,7 @@ interface DotArt {
   tiles: Record<string, { texture: Texture; meta: DotTileMeta }>
   /** 방향별 인물 머리·윗옷 색 바꾸기. 정면은 처음에 읽고, 뒷모습·옆모습은 고른 색이 있는 자리가 생길 때 읽는다 (읽는 중·실패면 기본색) */
   recolor: Map<CharacterDirection, RecolorArt | 'loading' | 'failed'>
-  /** 뒷모습·옆모습 색 바꾸기를 다 읽으면 부른다 (다시 그리기) */
+  /** 뒷모습·옆모습 색 바꾸기·비서 전용 판을 다 읽으면 부른다 (다시 그리기) */
   onRecolorLoaded: () => void
   /** 색을 바꾼 인물 프레임: `방향|인물|머리|윗옷` → 프레임 이름 → 텍스처. 처음 그릴 때 만들고 계속 쓴다 */
   recolored: Map<string, Record<string, Texture>>
@@ -398,6 +403,7 @@ async function loadDotArt(): Promise<DotArt> {
   return {
     people,
     characters: metaOf(down).characters ?? [],
+    assistantPeople: null,
     props,
     propsMeta,
     propSizes,
@@ -453,6 +459,70 @@ function recolorOf(art: DotArt, direction: CharacterDirection): RecolorArt | nul
   return state === 'loading' || state === 'failed' ? null : state
 }
 
+/** 비서 전용 판을 읽기 시작한다 (비서가 있는 장면에서만 — 비서가 없으면 판을 받지 않는다). 다 읽으면 onRecolorLoaded 로 다시 그린다 */
+function loadAssistantPeople(art: DotArt): void {
+  if (art.assistantPeople !== null) return
+  art.assistantPeople = 'loading'
+  Promise.all(DIRECTIONS.map((direction) => Assets.load<Spritesheet>(`/office/${ASSISTANT_ATLAS[direction]}.json`))).then(
+    ([down, up, right]) => {
+      for (const sheet of [down, up, right]) sheet.textureSource.scaleMode = 'nearest'
+      art.assistantPeople = { down, up, right }
+      art.onRecolorLoaded()
+    },
+    (error: unknown) => {
+      console.warn('비서 전용 인물 판을 읽지 못해 대체 인물로 그린다', error)
+      art.assistantPeople = 'failed'
+    },
+  )
+}
+
+/** 인물 목록: 기존 판 + 비서 전용 판을 읽었으면 그 pray (읽기 전·실패면 비서는 dotLookOf 가 대체 인물로 고른다) */
+function charactersOf(art: DotArt): DotCharacter[] {
+  const people = art.assistantPeople
+  if (people === null || people === 'loading' || people === 'failed') return art.characters
+  return withAssistantCharacters(art.characters, (people.down.data.meta as unknown as { jkCorp: DotSheetMeta }).jkCorp.characters ?? [])
+}
+
+/** 비서 전용 판의 meta.jkCorp (읽기 전·실패면 null). pray 의 라운지·퇴근 거리 자리 메타가 v5-props·v6 와 같은 키 경로로 있다 */
+function assistantMetaOf(art: DotArt, direction: CharacterDirection): AssistantSheetMeta | null {
+  const people = art.assistantPeople
+  if (people === null || people === 'loading' || people === 'failed') return null
+  return (people[direction].data.meta as unknown as { jkCorp?: AssistantSheetMeta }).jkCorp ?? null
+}
+
+interface AssistantSheetMeta {
+  lounge?: Pick<LoungeMeta, 'sideOffsetY'>
+  street?: Partial<Pick<StreetMeta, 'sideSeatLift' | 'headBox'>>
+}
+
+/** 라운지 자리 메타 + 전용 판의 pray 옆모습 높이 */
+function loungeMetaOf(art: DotArt): LoungeMeta | null {
+  const base = art.propsMeta.lounge ?? null
+  const extra = assistantMetaOf(art, 'right')?.lounge?.sideOffsetY
+  if (!base || !extra) return base
+  return { ...base, sideOffsetY: withAssistantByState(base.sideOffsetY, extra) }
+}
+
+/** 퇴근 거리 메타 + 전용 판의 pray 카페 의자 높이(옆모습)·창 얼굴 머리 상자(정면) */
+function streetMetaOf(art: DotArt): StreetMeta {
+  const base = art.streetMeta
+  const lift = assistantMetaOf(art, 'right')?.street?.sideSeatLift
+  const head = assistantMetaOf(art, 'down')?.street?.headBox?.[ASSISTANT_CHARACTER]
+  if (!lift && !head) return base
+  return {
+    ...base,
+    sideSeatLift: (withAssistantByState(base.sideSeatLift, lift) ?? {}) as StreetMeta['sideSeatLift'],
+    headBox: head ? { ...base.headBox, [ASSISTANT_CHARACTER]: head } : base.headBox,
+  }
+}
+
+/** 그 인물·방향 그림이 든 판 (pray 는 전용 판 — charactersOf 에 pray 가 있을 때만 그 인물로 그리므로 읽혀 있다) */
+function peopleSheetOf(art: DotArt, direction: CharacterDirection, character: string): Spritesheet {
+  const people = art.assistantPeople
+  if (character === ASSISTANT_CHARACTER && people !== null && people !== 'loading' && people !== 'failed') return people[direction]
+  return art.people[direction]
+}
+
 /** 그 방향 인물 애니메이션 이름. 정면은 v3 때 그대로 `char/<id>/<상태>`, 뒷모습·옆모습은 `char/<id>/<방향>/<상태>` */
 function animationKey(direction: CharacterDirection, character: string, state: DotState): string {
   return direction === 'down' ? `char/${character}/${state}` : `char/${character}/${direction}/${state}`
@@ -460,7 +530,7 @@ function animationKey(direction: CharacterDirection, character: string, state: D
 
 /** 그 방향·인물의 프레임 텍스처들. 고른 색이 있으면 색을 바꾼 것 (조합마다 한 번 만든다) */
 function characterTextures(art: DotArt, direction: CharacterDirection, look: DotLook): Record<string, Texture> {
-  const sheet = art.people[direction]
+  const sheet = peopleSheetOf(art, direction, look.id)
   const { id: character, hair, top } = look
   if (!hair && !top) return sheet.textures
   const recolor = recolorOf(art, direction)
@@ -1012,7 +1082,7 @@ function drawDotLounge(
  * doze 대역은 흐리게(isDim) 한다. 그 방향 그림이 아예 없으면 정면으로
  */
 function dotFrames(art: DotArt, direction: CharacterDirection, look: DotLook, state: DotState): { textures: Texture[]; fps: number; isDim: boolean } {
-  const sheet = art.people[direction]
+  const sheet = peopleSheetOf(art, direction, look.id)
   const key = animationKey(direction, look.id, state)
   const frames = characterTextures(art, direction, look)
   const names = sheet.data.animations?.[key]
@@ -1077,7 +1147,7 @@ function drawPlate(plate: { color: number; light: number }, at: Rect): Graphics 
 
 /** 세션이 앉을 인물과 색: 사용자가 고른 인물(아틀라스에 있을 때만)과 색 → 세션 ID 해시로 고른 프리셋 (지시자는 리더 풀) */
 function lookOf(session: Session, art: DotArt): DotLook {
-  return dotLookOf(session, art.characters) ?? { id: session.role === 'lead' ? 'lead' : 'member', hair: null, top: null }
+  return dotLookOf(session, charactersOf(art)) ?? { id: session.role === 'lead' ? 'lead' : 'member', hair: null, top: null }
 }
 
 /** 책상에 앉은 사람 (anchor 0). 휴식·라운지에 갔으면 null */
@@ -1411,7 +1481,7 @@ function seatedPersonSprite(art: DotArt, look: DotLook, dir: LoungeDirection, st
   const direction = dir === 'left' ? 'right' : dir
   const { textures, fps } = dotFrames(art, direction, look, state)
   const sprite = new AnimatedSprite({ textures, autoUpdate: false })
-  const spec = (art.people[direction].data.meta as unknown as { jkCorp: DotSheetMeta }).jkCorp.spec
+  const spec = (peopleSheetOf(art, direction, look.id).data.meta as unknown as { jkCorp: DotSheetMeta }).jkCorp.spec
   if (spec) sprite.anchor.set(spec.anchorX / spec.cell[0], spec.baseline / spec.cell[1])
   if (dir === 'left') sprite.scale.x = -1
   if (textures.length > 1) {
@@ -1478,7 +1548,7 @@ function drawDotStreet(
   phase: DayPhase,
   looks: Map<string, DotLook>,
 ): { container: Container; animations: AnimatedSprite[]; plates: StreetPlate[] } {
-  const meta = art.streetMeta
+  const meta = streetMetaOf(art)
   const look = meta.phases[phase]
   const tint = hexColor(look.tint)
   const { front } = meta
@@ -1811,6 +1881,8 @@ export function Office(props: Props) {
         for (const [direction, state] of art.recolor) {
           if (state === 'failed') art.recolor.delete(direction)
         }
+        // 비서 전용 판도 못 읽었으면 마운트마다 다시 읽어 본다
+        if (art.assistantPeople === 'failed') art.assistantPeople = null
         const onRecolorLoaded = () => {
           if (!isDisposed) requestRedraw(true)
         }
@@ -2035,12 +2107,12 @@ export function Office(props: Props) {
           const { sessions } = latest.current
           const looks = new Map<string, DotLook>()
           for (const session of sessions) {
-            const look = attendanceOf(session) === 'off' ? dotLookOf(session, art.characters) : null
+            const look = attendanceOf(session) === 'off' ? dotLookOf(session, charactersOf(art)) : null
             if (look) looks.set(session.id, look)
           }
           const people = streetPeopleOf(sessions, now)
           const plan = planStreet(
-            art.streetMeta,
+            streetMetaOf(art),
             planWidth * DOT_SCALE,
             people.flatMap((person) => {
               const look = looks.get(person.id)
@@ -2140,7 +2212,7 @@ export function Office(props: Props) {
           }
           const { lounge } = layout
           const fixtures = loungeFixtures(lounge, art.propSizes)
-          const plan = planLounge(art.propsMeta.lounge ?? null, fixtures, art.propSizes, people)
+          const plan = planLounge(loungeMetaOf(art), fixtures, art.propSizes, people)
           const drawn = drawDotLounge(lounge, art, fixtures, plan, looks, selectedId)
           world.addChild(drawn.container)
           for (const animation of drawn.animations) animations.add(animation)
@@ -2225,6 +2297,8 @@ export function Office(props: Props) {
           const { office, sessions, selectedId } = latest.current
           const now = Date.now()
           drawnSceneKey = sceneKeyAt(now)
+          // 비서가 있을 때만 전용 판을 받는다 (읽는 동안은 대체 인물, 다 읽으면 다시 그린다)
+          if (sessions.some((session) => session.isAssistant)) loadAssistantPeople(art)
           // 새 그림을 그리고, 화살표·자리 카드도 새 자리를 따라가게
           wake()
           // 지난 그림은 destroy 해 글자 텍스처·Graphics 의 GPU 자료를 돌려준다. 텍스처(모듈 캐시 dotArtOnce 의 것)는 지우지 않는다 — texture: true 를 주면 안 된다

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { charactersOfSheet, makeCharacterSheetReader, parseCharacter } from './character.js'
+import { charactersOfSheet, makeCharacterListReader, makeCharacterSheetReader, parseCharacter } from './character.js'
 
 describe('parseCharacter', () => {
   it("rejects the assistant's own character", () => {
@@ -60,6 +60,27 @@ describe('makeCharacterSheetReader', () => {
       expect(read()).toBe(first)
       writeFileSync(path, '{ broken')
       expect(read()).toBeNull()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('makeCharacterListReader', () => {
+  it('adds pray from the dedicated sheet only when that sheet reads, and needs the main sheet', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'jk-sheet-'))
+    try {
+      const main = join(dir, 'main.json')
+      const pray = join(dir, 'pray.json')
+      const read = makeCharacterListReader(main, pray)
+      writeFileSync(pray, JSON.stringify({ meta: { jkCorp: { characters: [{ id: 'pray', pool: 'member', gender: 'female' }] } } }))
+      expect(read()).toBeNull()
+      writeFileSync(main, JSON.stringify({ meta: { jkCorp: { characters: [{ id: 'lead-suit', pool: 'lead' }] } } }))
+      expect(read()?.map((c) => c.id)).toEqual(['lead-suit', 'pray'])
+      writeFileSync(pray, '{ broken')
+      expect(read()?.map((c) => c.id)).toEqual(['lead-suit'])
+      rmSync(pray)
+      expect(read()?.map((c) => c.id)).toEqual(['lead-suit'])
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

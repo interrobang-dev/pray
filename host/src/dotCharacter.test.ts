@@ -11,6 +11,7 @@ import {
   pickDotCharacter,
   poolOf,
   TOP_COLORS,
+  withAssistantCharacters,
   type CharacterInUse,
   type DotCharacter,
   type DotLook,
@@ -247,6 +248,19 @@ describe('assistant character (fixed "pray")', () => {
     }
     expect(assistantLookOf([{ id: 'x', pool: 'member' }])).toEqual({ id: 'x', hair: null, top: null })
     expect(assistantLookOf([])).toBeNull()
+  })
+
+  it('takes pray only from the dedicated sheet, and falls back when that sheet is missing', () => {
+    const sheet: DotCharacter[] = [{ id: 'pray', pool: 'member', gender: 'female' }, { id: 'stray', pool: 'member' }]
+    const merged = withAssistantCharacters(atlas, sheet)
+    expect(merged.map((c) => c.id)).toEqual(['lead', 'lead-suit', 'member', 'pray'])
+    expect(withAssistantCharacters(atlas, [])).toBe(atlas)
+    expect(withAssistantCharacters(withPray, sheet)).toBe(withPray)
+    const assistant = { id: 'a1', role: null, isAssistant: true }
+    expect(dotLookOf(assistant, merged)?.id).toBe(ASSISTANT_CHARACTER)
+    expect(dotLookOf(assistant, withAssistantCharacters(atlas, []))?.id).toBe(ASSISTANT_FALLBACK_CHARACTER)
+    // 전용 판이 있어도 다른 세션의 해시 고르기는 그대로
+    for (let index = 0; index < 50; index++) expect(pickDotCharacter(`s-${index}`, merged)).toBe(pickDotCharacter(`s-${index}`, atlas))
   })
 
   it('keeps pray out of everyone else: candidates, hash picks, saved picks and auto assignment', () => {
