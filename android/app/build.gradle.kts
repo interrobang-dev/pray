@@ -12,8 +12,8 @@ android {
         minSdk = 29
         targetSdk = 35
         // 덮어 설치하려면 올린다 (→ .claude/rules/android.md)
-        versionCode = 11
-        versionName = "0.2.8"
+        versionCode = 12
+        versionName = "0.2.9"
     }
 
     buildTypes {
