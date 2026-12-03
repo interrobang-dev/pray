@@ -19,6 +19,21 @@ import {
 import { attendanceOf, offDutyLabel, statusLabel, type Office as OfficeData, type Session, type Team } from './types'
 import { officeSceneKey } from './officeScene'
 import { remainingCount } from './teamTodos'
+import {
+  CHAIR_TONES,
+  RUG_COUNT,
+  chairToneOf,
+  doorOf,
+  floorPattern,
+  roomPlantOf,
+  sidePropsOf,
+  spreadPick,
+  type FloorMaterial,
+  type SideProp,
+} from './officeRooms'
+import { parseHex, recolorPixel } from './recolor'
+import { subscribeTheme } from './theme'
+import { DEFAULT_VARS } from './palettes'
 import { ASSISTANT_CHARACTER, dotLookOf, withAssistantCharacters, type DotCharacter, type DotLook } from '@pray/host/dotCharacter'
 import { dotStateOf, loungeLabel, seatPlaceKey, seatPlaceOf, turnEndedAtOf, type DotState } from './dotState'
 import { overflowNames, planLounge, type LoungeDirection, type LoungeMeta, type LoungePerson, type LoungePlan } from './lounge'
@@ -135,7 +150,6 @@ const COLOR = {
   external: 0x8a8f9c,
   externalLight: 0xb9bbc6,
   partLine: 0xa7acb7,
-  islandLine: 0xaeb3bc,
   navyDark: 0x1d2747,
 }
 
@@ -595,6 +609,147 @@ function hexColor(value: string): number {
 /** 도트 그림의 외곽선색 (생성 에셋의 1px 진한 외곽선과 같은 쪽) */
 const DOT_OUTLINE = 0x2b2a33
 
+// ---------- 방 구조 색·바닥 무늬 (규칙은 officeRooms.ts) ----------
+
+/** 바닥 무늬 세 칸 색: 바탕·다른 결·이음선 */
+type FloorColors = [number, number, number]
+
+/** style.css 의 --floor·--office-* 를 읽은 값 (라이트·다크. 팔레트는 바꾸지 않는다). key = 다시 그릴지 가르는 문자열 */
+interface RoomColors {
+  key: string
+  corridor: FloorColors
+  wall: number
+  wallTop: number
+  sign: number
+  signText: number
+  /** 방 바닥 (모든 방 같은 널마루) */
+  room: FloorColors
+  rugs: number[]
+  /** 다크 모드 (파트 글자만 모드로 가른다) */
+  isDark: boolean
+}
+
+function readRoomColors(): RoomColors {
+  const style = getComputedStyle(document.documentElement)
+  const isDark = document.documentElement.dataset.theme === 'dark'
+  const fallback = DEFAULT_VARS[isDark ? 'dark' : 'light'] as Record<string, string>
+  const values: string[] = []
+  const read = (name: string) => {
+    const value = style.getPropertyValue(`--${name}`).trim() || fallback[name] || '#888888'
+    values.push(value)
+    return hexColor(value)
+  }
+  const corridor: FloorColors = [read('floor'), read('office-floor-alt'), read('office-floor-line')]
+  const colors = {
+    corridor,
+    wall: read('office-wall'),
+    wallTop: read('office-wall-top'),
+    sign: read('office-sign'),
+    signText: read('office-sign-text'),
+    room: [read('office-room'), read('office-room-alt'), read('office-room-line')] as FloorColors,
+    rugs: Array.from({ length: RUG_COUNT }, (_, i) => read(`office-rug-${i + 1}`)),
+  }
+  return { ...colors, isDark, key: `${isDark ? 'dark' : 'light'},${values.join(',')}` }
+}
+
+/** a 와 b 를 t(0..1)만큼 섞은 색 (0xrrggbb) */
+function mixColor(a: number, b: number, t: number): number {
+  const channel = (shift: number) => Math.round(((a >> shift) & 255) * (1 - t) + ((b >> shift) & 255) * t)
+  return (channel(16) << 16) | (channel(8) << 8) | channel(0)
+}
+
+/**
+ * 바닥 무늬 텍스처 (officeRooms.ts floorPattern 을 그 색으로 칠한 canvas). 재질·색 조합마다 한 번 만들고 페이지가 살아 있는 동안 쓴다 —
+ * 테마를 바꿀 때만 새 조합이 생긴다 (몇 벌). 그린 것을 destroy 할 때 texture: true 를 주지 않으므로 지워지지 않는다
+ */
+const floorTextures = new Map<string, Texture>()
+function floorTexture(material: FloorMaterial, colors: FloorColors): Texture {
+  const key = `${material}|${colors.join(',')}`
+  let texture = floorTextures.get(key)
+  if (texture) return texture
+  const pattern = floorPattern(material)
+  const canvas = document.createElement('canvas')
+  canvas.width = pattern.w
+  canvas.height = pattern.h
+  const context = canvas.getContext('2d')!
+  const image = context.createImageData(pattern.w, pattern.h)
+  pattern.cells.forEach((cell, i) => {
+    const color = colors[cell]
+    image.data[i * 4] = (color >> 16) & 255
+    image.data[i * 4 + 1] = (color >> 8) & 255
+    image.data[i * 4 + 2] = color & 255
+    image.data[i * 4 + 3] = 255
+  })
+  context.putImageData(image, 0, 0)
+  texture = Texture.from(canvas)
+  texture.source.scaleMode = 'nearest'
+  floorTextures.set(key, texture)
+  return texture
+}
+
+function floorTiling(material: FloorMaterial, colors: FloorColors, width: number, height: number): TilingSprite {
+  return new TilingSprite({ texture: floorTexture(material, colors), width, height })
+}
+
+/**
+ * 팀 의자 색 (officeRooms.ts CHAIR_TONES): 의자 그림의 파란 천 픽셀만 그 색으로 바꾼 텍스처 (recolor.ts 의 recolorPixel — 인물 색 바꾸기와 같은 규칙).
+ * 의자·색마다 한 번 만든다. 0 번(null)이면 아틀라스 그대로
+ */
+const chairTextures = new Map<string, Texture>()
+function chairTexture(art: DotArt, name: string, tone: number): Texture {
+  const base = art.props.textures[name]
+  const target = CHAIR_TONES[tone]
+  if (!target) return base
+  const key = `${name}|${target}`
+  let texture = chairTextures.get(key)
+  if (texture) return texture
+  const { frame } = base
+  const canvas = document.createElement('canvas')
+  canvas.width = frame.width
+  canvas.height = frame.height
+  const context = canvas.getContext('2d', { willReadFrequently: true })!
+  context.drawImage(base.source.resource as CanvasImageSource, frame.x, frame.y, frame.width, frame.height, 0, 0, frame.width, frame.height)
+  const image = context.getImageData(0, 0, frame.width, frame.height)
+  const data = image.data
+  // 천 = 파랑이 빨강보다 뚜렷이 큰 픽셀. 기준색 = 그 평균
+  const isCloth = (i: number) => data[i + 3] > 0 && data[i + 2] > data[i] + 18 && data[i + 2] >= data[i + 1]
+  const sum = [0, 0, 0]
+  let count = 0
+  for (let i = 0; i < data.length; i += 4) {
+    if (!isCloth(i)) continue
+    sum[0] += data[i]
+    sum[1] += data[i + 1]
+    sum[2] += data[i + 2]
+    count++
+  }
+  if (count > 0) {
+    const mean: [number, number, number] = [sum[0] / count, sum[1] / count, sum[2] / count]
+    const to = parseHex(target)
+    for (let i = 0; i < data.length; i += 4) {
+      if (!isCloth(i)) continue
+      const [r, g, b] = recolorPixel([data[i], data[i + 1], data[i + 2]], mean, to)
+      data[i] = r
+      data[i + 1] = g
+      data[i + 2] = b
+    }
+    context.putImageData(image, 0, 0)
+  }
+  texture = Texture.from(canvas)
+  texture.source.scaleMode = 'nearest'
+  chairTextures.set(key, texture)
+  return texture
+}
+
+/** 화분 열·방 구석 소품 (아래 가운데 x, 아래 끝 y). 화분은 좌우 뒤집기 */
+function sidePropSprite(art: DotArt, item: SideProp, x: number, bottom: number): Sprite {
+  const sheet = item.sheet === 'env' ? art.env : art.props
+  const sprite = new Sprite(sheet.textures[`prop/${item.prop}`])
+  sprite.anchor.set(0.5, 1)
+  sprite.position.set(x, bottom)
+  if (item.isFlipped) sprite.scale.x = -1
+  return sprite
+}
+
 /** 벽 장식을 거는 창 칸: 유리 자리(벽 타일 x 8..136, 행은 build.py 메타의 glass)를 벽색으로 메운다 */
 const WALL_GLASS_X = 8
 const WALL_GLASS_W = 129
@@ -607,15 +762,16 @@ const WALL_FRAME = 0x16171a
 /**
  * 도트 바닥·벽·창밖. 벽 타일(144×120 = 벽 높이 WALL_H × DOT_SCALE)은 창 유리가 투명이라 그 뒤에 그 시간대 창밖을 깐다.
  * 창밖 타일 폭(432)은 창틀 기둥 간격(144)의 배수라 반복 경계가 늘 기둥 뒤에 숨는다. 창밖은 아래(지평선)를 유리 아래 끝에 맞춘다.
- * 열린 바닥(통로)은 밝은 타일 (48 격자라 바닥 격자와 맞는다). 벽 장식을 거는 창 칸은 유리를 벽색으로 메우고,
+ * 열린 바닥(통로)은 코드로 그린 큰 판석 (96 격자라 바닥 격자와 맞는다). 벽 장식을 거는 창 칸은 유리를 벽색으로 메우고,
  * 이웃한 두 칸이 모두 장식 칸이면 그 사이 기둥도 메워 한 벽으로 잇는다 (창틀 위·아래 줄도 잇는다).
  * 맵 왼쪽 위 벽 앞에 정수기·복합기 코너 (officeFixtures.ts)
  */
-function drawDotBackground(widthPx: number, heightPx: number, art: DotArt, phase: DayPhase, wallDecor: WallFixture[]): Container {
+function drawDotBackground(widthPx: number, heightPx: number, art: DotArt, phase: DayPhase, wallDecor: WallFixture[], colors: RoomColors): Container {
   const container = dotLayer()
   const width = widthPx * DOT_SCALE
   const wallBottom = WALL_H * DOT_SCALE
-  const floor = dotTiling(art, 'corridor', width, heightPx * DOT_SCALE - wallBottom)
+  // 통로: 코드로 그린 큰 판석 (몇 장만 다른 톤 + 줄눈, --floor·--office-floor-*)
+  const floor = floorTiling('slab', colors.corridor, width, heightPx * DOT_SCALE - wallBottom)
   floor.y = wallBottom
   const wall = art.tiles.wall
   const glass = wall.meta.glass ?? { y: 0, h: wall.meta.h }
@@ -819,11 +975,20 @@ function dotCountBadge(count: number): { badge: Container; w: number } {
   return { badge, w }
 }
 
+/** 방 벽 (도트 px): 위(뒤) 벽은 이름표 줄 안의 앞면이 보이는 높은 벽, 왼쪽·오른쪽·아래(앞) 벽은 위에서 본 두께 */
+const ROOM_WALL = { capH: 8, faceBottom: 40, side: 12, front: 12 }
+/** 위 벽 앞면 허리 띠 (방 바닥 이음선 색, 앞면 아래 끝에서) */
+const ROOM_WALL_RAIL = { fromBottom: 10, h: 3 }
+/** 벽 이름판 글자 둘레 (도트 px) */
+const ROOM_SIGN_PAD = { x: 8, y: 3 }
+
 /**
- * 도트 그룹(데스크존): 밝은 회색 카펫 + 낮은 흰 파티션(위·왼쪽·오른쪽, 아래는 회색 걸레받이) + 위 이름표 줄의 이름표·큰 화분(고정 꾸미기).
- * 크기는 저장된 w·h 가 아니라 그려지는 영역(섬이 있으면 섬들 + 위 이름표 줄, 없으면 저장 위치의 최소 크기)
+ * 도트 그룹 = 방 (officeRooms.ts): 방 바닥(모든 방 같은 널마루, --office-room*) 위에
+ * 위(뒤) 벽 — 윗면 + 앞면 + 바닥 이음선 색 허리 띠, 앞면에 건 이름판(끌기 손잡이) — 과 왼쪽·오른쪽·아래(앞) 벽(위에서 본 두께), 아래 벽의 문(door, 타일).
+ * 구석 화분(고정 꾸미기 자리, 소품은 그룹 ID 해시). 크기는 그려지는 영역 그대로(섬이 있으면 섬들 + 위 이름표 줄, 없으면 저장 위치의 최소 크기) —
+ * 벽은 그 안에 그려 배치·끌기·클릭 영역은 전과 같다 (섬 테두리 1타일 안에 섬 그림이 있어 벽 두께가 섬 그림을 덮지 않는다)
  */
-function drawDotGroup(area: GroupArea, art: DotArt): GroupParts {
+function drawDotGroup(area: GroupArea, art: DotArt, colors: RoomColors): GroupParts {
   const { group } = area
   const container = new Container()
   container.position.set(PAD_X + area.x * TILE, PAD_Y + area.y * TILE)
@@ -831,18 +996,70 @@ function drawDotGroup(area: GroupArea, art: DotArt): GroupParts {
   container.addChild(dot)
   const w = area.w * TILE * DOT_SCALE
   const h = area.h * TILE * DOT_SCALE
+  const floorColors = colors.room
+  const wallLine = mixColor(colors.wall, DOT_OUTLINE, 0.45)
+  const door = doorOf(group.id, area.w)
+  const doorX = door ? door.x * DOT_TILE : 0
+  const doorW = door ? door.w * DOT_TILE : 0
+  const { capH, faceBottom, side, front } = ROOM_WALL
 
-  // 라벨: 바닥에 쓴 글자. 손잡이 영역은 글자 둘레 6·3 (왼쪽 위 파티션 안쪽부터)
-  const name = spaceLabelText(group.name, COLOR.spaceLabel)
-  const signW = Math.ceil(name.width) + 12
-  const signH = Math.ceil(name.height) + 6
-  const { sign, hover } = dragLabel(SPACE_LABEL.x - 6, SPACE_LABEL.y - 3, signW, signH)
-  name.position.set(6, 3)
-  sign.addChild(name)
+  const walls = new Graphics()
+  // 위 벽: 윗면 · 앞면 · 허리 띠 · 앞면 아래 걸레받이 선 · 바닥에 진 그늘
+  walls
+    .rect(0, 0, w, capH)
+    .fill(colors.wallTop)
+    .rect(0, capH, w, faceBottom - capH)
+    .fill(colors.wall)
+    .rect(0, faceBottom - ROOM_WALL_RAIL.fromBottom, w, ROOM_WALL_RAIL.h)
+    .fill(floorColors[2])
+    .rect(0, faceBottom - 2, w, 2)
+    .fill(wallLine)
+    .rect(side, faceBottom, w - 2 * side, 4)
+    .fill({ color: 0x000000, alpha: 0.1 })
+  // 왼쪽·오른쪽 벽 (위에서 본 두께) + 안쪽 그늘
+  walls
+    .rect(0, capH, side, h - capH)
+    .fill(colors.wallTop)
+    .rect(w - side, capH, side, h - capH)
+    .fill(colors.wallTop)
+    .rect(side, faceBottom, 3, h - faceBottom - front)
+    .fill({ color: 0x000000, alpha: 0.08 })
+    .rect(side - 2, capH, 2, h - capH - front)
+    .fill(wallLine)
+    .rect(w - side, capH, 2, h - capH - front)
+    .fill(wallLine)
+  // 아래(앞) 벽: 문 자리만 비우고, 문 양옆 문틀 기둥 + 문턱
+  const frontY = h - front
+  const segments = door ? [[0, doorX], [doorX + doorW, w]] : [[0, w]]
+  for (const [x0, x1] of segments) if (x1 > x0) walls.rect(x0, frontY, x1 - x0, front).fill(colors.wallTop).rect(x0, frontY, x1 - x0, 2).fill(wallLine)
+  if (door) {
+    walls
+      .rect(doorX, frontY + front - 4, doorW, 4)
+      .fill(floorColors[2])
+      .rect(doorX - 4, frontY - 4, 4, front + 4)
+      .fill(wallLine)
+      .rect(doorX + doorW, frontY - 4, 4, front + 4)
+      .fill(wallLine)
+  }
+  // 바깥 외곽선 (문 자리는 비운다)
+  walls.rect(0, 0, w, 2).rect(0, 0, 2, h).rect(w - 2, 0, 2, h)
+  for (const [x0, x1] of segments) if (x1 > x0) walls.rect(x0, h - 2, x1 - x0, 2)
+  walls.fill(DOT_OUTLINE)
 
-  dot.addChild(dotTiling(art, 'desk-carpet', w, h), dotPartitions(w, h))
-  // 큰 화분은 이름표와 겹치면(좁은 그룹·긴 이름) 두지 않는다
-  for (const item of groupFixtures(area, sign.x + signW)) dot.addChild(fixtureSprite(art, item))
+  // 이름판: 위 벽 앞면에 건 판 (끌기 손잡이). 마우스 올림 테두리는 판 둘레 3px 밖
+  const name = dotLabelText(group.name, DOT_FONT.space, colors.signText, 'bold', 1)
+  const signW = Math.ceil(name.width) + 2 * ROOM_SIGN_PAD.x
+  const signH = Math.ceil(name.height) + 2 * ROOM_SIGN_PAD.y
+  const signY = Math.max(capH + 1, Math.round((capH + faceBottom - ROOM_WALL_RAIL.fromBottom - signH) / 2))
+  const { sign, hover } = dragLabel(SPACE_LABEL.x, signY, signW, signH)
+  const plate = dotRoundRect(new Graphics(), 0, 0, signW, signH, wallLine, { color: colors.sign, alpha: 1 })
+  plate.eventMode = 'none'
+  name.position.set(ROOM_SIGN_PAD.x, ROOM_SIGN_PAD.y)
+  sign.addChild(plate, name)
+
+  dot.addChild(floorTiling('planks', floorColors, w, h), walls)
+  // 구석 화분: 이름판과 겹치면(좁은 그룹·긴 이름) 두지 않는다. 소품·뒤집기는 그룹 ID 해시
+  for (const item of groupFixtures(area, sign.x + signW)) dot.addChild(sidePropSprite(art, roomPlantOf(group.id), item.x, item.y))
   dot.addChild(sign)
 
   container.eventMode = 'static'
@@ -857,7 +1074,12 @@ function drawDotGroup(area: GroupArea, art: DotArt): GroupParts {
  * TODO 버튼은 명판과 같은 흰 둥근 판(높이 = 명판) 안의 체크리스트 도트 아이콘. 남은(미완료) 것이 있으면 아이콘은 진회색이고
  * 판 오른쪽 위 모서리에 주황 개수 배지, 0 이면 흐린 아이콘만 (캔버스는 마우스 올림 때만 보이기가 어려워 늘 그린다). 누르기는 redraw 가 묶는다
  */
-function drawDotIsland(island: Island, memberCount: number, onEdit: () => void, art: DotArt): IslandParts {
+/** 팀 깔개 안쪽 테두리 띠: 가장자리에서 들어간 거리·두께 (도트 px) */
+const RUG_BAND = { inset: 6, w: 3 }
+/** 팀 명판 왼쪽 깔개 색 막대 폭과 글자까지 (도트 px) */
+const PLATE_SWATCH = { x: 4, w: 4, textX: 12 }
+
+function drawDotIsland(island: Island, memberCount: number, onEdit: () => void, art: DotArt, rug: number, isDark: boolean): IslandParts {
   const container = new Container()
   container.position.set(PAD_X + island.x * TILE, PAD_Y + island.y * TILE)
   const dot = dotLayer()
@@ -866,12 +1088,24 @@ function drawDotIsland(island: Island, memberCount: number, onEdit: () => void, 
   const h = island.h * TILE * DOT_SCALE
   /** 섬 안 타일 좌표 → 이 섬 도트 px */
   const local = (point: Point) => ({ x: (point.x - island.x) * DOT_TILE, y: (point.y - island.y) * DOT_TILE })
-  // 받침: 단위들(테두리 1타일 안쪽)에서 왼쪽 24(지휘자 없는 블록의 왼쪽 끝 판 12 바깥)·오른쪽 12·위 12·아래 24(아랫자리 의자가 블록 줄 아래로 13 나온다) 넓게
+  // 깔개 (예전 받침 자리 그대로): 단위들(테두리 1타일 안쪽)에서 왼쪽 24(지휘자 없는 블록의 왼쪽 끝 판 12 바깥)·오른쪽 12·위 12·아래 24(아랫자리 의자가 블록 줄 아래로 13 나온다) 넓게.
+  // 팀마다 색(rug, --office-rug-N) + 한 단 진한 안쪽 띠 + 더 진한 가장자리
+  const rx = DOT_TILE - 24
+  const ry = DOT_TILE - 12
+  const rw = w - 2 * DOT_TILE + 36
+  const rh = h - 2 * DOT_TILE + 36
+  const { inset, w: band } = RUG_BAND
   dot.addChild(
     new Graphics()
-      .rect(DOT_TILE - 24, DOT_TILE - 12, w - 2 * DOT_TILE + 36, h - 2 * DOT_TILE + 36)
-      .fill(hexColor(art.propsMeta.islandBase.color))
-      .stroke({ width: 2, color: COLOR.islandLine, alignment: 1 }),
+      .rect(rx, ry, rw, rh)
+      .fill(rug)
+      .rect(rx + inset, ry + inset, rw - 2 * inset, band)
+      .rect(rx + inset, ry + rh - inset - band, rw - 2 * inset, band)
+      .rect(rx + inset, ry + inset, band, rh - 2 * inset)
+      .rect(rx + rw - inset - band, ry + inset, band, rh - 2 * inset)
+      .fill(mixColor(rug, 0x000000, 0.16))
+      .rect(rx, ry, rw, rh)
+      .stroke({ width: 2, color: mixColor(rug, 0x000000, 0.35), alignment: 1 }),
   )
   for (const zone of island.zones) {
     // 단위 경계에서 왼쪽 18·오른쪽 12, 위로 이름표 자리 60(파트 앞 여백 2타일 안), 아래 24(아랫자리 의자 밖. 섬 받침 아래 끝과 같은 선)
@@ -880,9 +1114,13 @@ function drawDotIsland(island: Island, memberCount: number, onEdit: () => void, 
     const zy = y - 60
     const zw = zone.w * DOT_TILE + 30
     const zh = zone.h * DOT_TILE + 84
-    // 라벨: 상자 없는 작은 회색 글자. worktree 파트만 이름 왼쪽에 브랜치 아이콘 (목록 파트 소제목과 같다. 브랜치 이름은 안 쓴다)
-    const partName = dotLabelText(zone.part.name, DOT_FONT.part, COLOR.partLabel, 'bold')
-    dot.addChild(new Graphics().rect(zx, zy, zw, zh).fill({ color: 0xffffff, alpha: 0.25 }).stroke({ width: 2, color: COLOR.partLine, alignment: 1 }), partName)
+    // 라벨: 상자 없는 작은 회색 글자(다크는 밝게). worktree 파트만 이름 왼쪽에 브랜치 아이콘 (목록 파트 소제목과 같다. 브랜치 이름은 안 쓴다).
+    // 구역은 바탕 없이 깔개 가장자리 색의 아주 옅은 테두리만 (팀 깔개가 주인공이고 파트는 그 안의 작은 나눔)
+    const partName = dotLabelText(zone.part.name, DOT_FONT.part, isDark ? 0xd3d6de : COLOR.partLabel, 'bold')
+    dot.addChild(
+      new Graphics().rect(zx, zy, zw, zh).stroke({ width: 2, color: mixColor(rug, isDark ? 0xffffff : 0x000000, 0.4), alpha: 0.3, alignment: 1 }),
+      partName,
+    )
     let nameX = zx + 10
     if (zone.part.worktree) {
       const icon = dotPixelIcon(WORKTREE_ICON, COLOR.labelMuted)
@@ -892,20 +1130,24 @@ function drawDotIsland(island: Island, memberCount: number, onEdit: () => void, 
     }
     partName.position.set(nameX, zy + 8)
   }
-  // 화분 열: 블록 줄마다 오른쪽 끝 칸막이(6) 옆에 큰 화분 (블록 모듈 높이 가운데쯤)
-  for (const plant of island.plants) {
+  // 화분 열: 블록 줄마다 오른쪽 끝 칸막이(6) 옆 1타일에 소품 하나 (officeRooms.ts sidePropsOf — 큰·작은 화분·책장·정수기, 화분은 뒤집기도).
+  // 아래 끝은 예전 큰 화분(v5 plant-large, 위 끝 y + 40)과 같은 선, 가운데는 열 가운데
+  island.plants.forEach((plant, row) => {
     const { x, y } = local(plant)
-    dot.addChild(v5Prop(art, 'plant-large', x + 6, y + 40))
-  }
-  // 명판: 받침 왼쪽 끝에 맞춰 섬 테두리(1타일) 안. 아래 끝이 첫 블록 줄 윗자리 아이콘(섬 y 31~)·머리(33~)보다 위. 든 손(18~)은 명판 줄까지 올라온다
+    dot.addChild(sidePropSprite(art, sidePropsOf(island.team.id, island.plants.length)[row], x + 6 + 28, y + 40 + 97))
+  })
+  // 명판: 받침 왼쪽 끝에 맞춰 섬 테두리(1타일) 안. 아래 끝이 첫 블록 줄 윗자리 아이콘(섬 y 31~)·머리(33~)보다 위. 든 손(18~)은 명판 줄까지 올라온다.
+  // 왼쪽에 그 팀 깔개 색 막대 (방 안 어느 구역이 이 팀인지 잇는다)
   const name = dotLabelText(island.team.name, DOT_FONT.team, COLOR.text, 'bold')
   const count = memberCount > 0 ? dotLabelText(` · ${memberCount}`, DOT_FONT.team, COLOR.labelMuted) : null
-  const plateW = Math.ceil(name.width + (count?.width ?? 0)) + 16
+  const plateW = Math.ceil(name.width + (count?.width ?? 0)) + PLATE_SWATCH.textX + 8
   const plateH = Math.ceil(name.height) + 4
   const { sign, hover } = dragLabel(DOT_TILE - 24, 7, plateW, plateH)
-  name.position.set(8, 2)
-  count?.position.set(8 + Math.ceil(name.width), 2)
-  sign.addChild(dotRoundRect(new Graphics(), 0, 0, plateW, plateH, COLOR.plateLine, { color: 0xffffff, alpha: 1 }), name, ...(count ? [count] : []))
+  name.position.set(PLATE_SWATCH.textX, 2)
+  count?.position.set(PLATE_SWATCH.textX + Math.ceil(name.width), 2)
+  const swatch = new Graphics().rect(PLATE_SWATCH.x, 4, PLATE_SWATCH.w, plateH - 8).fill(rug)
+  swatch.eventMode = 'none'
+  sign.addChild(dotRoundRect(new Graphics(), 0, 0, plateW, plateH, COLOR.plateLine, { color: 0xffffff, alpha: 1 }), swatch, name, ...(count ? [count] : []))
   dot.addChild(sign)
 
   // TODO 버튼: 명판 오른쪽의 흰 판 + 아이콘 + 배지. 마우스 올림 테두리는 판 둘레 3px 밖, 클릭 영역은 배지까지
@@ -1173,7 +1415,13 @@ function personSprite(session: Session, direction: CharacterDirection, art: DotA
  * 아랫자리 사람 → 아랫자리 의자. 윗사람은 모듈 뒤(손만 상판 위), 아랫사람·의자는 모듈 앞. 사람 없는 자리(빈 자리·휴식·라운지에 감)는 의자만
  * (아랫자리는 책상 쪽으로 밀어 넣은 emptyChair). 명패는 그 위. 클릭은 자리 사각형(hit)이 받고 아이콘은 자리 위 층(drawSeatOverlay)
  */
-function drawBlockRow(art: DotArt, row: BlockRow, sessionById: Map<string, Session>, now: number): { container: Container; animations: AnimatedSprite[] } {
+function drawBlockRow(
+  art: DotArt,
+  row: BlockRow,
+  sessionById: Map<string, Session>,
+  now: number,
+  chairTone: number,
+): { container: Container; animations: AnimatedSprite[] } {
   const block = art.propsMeta.block
   const container = new Container()
   container.position.set(PAD_X + row.x * TILE, PAD_Y + row.y * TILE)
@@ -1183,6 +1431,8 @@ function drawBlockRow(art: DotArt, row: BlockRow, sessionById: Map<string, Sessi
   const animations: AnimatedSprite[] = []
   const sessionOf = (id: string | null) => (id ? sessionById.get(id) : undefined)
   const add = (texture: string, at: At, dx = 0) => dot.addChild(v5Prop(art, art.props.textures[texture], at[0] + dx, at[1]))
+  // 의자는 팀 색 (officeRooms.ts chairToneOf)
+  const addChair = (texture: string, at: At, dx = 0) => dot.addChild(v5Prop(art, chairTexture(art, texture, chairTone), at[0] + dx, at[1]))
   const addPerson = (session: Session | undefined, direction: CharacterDirection, at: At, dx = 0) => {
     const sprite = session ? personSprite(session, direction, art, now) : null
     if (!sprite) return
@@ -1194,10 +1444,10 @@ function drawBlockRow(art: DotArt, row: BlockRow, sessionById: Map<string, Sessi
   const lead = sessionOf(row.leadId)
   const leadModule = row.leadId ? (isScreenOn(lead, now) ? block.lead.module : block.lead.moduleOff) : null
   const steps: Record<string, () => void> = {
-    'top.chair': () => eachPair((_, dx) => add('prop/chair-down', block.pair.top.chair, dx)),
+    'top.chair': () => eachPair((_, dx) => addChair('prop/chair-down', block.pair.top.chair, dx)),
     'top.char': () => eachPair((pair, dx) => addPerson(sessionOf(pair.top), 'down', block.pair.top.char, dx)),
     'lead.chair': () => {
-      if (row.leadId) add('prop/chair-right', block.lead.chair)
+      if (row.leadId) addChair('prop/chair-right', block.lead.chair)
     },
     module: () => {
       eachPair((pair, dx) => add(isScreenOn(sessionOf(pair.bottom), now) ? block.pair.module : block.pair.moduleOff, [0, block.moduleY], dx))
@@ -1234,7 +1484,7 @@ function drawBlockRow(art: DotArt, row: BlockRow, sessionById: Map<string, Sessi
     'bottom.chair': () =>
       eachPair((pair, dx) => {
         const seat = block.pair.bottom
-        add('prop/chair-up', isSeatedPerson(sessionOf(pair.bottom), now) ? seat.chair : (seat.emptyChair ?? seat.chair), dx)
+        addChair('prop/chair-up', isSeatedPerson(sessionOf(pair.bottom), now) ? seat.chair : (seat.emptyChair ?? seat.chair), dx)
       }),
   }
   // icon 단계는 자리 위 층(drawSeatOverlay)이 그린다
@@ -2271,6 +2521,7 @@ export function Office(props: Props) {
           const { office, sessions, selectedId } = latest.current
           return [
             dayPhaseOf(new Date(now)),
+            readRoomColors().key,
             seatPlaceKey(sessions, now),
             streetPlaceKey(art.streetMeta.places, streetPeopleOf(sessions, now)),
             officeSceneKey(office, sessions, selectedId, now),
@@ -2329,7 +2580,17 @@ export function Office(props: Props) {
           map.h = streetY + OFF_DUTY_HEIGHT + Math.ceil(app.screen.height / zoom / TILE) * TILE
           drawnPhase = dayPhaseOf(new Date(now))
           dotTextResolution = zoom / DOT_SCALE
-          world.addChild(drawDotBackground(map.w, map.h, art, drawnPhase, wallFixtures(layout, PAD_X / TILE)))
+          const roomColors = readRoomColors()
+          world.addChild(drawDotBackground(map.w, map.h, art, drawnPhase, wallFixtures(layout, PAD_X / TILE), roomColors))
+          // 깔개 색은 방 안 팀마다 겹치지 않게 (만든 순서, officeRooms.ts spreadPick). 그룹이 지워진 팀끼리도 한 묶음
+          const groupIds = new Set(office.groups.map((group) => group.id))
+          const rugs = new Map<string, number>()
+          for (const groupId of [...office.groups.map((group) => group.id), null]) {
+            const teamIds = layout.islands
+              .filter((island) => (groupId === null ? !groupIds.has(island.team.groupId) : island.team.groupId === groupId))
+              .map((island) => island.team.id)
+            for (const [teamId, rug] of spreadPick(teamIds, RUG_COUNT)) rugs.set(teamId, rug)
+          }
           drawStreet(streetY, streetPlanWidth, now, selectedId, moreCards)
           clampPan()
           /** 팀마다 섬 컨테이너 밖에 그린 것 (칸막이 블록 줄). 끌 때 같이 옮긴다 */
@@ -2344,7 +2605,7 @@ export function Office(props: Props) {
             }),
           ]
           for (const area of layout.groupAreas) {
-            const parts = drawDotGroup(area, art)
+            const parts = drawDotGroup(area, art, roomColors)
             bindDragLabel(parts)
             parts.sign.on('pointerdown', (event: FederatedPointerEvent) => {
               const teamIds = new Set(layout.islands.filter((i) => i.team.groupId === area.group.id).map((i) => i.team.id))
@@ -2374,7 +2635,7 @@ export function Office(props: Props) {
             }
             // 목록 팀 카드 배지(App.tsx renderTeam)와 같은 수: 그 팀(파트 포함)의 근무·휴식 세션
             const memberCount = sessions.filter((s) => s.teamId === team.id && attendanceOf(s) !== 'off').length
-            const parts = drawDotIsland(island, memberCount, onEdit, art)
+            const parts = drawDotIsland(island, memberCount, onEdit, art, roomColors.rugs[rugs.get(team.id) ?? 0], roomColors.isDark)
             bindDragLabel(parts)
             // TODO 버튼: 누르면 모달. 누르거나 끌어도 팀 명판 끌기·맵 이동이 시작되지 않게 pointerdown 을, 더블클릭 이름 변경이 되지 않게 pointertap 을 여기서 멈춘다
             parts.todoButton.on('pointerdown', (event: FederatedPointerEvent) => event.stopPropagation())
@@ -2406,7 +2667,7 @@ export function Office(props: Props) {
           const rowOf = new Map<string, BlockRow>()
           for (const island of layout.islands) {
             for (const row of island.rows) {
-              const drawn = drawBlockRow(art, row, sessionById, now)
+              const drawn = drawBlockRow(art, row, sessionById, now, chairToneOf(island.team.id))
               for (const animation of drawn.animations) animations.add(animation)
               world.addChild(drawn.container)
               addTeamView(island.team.id, drawn.container)
@@ -2505,7 +2766,12 @@ export function Office(props: Props) {
         // 시간대가 바뀌면 창밖·Off Duty 띠를, 근무 세션이 책상·라운지·라운지 졸기 사이를 옮기면 책상·라운지를, 퇴근 세션의 장소가 바뀌면 거리를 다시 그린다
         // (매 프레임이 아니라 1분마다 확인. 셋 다 장면 키에 들어 있어 키가 바뀌었을 때만 그린다)
         const phaseTimer = setInterval(() => requestRedraw(), 60_000)
-        stopPhaseTimer = () => clearInterval(phaseTimer)
+        // 테마(라이트·다크)가 바뀌면 방 색(--office-*)이 바뀐다. 색은 장면 키에 들어 바뀌었을 때만 그린다
+        const stopTheme = subscribeTheme(() => requestRedraw())
+        stopPhaseTimer = () => {
+          clearInterval(phaseTimer)
+          stopTheme()
+        }
 
         // 승인 대기 책상이 화면 밖이면 그쪽 가장자리에 빨간 화살표. 화면 좌표라 world 가 아니라 stage 에 둔다 (redraw 가 지우지 않는다)
         const overlay = new Container()

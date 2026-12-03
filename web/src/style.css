@@ -1,7 +1,7 @@
 /* 화면 테마 (theme.ts): <html data-theme="light|dark">. 아래는 라이트 값이고 다크는 바로 다음 블록이 덮는다.
    이 두 블록이 Default 팔레트다. 다른 팔레트·강조색은 theme.ts 가 <html> 의 인라인 style 로 같은 이름의 변수를 덮는다 (값은 palettes.ts, 계산은 appearance.ts).
    여기 값을 바꾸면 palettes.ts 의 DEFAULT_VARS 도 같이 바꾼다 (appearance.test.ts 가 같은지 본다). 새 변수를 만들면 거기에도 넣는다.
-   색은 여기 변수로만 쓴다 — 그대로 두는 것: 사무실 캔버스(Office.tsx 의 COLOR, --floor 는 그 바닥색), 터미널 탭(원래 어두움),
+   색은 여기 변수로만 쓴다 — 그대로 두는 것: 사무실 캔버스의 COLOR(Office.tsx — 단 통로·방 벽·방 바닥·팀 깔개는 아래 --floor·--office-* 를 읽는다), 터미널 탭(원래 어두움),
    HTML 미리보기 iframe 바탕(문서는 흰 바탕을 전제), Claude 별(브랜드색) */
 :root {
   color-scheme: light;
@@ -70,8 +70,24 @@
   /* 공통 스크롤바 손잡이 / 올렸을 때 (아래 스크롤바 규칙) */
   --scrollbar-thumb: rgba(43, 47, 58, 0.22);
   --scrollbar-thumb-hover: rgba(43, 47, 58, 0.4);
-  /* 사무실 바닥 (캔버스가 그리기 전 바탕). 캔버스 색과 같아야 해서 다크·팔레트와 관계없이 그대로 */
-  --floor: #dcdde6;
+  /* 사무실 통로 바닥 (캔버스가 그리기 전 바탕이자 캔버스 통로 판석 바탕). 캔버스 색과 같아야 해서 팔레트와 관계없이 모드 값 그대로 */
+  --floor: #e4e2dc;
+  /* 사무실 방 구조 (Office.tsx 가 그릴 때 읽는다, 규칙은 officeRooms.ts): 통로 판석 결·줄눈, 방 벽 앞면·윗면, 벽 이름판·글자,
+     방 바닥 널마루(바탕·다른 결·이음선, 모든 방 같다), 팀 깔개 5색. 다크는 아래 블록. 팔레트는 바꾸지 않는다 (--floor 와 같다) */
+  --office-floor-alt: #dbd8d0;
+  --office-floor-line: #cdc9bf;
+  --office-wall: #d6d3ca;
+  --office-wall-top: #f6f4ef;
+  --office-sign: #fbfaf6;
+  --office-sign-text: #3a3e49;
+  --office-room: #dcc7a6;
+  --office-room-alt: #d3bc98;
+  --office-room-line: #b39a74;
+  --office-rug-1: #b3c4d9;
+  --office-rug-2: #dbbbb0;
+  --office-rug-3: #bacdab;
+  --office-rug-4: #a9cfc9;
+  --office-rug-5: #c5b9da;
   /* 대화 마크다운 기본 글자 색: 제목·인라인 코드·숫자·파일 경로 (.chat-scope, .markdown .num·.path). 설정 창 Chat 탭 Colors 가 --chat-* 로 덮는다 */
   --md-heading: #6a51a5;
   --md-code: #9e486a;
@@ -208,6 +224,22 @@
   --shadow-pop: 0 1px 3px rgba(0, 0, 0, 0.3), 0 6px 20px rgba(0, 0, 0, 0.35);
   --pop-ring: rgba(255, 255, 255, 0.14);
   --shadow-modal: 0 2px 8px rgba(0, 0, 0, 0.35), 0 18px 48px rgba(0, 0, 0, 0.5);
+  /* 사무실 방 구조 (위 라이트 블록 설명) */
+  --floor: #2a2d34;
+  --office-floor-alt: #30333b;
+  --office-floor-line: #23262c;
+  --office-wall: #3b404b;
+  --office-wall-top: #575d6a;
+  --office-sign: #e4e1d8;
+  --office-sign-text: #2b2f3a;
+  --office-room: #5a4a3a;
+  --office-room-alt: #544435;
+  --office-room-line: #40342a;
+  --office-rug-1: #42536b;
+  --office-rug-2: #6b4a43;
+  --office-rug-3: #485a3f;
+  --office-rug-4: #3c5b58;
+  --office-rug-5: #52496a;
 }
 html,
 body,
