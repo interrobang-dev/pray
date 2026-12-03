@@ -1985,7 +1985,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
         {renderAvatar(session)}
         <div className="title">
           {teamName ? `${teamName} · ` : ''}
-          <PositionChip position={positionOf(session)} />
+          <PositionChip position={positionOf(session)} isAssistant={session.isAssistant} />
           {displayName(session)}
         </div>
         {model && (
@@ -2086,8 +2086,31 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   /** 오른쪽 패널(세션)이 열려 있는지 */
   const hasPanel = selected !== null
   /** 사이드바 헤더 버튼: 브라우저는 헤더 줄, 트레이 창은 제목 띠에 그린다 */
+  /** 비서 세션을 연다. 없거나 퇴근했으면 서버가 띄운다 (비서 규칙은 서버 assistant.ts) */
+  async function openAssistant() {
+    const assistant = snapshot.sessions.find((s) => s.isAssistant && attendanceOf(s) !== 'off')
+    if (assistant) {
+      selectSession(assistant.id, false)
+      return
+    }
+    try {
+      const response = await postJson('/api/assistant', 'POST', {})
+      const body = (await response.json().catch(() => null)) as { sessionId?: string; message?: string } | null
+      if (!response.ok || !body?.sessionId) {
+        void alertDialog(body?.message ?? `Couldn't open the assistant (HTTP ${response.status})`)
+        return
+      }
+      selectSession(body.sessionId, false)
+    } catch {
+      void alertDialog("Couldn't open the assistant: network error")
+    }
+  }
+
   const headerButtons = (
     <>
+      <button className="icon" onClick={() => void openAssistant()} title="Assistant" aria-label="Assistant">
+        <AssistantIcon />
+      </button>
       <button className="icon" onClick={() => setIsAppearanceOpen(true)} title="Settings" aria-label="Settings">
         <AppearanceIcon />
       </button>
@@ -2427,7 +2450,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
           <section ref={panelRef} className="panel">
             <div className="panel-header">
               <b>
-                <PositionChip position={positionOf(selected)} />
+                <PositionChip position={positionOf(selected)} isAssistant={selected.isAssistant} />
                 {displayName(selected)}
               </b>
               <span className="cwd">{selected.cwd}</span>
@@ -2850,6 +2873,16 @@ function OfficeToggleIcon({ isShown }: { isShown: boolean }) {
           <path d="M9.5 1.5v11" stroke="currentColor" />
         </>
       )}
+    </svg>
+  )
+}
+
+/** 헤더의 Assistant 버튼 아이콘: 말풍선 안 반짝임 */
+function AssistantIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round">
+      <path d="M2.5 3.5a1.5 1.5 0 0 1 1.5-1.5h8a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H7l-3 2.5V11h0a1.5 1.5 0 0 1-1.5-1.5z" />
+      <path d="M8 4.2l.6 1.6 1.6.6-1.6.6L8 8.6l-.6-1.6-1.6-.6 1.6-.6z" fill="currentColor" strokeWidth="0.5" />
     </svg>
   )
 }

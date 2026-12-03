@@ -48,7 +48,7 @@ export interface ModelSetting {
  * (`--model` 이어도) 그 값이다 — claude(commander)도 값이 꼭 필요한 옵션은 다음 칸을 그대로 값으로 읽는다.
  * 값 옵션을 새로 넣으면 여기에도 더한다 (빠지면 그 값이 `--model` 일 때 모델 옵션으로 읽힌다)
  */
-const VALUE_OPTIONS = new Set(['--name', '--permission-mode', '--append-system-prompt', '--mcp-config', '--model', '--effort'])
+const VALUE_OPTIONS = new Set(['--name', '--permission-mode', '--append-system-prompt', '--mcp-config', '--model', '--effort', '--tools', '--allowedTools'])
 
 interface ArgItem {
   /** 옵션 이름 (`--x=값` 은 `=` 앞). 값 옵션이 아닌 칸은 null */

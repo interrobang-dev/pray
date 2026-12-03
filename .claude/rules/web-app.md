@@ -51,6 +51,7 @@ paths:
 - 테마·팔레트·강조색·글자 크기·설정 창 App 탭·스크롤바·로고·대화 모양 Colors → theme.md
 - 목록 툴바 Needs you·All TODOs 보기·Lead models 창·커맨드 팔레트(Ctrl+K) → toolbar.md
 - 사무실 캔버스(팀 TODO 버튼 그림 포함) → office.md
+- 헤더 Assistant 버튼(`openAssistant`)·비서 역할 칩 강조색 → assistant.md
 - 대화 탭 → chat.md
 - 사용량 창·계정 → accounts.md
 - 모델·effort 바꾸기·세션 이름·역할 저장 → server-api.md

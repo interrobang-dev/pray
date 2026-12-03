@@ -10568,6 +10568,12 @@ button.machine-row:hover:not(:disabled) {
 :is(.session, .home-row, .needs-you-row, .search-row) :is(.position-chip, .badge:not(.needs-approval)) {
   background: var(--surface-3);
 }
+/* 비서 세션 칩 (목록 줄·패널 머리). 위 줄 hover 규칙보다 구체적으로 */
+.position-chip.assistant,
+:is(.session, .home-row, .needs-you-row, .search-row) .position-chip.assistant {
+  background: var(--accent-pill);
+  color: var(--accent-text);
+}
 .relay-line .position-chip {
   margin: 0 3px 0 1px;
   background: var(--panel);

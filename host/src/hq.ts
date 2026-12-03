@@ -94,6 +94,18 @@ interface HqFile extends Office {
   deletedArtifacts: DeletedArtifactMark[]
   /** 사람이 쉬게 한 시각 (세션 ID → ISO). 외부 세션에도 붙일 수 있다. 이름과 같이 지운다 */
   restedAt: Record<string, string>
+  /** 비서 세션 (서버만 쓴다. 옛 호스트는 모르는 키로 보존한다). 없으면 아직 만들지 않았다 */
+  assistant?: AssistantRecord | null
+}
+
+/**
+ * Pray 가 만든 비서 세션. sessionId 는 지금 비서의 웹 세션(퇴근·지워져도 남는다 — 서버가 다시 띄우거나 새로 만들 때 바꾼다).
+ * token 은 비서 MCP 가 서버 /api/assistant/tools/* 를 부를 때 내는 값 (같은 값이 그 세션 --mcp-config 의 env 에 있다)
+ */
+export interface AssistantRecord {
+  sessionId: string
+  token: string
+  createdAt: string
 }
 
 /** 지운 것으로 표시한 Artifact 하나. url 은 서버가 꼴을 본 `https://claude.ai/(code/)artifact/<id>` */
@@ -407,6 +419,25 @@ export function unmarkArtifactDeleted(url: string): DeletedArtifactMark[] {
   hq.deletedArtifacts = hq.deletedArtifacts.filter((mark) => mark.url !== url)
   writeHq(hq)
   return hq.deletedArtifacts
+}
+
+// ---------- 비서 ----------
+
+/** 비서 기록. 없거나 꼴이 틀리면 null */
+export function readAssistant(): AssistantRecord | null {
+  const record = readHq().assistant as Partial<AssistantRecord> | null | undefined
+  if (!record || typeof record !== 'object') return null
+  const { sessionId, token, createdAt } = record
+  if (typeof sessionId !== 'string' || !sessionId || typeof token !== 'string' || !token || typeof createdAt !== 'string') return null
+  return { sessionId, token, createdAt }
+}
+
+/** 비서 기록을 바꾼다 (null 이면 지운다). 다른 키는 그대로 */
+export function setAssistant(record: AssistantRecord | null): void {
+  const hq = readHq()
+  if (record) hq.assistant = { sessionId: record.sessionId, token: record.token, createdAt: record.createdAt }
+  else delete hq.assistant
+  writeHq(hq)
 }
 
 // ---------- 세션 역할 ----------

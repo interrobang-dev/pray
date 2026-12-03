@@ -30,6 +30,8 @@ import {
   listDeletedArtifacts,
   markArtifactDeleted,
   unmarkArtifactDeleted,
+  readAssistant,
+  setAssistant,
   listGenders,
   listOffDuty,
   listPositions,
@@ -1152,5 +1154,33 @@ describe('deleted artifact marks', () => {
     expect(unmarkArtifactDeleted(URL_A).map((mark) => mark.url)).toEqual([URL_B])
     expect(unmarkArtifactDeleted(URL_A).map((mark) => mark.url)).toEqual([URL_B])
     expect(listChatMarks('a').map((mark) => mark.key)).toEqual(['m1'])
+  })
+})
+
+describe('assistant record', () => {
+  beforeEach(() => rmSync(hqDir, { recursive: true, force: true }))
+  const RECORD = { sessionId: '11111111-2222-3333-4444-555555555555', token: 'a'.repeat(64), createdAt: '2026-12-03T01:00:00.000Z' }
+
+  it('is null until set, then reads back and clears without touching other keys', () => {
+    expect(readAssistant()).toBeNull()
+    addChatMark('a', 'm1')
+    setAssistant(RECORD)
+    expect(readAssistant()).toEqual(RECORD)
+    expect(listChatMarks('a').map((mark) => mark.key)).toEqual(['m1'])
+    setAssistant(null)
+    expect(readAssistant()).toBeNull()
+    expect(JSON.parse(readFileSync(hqPath, 'utf8'))).not.toHaveProperty('assistant')
+  })
+
+  it('survives writes by code that does not know the key', () => {
+    setAssistant(RECORD)
+    addWebSession({ sessionId: 's1', cwd: 'C:/x', createdAt: '2026-12-03T01:00:00.000Z' })
+    expect(readAssistant()).toEqual(RECORD)
+  })
+
+  it('treats a malformed record as missing', () => {
+    mkdirSync(hqDir, { recursive: true })
+    writeFileSync(hqPath, JSON.stringify({ assistant: { sessionId: 's', token: 7 } }))
+    expect(readAssistant()).toBeNull()
   })
 })

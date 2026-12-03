@@ -31,6 +31,7 @@ Express 서버의 API 경로 전부, 세션 목록 합치기, jsonl 요약, 훅 
 
 다른 파일에 있는 항목:
 - 핵심 개념 "Claude 계정 전환" → accounts.md
+- 비서 API `/api/assistant*`·`isAssistant` → assistant.md
 - 핵심 개념 "worktree 파트" → team.md
 - 핵심 개념 "표시 상태" → session-state.md
 - 핵심 개념 "모델·effort 바꾸기" 와 그 확인하지 못한 것 → team.md (API 꼴 `PUT /api/sessions/:id/model` 은 아래 `index.ts`)

@@ -77,6 +77,8 @@ export interface Session {
   suggestion: string | null
   /** Hand over 로 띄운 새 지시자가 인계 글에 답하기 전이면 직전 지시자 이름 (handoffState.ts). 그동안 입력·곁가지 질문은 409. 아니면 null */
   handover: { fromName: string } | null
+  /** Pray 가 만든 비서 세션이면 true (index.ts 가 목록을 낼 때 붙인다. 아니면 없음) */
+  isAssistant?: true
   /** 사람이 쉬게 해서 쉬는 중 (rest.ts). 이때 status 는 idle. 새 차례가 생기면 저절로 false, 근무 중이 아니면 늘 false. 바꾸기는 PUT /api/sessions/:id/rest */
   isResting: boolean
   /** claude 가 백그라운드로 돌리고 있는 shell (시작 순). 근무 중이 아니면 []. 출력은 GET /api/sessions/:id/shells/:shellId/output */

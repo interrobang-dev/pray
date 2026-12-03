@@ -61,6 +61,11 @@ export function leadMcpConfig(
   appMcpEntry = process.env.PRAY_APP_MCP_ENTRY,
 ): string {
   const env = { PRAY_TEAM_ID: team.id, ...(part ? { PRAY_PART_ID: part.id } : {}), PRAY_SERVER: serverUrl }
+  return prayMcpConfig(env, nodePath, appMcpEntry)
+}
+
+/** mcp 를 env 로 띄우는 --mcp-config JSON (서버 키 pray). 리드·비서가 같이 쓴다 — mcp 는 env 로 모드를 고른다 */
+export function prayMcpConfig(env: Record<string, string>, nodePath = process.execPath, appMcpEntry = process.env.PRAY_APP_MCP_ENTRY): string {
   // 설치판 트레이는 서버를 Pray.exe(ELECTRON_RUN_AS_NODE)로 띄우고 묶은 mcp.mjs 경로를 준다 — 같은 exe 를 node 모드로 MCP 에 쓴다.
   // 경로는 설치 폴더(%LOCALAPPDATA%\Programs\Pray)라 업데이트해도 그대로여서 resume 때 저장된 인자로도 뜬다
   const server = appMcpEntry

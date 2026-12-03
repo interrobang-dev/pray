@@ -38,6 +38,7 @@
 | `theme.md` | 화면 테마(모드·팔레트·강조색·글자 크기)·설정 창 App 탭·대비 규칙·스크롤바·로고·대화 모양(설정 창 Chat 탭) |
 | `daily.md` | 오늘 한 일 API(`GET /api/daily`) — 팀마다 그날 커밋·끝난 task·토큰(jsonl)·끝낸 할 일, 출처별 한계·토큰 기준. 화면(Today 창)은 `toolbar.md` |
 | `android.md` | 안드로이드 앱(`android/`): WebView 로 지금 웹을 띄우는 껍데기·PC 목록·알림 서비스(각 PC 의 `/api/notifications/stream` SSE), 앱 업데이트(GitHub 릴리스 `android`), 빌드(`npm run android`, 이 PC debug 키)·올리기(`npm run android:release`) |
+| `assistant.md` | 비서 세션(Pray 가 만든 전용 웹 세션, `~/.claude/pray/assistant/`): hq.json `assistant`·띄우기·늘 띄우기·비서 MCP 도구(`assistant_*`)와 토큰·보내기 확인 2단계(`ConfirmGate`)·비서 지침·헤더 Assistant 버튼 |
 | `voice.md` | 음성 입력(눌러서 말하기·Live 계속 듣고 자동 보내기): config `voice`·`/api/voice`·받아쓰기 힌트·whisper-server 수명(`whisperServer.ts`)·입력 상자 마이크·Live 버튼·Live 말 감지(VAD)·부분 자막·카운트다운·녹음 두 경로(브라우저·안드로이드 앱 브리지 계약 `PrayApp.voice*`) |
 
 저절로 읽히는 경로는 각 파일 머리의 `paths:` 를 본다.
@@ -89,7 +90,7 @@ npm run package           # 설치 파일 release/dist/Pray-Setup-<버전>.exe (
 - `host/src/` — named pipe `\\.\pipe\pray-host` 호스트: node-pty 로 `claude.exe` 실행·resume·퇴근 기록, `hq.json`, 설정 폴더 → `host.md`. 서버(일부는 화면도)가 `@pray/host/*` 로 같이 쓰는 규칙도 여기 있다: 팀 판정 `team.ts`(→ `team.md`), 인물 배정 `dotCharacter.ts`(→ `office-art.md`), `reminder.ts`·`scheduledMessage.ts`, 알림 판정 `sessionNotice.ts`, `notificationSettings.ts`·`dataDir.ts`(→ `host.md`)
 - `desktop/src/` — Electron 트레이 앱(CommonJS) → `host.md`·`tray.md`, Reminders·예약 실패 알림은 `reminders.md`·`scheduled-messages.md`. CommonJS 라 host·web 을 import 하지 못해 같은 규칙의 **사본**을 둔다 (`notify.ts`·`reminderNotice.ts`·`notificationSettings.ts`·`dataDir.ts`·`legacyHost.ts`·`dotCharacter.ts`·`recolor.ts`·`noticeFace.ts` 의 머리 자리 — 원본을 고치면 같이 고친다)
 - `server/src/` — Express 서버(4710): `index.ts` 가 모든 API·SSE·훅 수신 → `server-api.md`. 상태(`hookState`·`turnEnd`·`rest`·`sessions`·`transcript`) → `session-state.md`, 리드·task·팀원·worktree → `team.md`, 인증·Host/Origin·이 PC 전용 API → `security.md`, 입력 제안·대기 취소·중지·btw → `queue-interrupt.md`, 사용량·계정 → `accounts.md`, `messages.ts` → `chat.md`, 작업 폴더 변경·히스토리·찾기 → `workspace.md`, 오늘 한 일 → `daily.md`, 훅 설치·알림 설정·알림 스트림 → `host.md`, 예약 보내기 `scheduledSend.ts` → `scheduled-messages.md`
-- `mcp/src/` — 팀장·파트장 claude 에 붙는 stdio MCP 서버 → `team.md`
+- `mcp/src/` — 팀장·파트장·비서 claude 에 붙는 stdio MCP 서버 → `team.md`·`assistant.md`
 - `mod/` — 웹 세션 전용 Claude Code mod → `queue-interrupt.md`
 - `web/src/` — React 화면: 틀·목록·모달 → `web-app.md`, 첫 로딩·조각 나누기 → `web-loading.md`, 툴바·팔레트·Today → `toolbar.md`, 대화·터미널·작업 파일·Shells → `chat.md`(·`chat-time.md`·`chat-links.md`), Files 탭 → `workspace.md`·`file-preview.md`, PixiJS 사무실 → `office.md`, 인물 → `office-art.md`, 알림·예약 → `reminders.md`·`scheduled-messages.md`, 테마·설정 창 → `theme.md`, 사용량·계정 → `accounts.md`
 - `android/` — Kotlin 앱 (패키지 `dev.interrobang.pray`) · `scripts/release-android.mts` → `android.md`

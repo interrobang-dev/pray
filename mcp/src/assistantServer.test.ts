@@ -1,0 +1,88 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { describe, expect, it } from 'vitest'
+import { AssistantApi } from './assistantApi.js'
+import { assistantModeOf, createAssistantServer, sendAtOf } from './assistantServer.js'
+
+/** 가짜 fetch: 받은 요청을 적고 정한 응답을 준다 */
+function fakeFetch(respond: (url: string, init: RequestInit) => { status: number; body: unknown }) {
+  const calls: { url: string; init: RequestInit }[] = []
+  const impl = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init })
+    const { status, body } = respond(url, init)
+    return new Response(JSON.stringify(body), { status })
+  }) as unknown as typeof fetch
+  return { calls, impl }
+}
+
+async function connect(api: AssistantApi) {
+  const server = createAssistantServer(api)
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+  const client = new Client({ name: 'test', version: '0' })
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)])
+  return client
+}
+
+describe('assistantModeOf', () => {
+  it('토큰이 있을 때만 비서 모드', () => {
+    expect(assistantModeOf({ PRAY_ASSISTANT_TOKEN: 't', PRAY_SERVER: 'http://x' })).toEqual({ token: 't', baseUrl: 'http://x' })
+    expect(assistantModeOf({ PRAY_ASSISTANT_TOKEN: 't' })?.baseUrl).toBe('http://127.0.0.1:4710')
+    expect(assistantModeOf({ PRAY_TEAM_ID: 'T1' })).toBeNull()
+  })
+})
+
+describe('sendAtOf', () => {
+  it('둘 다 없으면 지금 보내기, 하나면 그 시각, 둘 다면 오류', () => {
+    const now = new Date('2026-12-03T00:00:00Z')
+    expect(sendAtOf(undefined, undefined, now)).toEqual({ at: null })
+    expect(sendAtOf(undefined, 30, now)).toEqual({ at: '2026-12-03T00:30:00.000Z' })
+    expect(sendAtOf('2026-12-03T15:30', undefined, now)).toEqual({ at: '2026-12-03T15:30' })
+    expect(sendAtOf('2026-12-03T15:30', 5, now)).toHaveProperty('error')
+  })
+})
+
+describe('createAssistantServer', () => {
+  it('비서 도구 여섯 개만 있고 팀장 도구는 없다', async () => {
+    const client = await connect(new AssistantApi('http://x', 't'))
+    const { tools } = await client.listTools()
+    expect(tools.map((t) => t.name).sort()).toEqual([
+      'assistant_confirm_send',
+      'assistant_daily',
+      'assistant_overview',
+      'assistant_prepare_send',
+      'assistant_read_session',
+      'assistant_remind',
+    ])
+    await client.close()
+  })
+
+  it('모든 요청에 비서 토큰 머리를 붙이고 경로·본문을 맞게 보낸다', async () => {
+    const { calls, impl } = fakeFetch(() => ({ status: 200, body: { ok: true } }))
+    const client = await connect(new AssistantApi('http://x', 'secret', impl))
+    await client.callTool({ name: 'assistant_overview', arguments: {} })
+    await client.callTool({ name: 'assistant_read_session', arguments: { sessionId: 's1', count: 3 } })
+    await client.callTool({ name: 'assistant_prepare_send', arguments: { sessionId: 's1', text: '테스트 돌려 줘' } })
+    await client.callTool({ name: 'assistant_confirm_send', arguments: { confirmId: 'abc' } })
+    expect(calls.map((c) => [c.init.method ?? 'GET', c.url])).toEqual([
+      ['GET', 'http://x/api/assistant/tools/overview'],
+      ['GET', 'http://x/api/assistant/tools/sessions/s1/conversation?count=3'],
+      ['POST', 'http://x/api/assistant/tools/sends'],
+      ['POST', 'http://x/api/assistant/tools/sends/abc/confirm'],
+    ])
+    for (const call of calls) expect((call.init.headers as Record<string, string>)['X-Pray-Assistant-Token']).toBe('secret')
+    expect(JSON.parse(calls[2].init.body as string)).toEqual({ sessionId: 's1', text: '테스트 돌려 줘', at: null })
+    await client.close()
+  })
+
+  it('서버 거절 문구를 도구 오류로 돌려준다 (확인 없이 보내기)', async () => {
+    const { impl } = fakeFetch(() => ({ status: 409, body: { message: '아직 사람이 답하지 않았다.', code: 'no-reply' } }))
+    const client = await connect(new AssistantApi('http://x', 't', impl))
+    const result = (await client.callTool({ name: 'assistant_confirm_send', arguments: { confirmId: 'abc' } })) as {
+      isError?: boolean
+      content: { text: string }[]
+    }
+    expect(result.isError).toBe(true)
+    expect(result.content[0].text).toContain('아직 사람이 답하지 않았다')
+    await client.close()
+  })
+})

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, existsSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { freemem, homedir, hostname, totalmem } from 'node:os'
@@ -88,6 +88,8 @@ import {
   type SessionGender,
   type Team,
   type TeamPatch,
+  readAssistant,
+  setAssistant,
 } from '@pray/host/hq'
 import { normalizeCwd, partOfSession, teamOf } from '@pray/host/team'
 import { parseReminderAt } from '@pray/host/reminder'
@@ -95,7 +97,25 @@ import { parseScheduledText } from '@pray/host/scheduledMessage'
 import { parseNotificationPatch } from '@pray/host/notificationSettings'
 import { readNotificationSettings, saveNotificationSettings } from './notificationSettings.js'
 import { NOTICE_PING, NOTICE_PING_MS, NoticeStream } from './noticeStream.js'
-import { ScheduledSender, type SessionActivity, type SubmitOutcome } from './scheduledSend.js'
+import { ScheduledSender, sendDecision, type SendContext, type SessionActivity, type SubmitOutcome } from './scheduledSend.js'
+import {
+  ASSISTANT_NAME,
+  ASSISTANT_POSITION,
+  ASSISTANT_TOKEN_HEADER,
+  CONFIRM_REJECTION_MESSAGES,
+  CONFIRM_TTL_MS,
+  ConfirmGate,
+  dailySummaryOf,
+  isAssistantToken,
+  newAssistantToken,
+  overviewOf,
+  parseReadCount,
+  recentConversationOf,
+  localTimeText,
+  spokenNameOf,
+  type DailyReportBody,
+} from './assistant.js'
+import { assistantExtraArgs } from './assistantPrompt.js'
 import { setupFileLog } from '@pray/host/runtime'
 import { dataDir } from '@pray/host/dataDir'
 import { readConfig } from './config.js'
@@ -512,9 +532,8 @@ async function snapshotPayload() {
   const webSessions = new Map(host.sessions.map((s) => [s.sessionId, s.cwd]))
   const names = listSessionNames()
   const questions = new Map([...heldQuestions].map(([id, held]) => [id, held.questions]))
-  return {
-    isHostReachable: host.isReachable,
-    sessions: await listSessions(
+  const assistantId = readAssistant()?.sessionId ?? null
+  const sessions = await listSessions(
       hookStates,
       webSessions,
       listTeams(),
@@ -532,7 +551,11 @@ async function snapshotPayload() {
         return handover ? { fromName: handover.fromName } : null
       },
       listRestedAt(),
-    ),
+    )
+  return {
+    isHostReachable: host.isReachable,
+    // 비서 세션 표시 (화면이 목록·헤더 버튼에 쓴다)
+    sessions: assistantId ? sessions.map((session) => (session.id === assistantId ? { ...session, isAssistant: true as const } : session)) : sessions,
   }
 }
 
@@ -1909,7 +1932,8 @@ app.post('/api/sessions/:id/resume', async (req, res) => {
   const isStillCommander = teams.some(
     (t) => t.leadSessionId === sessionId || t.parts.some((p) => p.leadSessionId === sessionId),
   )
-  if (isCommander && !isStillCommander) {
+  // 비서도 --mcp-config 가 있다. 지금 비서면 다시 출근할 수 있다
+  if (isCommander && !isStillCommander && readAssistant()?.sessionId !== sessionId) {
     res.status(409).json({ message: "Can't clock in: the lead has changed" })
     return
   }
@@ -3153,12 +3177,16 @@ const readDayUsage = makeDayUsageReader()
  * + 내 책상 끝낸 할 일 → DailyReport. 날짜 꼴·범위 400. 규칙 → .claude/rules/daily.md
  */
 app.get('/api/daily', async (req, res) => {
+  const result = await buildDailyReport(req.query.date)
+  if (result.status === 200) res.set('Cache-Control', 'no-store')
+  res.status(result.status).json(result.body)
+})
+
+/** Today 창·비서 assistant_daily 가 같이 쓰는 오늘 한 일. 실패는 status·{ message } (화면 영어 문구) */
+async function buildDailyReport(dateParam: unknown): Promise<{ status: 200; body: DailyReportBody } | { status: 400 | 500; body: { message: string } }> {
   const now = new Date()
-  const range = parseDayParam(req.query.date, now)
-  if (!range) {
-    res.status(400).json({ message: 'Invalid date' })
-    return
-  }
+  const range = parseDayParam(dateParam, now)
+  if (!range) return { status: 400, body: { message: 'Invalid date' } }
   let office: ReturnType<typeof readOffice>
   let records: { sessionId: string; cwd: string; extraArgs?: string[] }[]
   let sessions: Awaited<ReturnType<typeof snapshotPayload>>['sessions']
@@ -3168,8 +3196,7 @@ app.get('/api/daily', async (req, res) => {
     sessions = (await snapshotPayload()).sessions
   } catch (error) {
     console.error(`오늘 한 일 읽기 실패: ${error}`)
-    res.status(500).json({ message: "Couldn't read teams or sessions" })
-    return
+    return { status: 500, body: { message: "Couldn't read teams or sessions" } }
   }
   const names = new Map(sessions.map((s) => [s.id, { name: s.name ?? s.title ?? s.id.slice(0, 8), position: s.position }]))
   const lookup: MemberLookup = (sessionId) => names.get(sessionId) ?? null
@@ -3209,21 +3236,23 @@ app.get('/api/daily', async (req, res) => {
         }
       }),
     )
-    res.set('Cache-Control', 'no-store')
-    res.json({
-      today: localDateKey(now),
-      oldestDate: oldestDateOf(now),
-      date: range.date,
-      from: range.from.toISOString(),
-      to: range.to.toISOString(),
-      myDesk: { todosDone: dailyTodosOf(office.todos, range) },
-      teams,
-    })
+    return {
+      status: 200,
+      body: {
+        today: localDateKey(now),
+        oldestDate: oldestDateOf(now),
+        date: range.date,
+        from: range.from.toISOString(),
+        to: range.to.toISOString(),
+        myDesk: { todosDone: dailyTodosOf(office.todos, range) },
+        teams,
+      },
+    }
   } catch (error) {
     console.error(`오늘 한 일 만들기 실패: ${error}`)
-    res.status(500).json({ message: "Couldn't build the daily report" })
+    return { status: 500, body: { message: "Couldn't build the daily report" } }
   }
-})
+}
 
 /**
  * task 완료까지 롱폴링 → { task, pendingTaskIds }. taskId 가 'any' 면 지휘 단위의 아무 task 하나, `?taskIds=a,b` 면 그중 먼저 끝나는 것.
@@ -3802,29 +3831,32 @@ function sessionActivity(sessionId: string): SessionActivity | null {
   return null
 }
 
+/** 예약 보내기 판정 칸 (회차와 비서 보내기가 같이 쓴다). hq 를 읽어 던질 수 있다 */
+function scheduledContextOf(sessionId: string): Omit<SendContext, 'now' | 'lastDeferReason'> {
+  const isOnHost = host.sessions.some((s) => s.sessionId === sessionId)
+  const attendance = isOnHost
+    ? 'present'
+    : listWebSessions().some((s) => s.sessionId === sessionId)
+      ? 'break'
+      : listOffDuty().some((s) => s.sessionId === sessionId)
+        ? 'off'
+        : 'missing'
+  return {
+    isHostReachable: host.isReachable,
+    attendance,
+    hookStatus: hookStates.get(sessionId)?.status ?? null,
+    hasHeldQuestion: heldQuestions.has(sessionId),
+    activity: sessionActivity(sessionId),
+    lastInputAt: lastInputAt.get(sessionId) ?? null,
+  }
+}
+
 const scheduledSender = new ScheduledSender({
   now: () => new Date(),
   sleep,
   tidy: (now, isStartup) => tidyScheduledMessages(now, isStartup),
   update: updateScheduledMessage,
-  contextOf: (sessionId) => {
-    const isOnHost = host.sessions.some((s) => s.sessionId === sessionId)
-    const attendance = isOnHost
-      ? 'present'
-      : listWebSessions().some((s) => s.sessionId === sessionId)
-        ? 'break'
-        : listOffDuty().some((s) => s.sessionId === sessionId)
-          ? 'off'
-          : 'missing'
-    return {
-      isHostReachable: host.isReachable,
-      attendance,
-      hookStatus: hookStates.get(sessionId)?.status ?? null,
-      hasHeldQuestion: heldQuestions.has(sessionId),
-      activity: sessionActivity(sessionId),
-      lastInputAt: lastInputAt.get(sessionId) ?? null,
-    }
-  },
+  contextOf: scheduledContextOf,
   submit: submitText,
   enterContextOf: (sessionId) => ({
     isHostReachable: host.isReachable,
@@ -3921,6 +3953,304 @@ app.delete('/api/scheduled-messages/:messageId', (req, res) => {
   broadcastOffice()
 })
 
+// ---------- 비서 (Pray 가 만든 전용 웹 세션. 규칙은 assistant.ts·assistantPrompt.ts, 저장은 hq.json assistant) ----------
+
+/** 비서 세션의 확인 2단계 (서버 메모리) */
+const assistantGate = new ConfirmGate()
+/** assistantGate 가 세던 비서 세션. 비서가 새로 만들어지면 센 것을 버린다 */
+let assistantGateSessionId: string | null = null
+/** 비서를 띄우는 중 (화면 버튼·늘 띄우기가 겹쳐 둘을 만들지 않게) */
+let assistantStarting: Promise<AssistantOpenResult> | null = null
+/** 늘 띄우기 간격 */
+const ASSISTANT_KEEP_ALIVE_MS = 60_000
+/** 비서 보내기 결과를 기다리는 최대 시간 (예약 보내기의 Enter 최대 8초 + UserPromptSubmit 확인 15초) */
+const ASSISTANT_SEND_WAIT_MS = 25_000
+
+type AssistantOpenResult = { sessionId: string; state: 'present' | 'break' | 'resumed' | 'created' } | { error: 'host-unreachable' }
+
+/** 비서 전용 폴더 (설정 폴더 안. 팀 폴더가 아니라 Focus Zone 에 보인다) */
+function assistantDir(): string {
+  return join(dataDir(), 'assistant')
+}
+
+/** 비서 세션의 UserPromptSubmit = 사람의 새 입력 (확인 2단계가 센다) */
+function noteAssistantPrompt(sessionId: string, prompt: unknown): void {
+  let assistantId: string | null
+  try {
+    assistantId = readAssistant()?.sessionId ?? null
+  } catch (error) {
+    // 훅 처리는 계속한다. 못 세면 확인이 통과하지 않을 뿐이다 (안전한 쪽)
+    console.error(`비서 기록 읽기 실패 (훅): ${error}`)
+    return
+  }
+  if (!assistantId || sessionId !== assistantId) return
+  if (assistantGateSessionId !== assistantId) {
+    assistantGate.reset()
+    assistantGateSessionId = assistantId
+  }
+  assistantGate.notePrompt(prompt)
+}
+
+/**
+ * 비서를 띄워 둔다: 근무·휴식이면 그대로, 퇴근 기록이면 resume, 기록이 없으면(처음·대화 없이 끝나 지워짐) 새로 만든다.
+ * 동시에 불리면 하나를 기다린다. hq.json 을 못 읽으면 던진다
+ */
+function ensureAssistant(): Promise<AssistantOpenResult> {
+  assistantStarting ??= startAssistant().finally(() => {
+    assistantStarting = null
+  })
+  return assistantStarting
+}
+
+async function startAssistant(): Promise<AssistantOpenResult> {
+  const record = readAssistant()
+  if (record) {
+    if (host.sessions.some((s) => s.sessionId === record.sessionId)) return { sessionId: record.sessionId, state: 'present' }
+    if (listWebSessions().some((s) => s.sessionId === record.sessionId)) return { sessionId: record.sessionId, state: 'break' }
+    const offDuty = listOffDuty().find((r) => r.sessionId === record.sessionId)
+    if (offDuty && existsSync(offDuty.cwd)) {
+      if (!host.send({ type: 'resume', sessionId: record.sessionId })) return { error: 'host-unreachable' }
+      console.log(`비서 다시 출근 (${record.sessionId.slice(0, 8)})`)
+      return { sessionId: record.sessionId, state: 'resumed' }
+    }
+  }
+  if (!host.isReachable) return { error: 'host-unreachable' }
+  const cwd = assistantDir()
+  mkdirSync(cwd, { recursive: true })
+  const sessionId = randomUUID()
+  const token = newAssistantToken()
+  setAssistant({ sessionId, token, createdAt: new Date().toISOString() })
+  assistantGate.reset()
+  assistantGateSessionId = sessionId
+  setSessionName(sessionId, ASSISTANT_NAME)
+  setPosition(sessionId, ASSISTANT_POSITION)
+  const character = await autoCharacterFor({ id: sessionId, gender: null, teamId: null })
+  if (character) setCharacter(sessionId, character)
+  if (markFolderTrusted(cwd) === false) console.error(`비서 폴더 신뢰 기록 실패: ${cwd}`)
+  if (!host.send({ type: 'spawn', sessionId, cwd, extraArgs: assistantExtraArgs(token, `http://127.0.0.1:${PORT}`) })) return { error: 'host-unreachable' }
+  console.log(`비서 새로 만듦 (${sessionId.slice(0, 8)}${record ? `, 이전 ${record.sessionId.slice(0, 8)}` : ''})`)
+  return { sessionId, state: 'created' }
+}
+
+/**
+ * 늘 띄우기 (1분마다). 한 번 만든 비서만 — 퇴근했으면 resume, 기록이 지워졌으면 새로 만든다.
+ * 사람이 화면에서 끝낸 것(dismissed)은 다시 띄우지 않는다 (화면 Assistant 버튼이 다시 띄운다). 요청 처리 밖이라 던지지 않는다
+ */
+async function keepAssistantAlive(): Promise<void> {
+  try {
+    const record = readAssistant()
+    if (!record || !host.isReachable) return
+    const offDuty = listOffDuty().find((r) => r.sessionId === record.sessionId)
+    if (offDuty?.reason === 'dismissed') return
+    const result = await ensureAssistant()
+    if ('sessionId' in result && result.state !== 'present' && result.state !== 'break') void broadcast()
+  } catch (error) {
+    console.error(`비서 늘 띄우기 실패: ${error}`)
+  }
+}
+
+/** 화면 Assistant 버튼: 비서를 띄워 두고 그 세션 ID 를 준다 (없으면 만든다) */
+app.post('/api/assistant', async (_req, res) => {
+  const result = await ensureAssistant()
+  if ('error' in result) {
+    res.status(503).json({ message: 'Not connected to session host' })
+    return
+  }
+  res.json(result)
+  void broadcast()
+})
+
+/**
+ * 비서 MCP 전용 경로: 이 PC 요청이고 비서 토큰(hq.json assistant.token, 그 세션 --mcp-config env 에만 있다)이 맞아야 한다.
+ * 다른 세션(리드·팀원)의 MCP 에는 토큰이 없어 이 도구를 못 쓴다. 문구는 비서 claude 가 읽어 한국어다
+ */
+app.use('/api/assistant/tools', (req, res, next) => {
+  if (!isThisPcRequest(req)) {
+    res.status(403).json({ message: '비서 도구는 이 PC 에서만 쓸 수 있다' })
+    return
+  }
+  let token: string | null
+  try {
+    token = readAssistant()?.token ?? null
+  } catch (error) {
+    console.error(`비서 기록 읽기 실패: ${error}`)
+    res.status(500).json({ message: 'hq.json 을 읽지 못했다' })
+    return
+  }
+  if (!isAssistantToken(req.get(ASSISTANT_TOKEN_HEADER), token)) {
+    res.status(403).json({ message: '비서 세션만 쓸 수 있는 도구다' })
+    return
+  }
+  next()
+})
+
+app.get('/api/assistant/tools/overview', async (_req, res) => {
+  const { sessions, isHostReachable } = await snapshotPayload()
+  res.json({ isHostReachable, ...overviewOf(sessions, listTeams(), readAssistant()?.sessionId ?? null) })
+})
+
+app.get('/api/assistant/tools/sessions/:id/conversation', async (req, res) => {
+  const count = parseReadCount(req.query.count)
+  if (count === null) {
+    res.status(400).json({ message: 'count 는 1~20 정수' })
+    return
+  }
+  const { sessions } = await snapshotPayload()
+  const session = sessions.find((s) => s.id === req.params.id)
+  if (!session) {
+    res.status(404).json({ message: '그 세션이 목록에 없다 (assistant_overview 의 sessionId 를 써라)' })
+    return
+  }
+  res.json({
+    name: spokenNameOf(session),
+    status: session.status,
+    attendance: session.attendance,
+    messages: recentConversationOf(await chatMessagesOf(session.id), count),
+  })
+})
+
+app.get('/api/assistant/tools/daily', async (req, res) => {
+  const result = await buildDailyReport(req.query.date)
+  if (result.status !== 200) {
+    res.status(result.status).json({ message: result.status === 400 ? '날짜는 YYYY-MM-DD, 오늘부터 7일 전까지' : '오늘 한 일을 만들지 못했다' })
+    return
+  }
+  res.json(dailySummaryOf(result.body))
+})
+
+/** 사람에게만 가는 알림. 확인 없이 등록한다 (다른 세션에 영향이 없다). 만든 이는 사람(user) — 비서가 사람 대신 등록한 것 */
+app.post('/api/assistant/tools/reminders', (req, res) => {
+  const { text: rawText, at: rawAt } = (req.body ?? {}) as { text?: unknown; at?: unknown }
+  const text = parseTodoText(rawText)
+  if (text === null) {
+    res.status(400).json({ message: '알림 글은 1~500자' })
+    return
+  }
+  const at = parseReminderAt(rawAt, new Date())
+  if ('error' in at) {
+    res.status(400).json({ message: `시각이 틀렸다 (${at.error})` })
+    return
+  }
+  res.json({ reminder: addReminder(text, at.at, { kind: 'user' }) })
+  broadcastOffice()
+})
+
+/** 보낼 수 있는 대상인지: 근무 중인 웹 세션(예약이면 휴식도), 비서 자신 아님. 틀리면 그 이유 (비서가 읽는다) */
+async function sendTargetProblem(sessionId: string, isScheduled: boolean): Promise<{ status: number; message: string } | null> {
+  if (!isSessionId(sessionId)) return { status: 400, message: 'sessionId 꼴이 틀렸다' }
+  if (sessionId === readAssistant()?.sessionId) return { status: 400, message: '비서 자신에게는 보낼 수 없다' }
+  const { sessions } = await snapshotPayload()
+  const session = sessions.find((s) => s.id === sessionId)
+  if (!session) return { status: 404, message: '그 세션이 목록에 없다' }
+  if (session.kind !== 'web') return { status: 409, message: '외부 세션(터미널·IDE)에는 보낼 수 없다. 관찰만 한다' }
+  if (session.attendance === 'off') return { status: 409, message: '퇴근한 세션이다. 사람이 화면에서 다시 출근시켜야 한다' }
+  if (session.attendance === 'break' && !isScheduled) return { status: 409, message: '휴식 중(호스트 재시작 중)이다. 잠시 뒤 다시 해라' }
+  return null
+}
+
+/**
+ * 보내기 1단계: 확인 ID 를 만들고 사람에게 읽어 줄 글을 준다. 아무것도 보내지 않는다.
+ * at 이 있으면 예약 보내기(그 시각), 없으면 확인 뒤 바로 보낸다. 새 prepare 는 앞 것을 버린다
+ */
+app.post('/api/assistant/tools/sends', async (req, res) => {
+  const { sessionId, text: rawText, at: rawAt } = (req.body ?? {}) as { sessionId?: unknown; text?: unknown; at?: unknown }
+  if (typeof sessionId !== 'string') {
+    res.status(400).json({ message: 'sessionId 가 필요하다' })
+    return
+  }
+  const text = parseScheduledText(rawText)
+  if ('error' in text) {
+    res.status(400).json({ message: text.error === 'length' ? '글은 1~10,000자' : text.error === 'slash' ? '/ 로 시작하는 글(슬래시 명령)은 보내지 않는다' : '글이 \\ 로 끝나면 안 된다' })
+    return
+  }
+  let at: string | null = null
+  if (rawAt !== undefined && rawAt !== null && rawAt !== '') {
+    const parsed = parseReminderAt(rawAt, new Date())
+    if ('error' in parsed) {
+      res.status(400).json({ message: `예약 시각이 틀렸다 (${parsed.error})` })
+      return
+    }
+    at = parsed.at
+  }
+  const problem = await sendTargetProblem(sessionId, at !== null)
+  if (problem) {
+    res.status(problem.status).json({ message: problem.message })
+    return
+  }
+  const { sessions } = await snapshotPayload()
+  const target = sessions.find((s) => s.id === sessionId)!
+  const now = Date.now()
+  const pending = assistantGate.prepare({ id: randomUUID().slice(0, 8), targetId: sessionId, text: text.text, at }, now)
+  // 비서가 새로 만들어진 직후라 아직 센 것이 없으면 지금 비서로 맞춘다
+  assistantGateSessionId ??= readAssistant()?.sessionId ?? null
+  const targetName = spokenNameOf(target)
+  res.json({
+    confirmId: pending.id,
+    target: targetName,
+    at,
+    expiresAt: new Date(now + CONFIRM_TTL_MS).toISOString(),
+    readBack: at
+      ? `${targetName} 에게 ${localTimeText(new Date(at))} 에 이렇게 보낼게요: ${text.text}`
+      : `${targetName} 에게 이렇게 보낼게요: ${text.text}`,
+    targetStatus: target.status,
+    next: '이 readBack 을 사람에게 읽어 주고 보낼지 물은 뒤 차례를 끝내라. 사람이 승낙하면 그 다음 차례에 assistant_confirm_send 를 불러라.',
+  })
+})
+
+/**
+ * 보내기 2단계: prepare 뒤 사람이 정확히 한 번 말한 뒤에만 통과 (ConfirmGate). 통과하면 예약 보내기 경로로 보낸다 —
+ * 바로 보내기도 지금 시각의 예약 메시지를 만들고 회차를 한 번 돌린다 (승인 대기·질문·다른 입력 중이면 미루고, 글 → 조용해지면 Enter → UserPromptSubmit 확인. 규칙은 scheduledSend.ts)
+ */
+app.post('/api/assistant/tools/sends/:confirmId/confirm', async (req, res) => {
+  const outcome = assistantGate.confirm(req.params.confirmId, Date.now())
+  if ('rejection' in outcome) {
+    console.log(`비서 보내기 확인 거절 (${req.params.confirmId}): ${outcome.rejection}`)
+    res.status(409).json({ message: CONFIRM_REJECTION_MESSAGES[outcome.rejection], code: outcome.rejection })
+    return
+  }
+  const { send } = outcome
+  const problem = await sendTargetProblem(send.targetId, send.at !== null)
+  if (problem) {
+    res.status(problem.status).json({ message: `확인은 됐지만 보낼 수 없다: ${problem.message}` })
+    return
+  }
+  const assistantId = readAssistant()?.sessionId ?? null
+  const now = new Date()
+  const message = addScheduledMessage(send.targetId, send.text, send.at ?? now.toISOString(), now)
+  // 받는 세션 대화에 "비서가 보낸 지시" 말풍선으로 보이게 (팀장 지시와 같은 기록)
+  recordInstruction(send.targetId, assistantId, send.text)
+  broadcastOffice()
+  console.log(`비서 보내기 확인 → ${send.targetId.slice(0, 8)} (${send.at ? `예약 ${send.at}` : '지금'}, 메시지 ${message.id})`)
+  if (send.at) {
+    res.json({ outcome: 'scheduled', at: localTimeText(new Date(send.at)), scheduledMessageId: message.id })
+    return
+  }
+  const decision = sendDecision(message, { ...scheduledContextOf(send.targetId), now, lastDeferReason: null })
+  // 보내기 직전 받는 세션이 차례 중이었으면 글은 대기열에 들어간다 (그 차례가 끝난 뒤 읽는다)
+  const isQueued = hookStates.get(send.targetId)?.status === 'working'
+  await Promise.all(scheduledSender.tick())
+  const deadline = Date.now() + ASSISTANT_SEND_WAIT_MS
+  let current = listScheduledMessages().find((m) => m.id === message.id)
+  while (current?.status === 'sending' && Date.now() < deadline) {
+    await sleep(200)
+    current = listScheduledMessages().find((m) => m.id === message.id)
+  }
+  if (!current) {
+    res.json({ outcome: 'removed', note: '보내기 전에 사람이 지웠다' })
+    return
+  }
+  if (current.status === 'sent') {
+    res.json({ outcome: 'sent', isQueued, note: isQueued ? '받는 세션이 작업 중이라 대기열에 들어갔다. 지금 차례가 끝난 뒤 읽는다' : '받는 세션이 바로 읽기 시작했다' })
+    return
+  }
+  if (current.status === 'pending') {
+    const reason = decision.kind === 'defer' ? decision.reason : null
+    res.json({ outcome: 'deferred', reason, note: '지금은 보낼 수 없어 미뤘다 (승인 대기·질문·다른 입력 중 등). 30초마다 다시 보고, 60분 안에 못 보내면 실패로 사람에게 알린다' })
+    return
+  }
+  res.json({ outcome: current.status, failure: current.failure ?? null })
+})
+
 /**
  * 새 차례가 시작되면 쉬게 한 기록을 지운다. 시각 비교(rest.ts)만으로도 풀리지만, 훅에만 남은 차례(jsonl 에 줄이 없는 것)는 서버를 재시작하면
  * 잊혀 쉬는 표시가 되살아난다. hq.json 을 못 읽거나 못 써도 훅 처리는 계속한다
@@ -3946,6 +4276,7 @@ app.post('/api/hook', (req, res) => {
   // 질문 도구가 끝났거나(터미널에서 먼저 답한 경우 포함) 차례·세션이 끝나면 붙잡은 질문은 쓸모없다
   const event = payload.hook_event_name
   if (event === 'UserPromptSubmit') endRest(payload.session_id)
+  if (event === 'UserPromptSubmit') noteAssistantPrompt(payload.session_id, (payload as { prompt?: unknown }).prompt)
   if ((event === 'PostToolUse' && payload.tool_name === 'AskUserQuestion') || event === 'Stop' || event === 'SessionEnd') {
     releaseQuestion(payload.session_id)
   }
@@ -4192,6 +4523,8 @@ setInterval(fireReminders, REMINDER_TICK_MS)
 // 보내는 중에 꺼졌던 것은 interrupted 실패로, 꺼져 있던 사이 지난 것은 60분 안이면 늦게 보낸다 (호스트가 아직 안 붙었으면 다음 회차). 그 뒤 30초마다
 void scheduledSender.tick(true)
 setInterval(() => void scheduledSender.tick(), SCHEDULED_TICK_MS)
+// 한 번 만든 비서는 늘 띄워 둔다 (호스트가 아직 안 붙었으면 다음 회차)
+setInterval(() => void keepAssistantAlive(), ASSISTANT_KEEP_ALIVE_MS)
 
 // 빌드된 웹이 있으면 서버 하나로 화면까지 제공한다 (개발 중에는 Vite 4711 을 쓴다)
 const webDist = appWebDist ?? join(import.meta.dirname, '..', '..', 'web', 'dist')
