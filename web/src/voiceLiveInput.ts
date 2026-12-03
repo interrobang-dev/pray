@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { base64ToBytes, encodeWav, hasSpeech, resampleTo16k, toInt16 } from './voice'
-import { fetchVoiceAvailable, micFailure, openMicrophone, transcribe, type VoiceKind } from './voiceInput'
-import { AUTO_SEND_MS, isReadyToAutoSend, LiveVad, livePauseOf, SENT_WAIT_MS, shouldRequestPartial, type LivePause } from './voiceLive'
+import { micFailure, openMicrophone, transcribe, type VoiceKind } from './voiceInput'
+import { isReadyToSend, LiveVad, shouldRequestPartial } from './voiceLive'
 
 /**
- * Live 음성 입력 (입력 상자 Live 버튼, Composer.tsx). 규칙 → .claude/rules/voice.md
- * 계속 듣기 → 말 감지(LiveVad) → 말하는 동안 1초마다 부분 자막 → 말 끝 → 받아쓰기 → 입력칸에 넣기 → 3초 카운트다운 → 입력 상자 보내기.
+ * Live 듣기 엔진 (앱 전체 Live, useAssistantLive.ts 가 쓴다). 규칙 → .claude/rules/voice.md
+ * 계속 듣기 → 말 감지(LiveVad) → 말하는 동안 1초마다 부분 자막 → 말 끝 → 받아쓰기 → 받아쓴 말 한 번(onUtterance).
  * 마이크 경로는 눌러서 말하기와 같다: A 브라우저(getUserMedia), B 안드로이드 앱 브리지(`PrayApp.voiceLiveStart`, 'pray-voice-live' 이벤트의 pcm 조각)
  */
 
-/** Live 를 쓸 마이크 경로. 앱이 voiceLiveStart 가 없는 옛 버전이면 null (Live 버튼을 숨긴다) */
+/** Live 를 쓸 마이크 경로. 앱이 voiceLiveStart 가 없는 옛 버전이면 null (헤더 Live 버튼을 숨긴다) */
 export function liveKind(): VoiceKind | null {
   if (typeof navigator.mediaDevices?.getUserMedia === 'function' && typeof window.AudioContext === 'function') return 'browser'
   if (typeof window.PrayApp?.voiceLiveStart === 'function') return 'app'
@@ -49,7 +49,10 @@ function startBrowserStream(onEvent: (event: StreamEvent) => void): Stream {
       const rate = context.sampleRate
       processor.onaudioprocess = (event) => {
         if (isDone) return
-        onEvent({ type: 'pcm', samples: toInt16(resampleTo16k(new Float32Array(event.inputBuffer.getChannelData(0)), rate)) })
+        onEvent({
+          type: 'pcm',
+          samples: toInt16(resampleTo16k(new Float32Array(event.inputBuffer.getChannelData(0)), rate)),
+        })
       }
       source.connect(processor)
       processor.connect(context.destination)
@@ -90,14 +93,20 @@ function startAppStream(onEvent: (event: StreamEvent) => void): Stream {
       } catch {
         return
       }
-      onEvent({ type: 'pcm', samples: new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.length / 2)) })
+      onEvent({
+        type: 'pcm',
+        samples: new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.length / 2)),
+      })
     } else if (type === 'denied') {
       done()
       onEvent({ type: 'denied' })
     } else if (type === 'error' || type === 'stopped') {
       // stopped = 앱이 스스로 멈춤 (화면을 떠남 등)
       done()
-      onEvent({ type: 'error', message: typeof detail?.message === 'string' && detail.message ? detail.message : 'Live listening stopped' })
+      onEvent({
+        type: 'error',
+        message: typeof detail?.message === 'string' && detail.message ? detail.message : 'Live listening stopped',
+      })
     }
   }
   window.addEventListener('pray-voice-live', onAppEvent)
@@ -109,7 +118,12 @@ function startAppStream(onEvent: (event: StreamEvent) => void): Stream {
   }
   if (result !== 'ok') {
     done()
-    queueMicrotask(() => onEvent({ type: 'error', message: result === 'busy' ? 'The app is already recording' : "This app version can't listen live" }))
+    queueMicrotask(() =>
+      onEvent({
+        type: 'error',
+        message: result === 'busy' ? 'The app is already recording' : "This app version can't listen live",
+      }),
+    )
   }
   return {
     stop: () => {
@@ -124,109 +138,34 @@ function startAppStream(onEvent: (event: StreamEvent) => void): Stream {
   }
 }
 
-/** 화면에 보이는 Live 단계. paused 의 이유는 pause */
-export type LiveState = 'off' | 'starting' | 'listening' | 'speaking' | 'transcribing' | 'countdown' | 'paused'
+/** 듣기 엔진의 단계 */
+export type ListenState = 'starting' | 'listening' | 'speaking' | 'transcribing'
 
-interface Options {
-  sessionId: string
-  /** 근무 중인 웹 세션의 대화 탭 (Composer 가 그려질 때). 아니면 끈다 */
-  isWritable: boolean
-  /** Claude 차례 (작업 중·승인 대기) */
-  isClaudeTurn: boolean
-  /** 입력칸 잠금 (질문 중·인계 중) */
-  isLocked: boolean
-  isDraftEmpty: boolean
-  /** 눌러서 말하기가 마이크를 쓰는 중 */
-  isPushToTalkBusy: boolean
-  /** 받아 적은 글을 입력칸에 넣는다 */
-  onText: (text: string) => void
-  /** 입력 상자 보내기. 보냈으면 true (막혔으면 false) */
-  onAutoSend: () => boolean
+interface ListenOptions {
+  /** 마이크를 연다. false 가 되면 닫고 기다리던 받아쓰기도 버린다 */
+  isActive: boolean
+  /** 받아쓰기 힌트에 쓸 세션 (서버가 그 세션 정보로 힌트를 만든다) */
+  sessionId: string | null
+  /** 말과 받아쓰기가 다 끝난 한 번의 말 (끊어 받아쓴 긴 말은 이어 붙인다). 빈 글은 오지 않는다 */
+  onUtterance: (text: string) => void
+  /** 받아쓰기 실패 (듣기는 이어진다) */
+  onNote: (text: string) => void
+  /** 마이크 오류 (거부·앱이 멈춤 등). 부른 쪽이 Live 를 끈다 */
+  onFailure: (text: string) => void
 }
 
-const NOTE_MS = 6000
-
-/** Live 버튼의 상태와 동작 */
-export function useLiveVoice({ sessionId, isWritable, isClaudeTurn, isLocked, isDraftEmpty, isPushToTalkBusy, onText, onAutoSend }: Options) {
+/** Live 듣기: isActive 동안 마이크를 열고 말을 받아쓴다 */
+export function useLiveListen({ isActive, sessionId, onUtterance, onNote, onFailure }: ListenOptions) {
   const [kind] = useState(liveKind)
-  const [isAvailable, setIsAvailable] = useState(false)
-  const [isOn, setIsOn] = useState(false)
-  const [phase, setPhase] = useState<Exclude<LiveState, 'off' | 'paused'>>('starting')
+  const [state, setState] = useState<ListenState>('starting')
   const [caption, setCaption] = useState('')
-  const [countdownAt, setCountdownAt] = useState<number | null>(null)
-  const [sentAt, setSentAt] = useState<number | null>(null)
-  const [isHeld, setIsHeld] = useState(false)
-  const [note, setNote] = useState<{ text: string; isError: boolean } | null>(null)
-  const [now, setNow] = useState(() => Date.now())
-
-  const callbacks = useRef({ onText, onAutoSend })
-  callbacks.current = { onText, onAutoSend }
+  const callbacks = useRef({ onUtterance, onNote, onFailure })
+  callbacks.current = { onUtterance, onNote, onFailure }
   const sessionRef = useRef(sessionId)
   sessionRef.current = sessionId
-  /** Live 를 켠 세션. 받은 글·자동 보내기 전에 지금 세션과 같은지 다시 본다 */
-  const liveSessionRef = useRef<string | null>(null)
-  /** 이번에 Live 가 넣은 글이 입력칸에 있다 (보내거나 비우면 false) */
-  const hasInsertedRef = useRef(false)
 
   useEffect(() => {
-    if (!kind) return
-    let isCurrent = true
-    void fetchVoiceAvailable().then((value) => {
-      if (isCurrent) setIsAvailable(value)
-    })
-    return () => {
-      isCurrent = false
-    }
-  }, [kind])
-
-  useEffect(() => {
-    if (!note) return
-    const timer = setTimeout(() => setNote(null), NOTE_MS)
-    return () => clearTimeout(timer)
-  }, [note])
-
-  function turnOff() {
-    setIsOn(false)
-    setIsHeld(false)
-    setSentAt(null)
-    setCountdownAt(null)
-    setCaption('')
-    hasInsertedRef.current = false
-    liveSessionRef.current = null
-  }
-  // 세션을 바꾸거나, 쓸 수 없게 되거나(휴식·퇴근·외부), 대화 탭을 떠나면(언마운트) 끈다
-  useEffect(() => {
-    if (isOn) turnOff()
-  }, [sessionId, isWritable])
-
-  // 자동 보낸 뒤 Claude 가 작업을 시작했으면 기다림을 끝낸다 (그 뒤는 작업 중이라 쉰다). 시작하지 않으면 SENT_WAIT_MS 뒤 다시 듣는다
-  useEffect(() => {
-    if (isClaudeTurn) setSentAt(null)
-  }, [isClaudeTurn])
-  useEffect(() => {
-    if (sentAt === null) return
-    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, sentAt + SENT_WAIT_MS - Date.now()) + 20)
-    return () => clearTimeout(timer)
-  }, [sentAt])
-
-  // 입력칸이 비면(보냈거나 지움) Live 가 넣은 글도 없고, 취소해 잡아 둔 것도 푼다
-  useEffect(() => {
-    if (!isDraftEmpty) return
-    hasInsertedRef.current = false
-    setIsHeld(false)
-    setCountdownAt(null)
-  }, [isDraftEmpty])
-
-  const pause: LivePause | null = isOn ? livePauseOf({ isClaudeTurn, isLocked, sentAt, now: Math.max(now, Date.now()), isHeld }) : null
-  const shouldListen = isOn && pause === null
-
-  /** 듣는 동안의 것 (shouldListen 효과 안에서만 쓴다) */
-  const countdownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const cancelCountdownRef = useRef<() => void>(() => undefined)
-
-  useEffect(() => {
-    if (!shouldListen || !kind) return
-    const liveSession = liveSessionRef.current
+    if (!isActive || !kind) return
     const vad = new LiveVad()
     const controller = new AbortController()
     let partial: AbortController | null = null
@@ -234,58 +173,42 @@ export function useLiveVoice({ sessionId, isWritable, isClaudeTurn, isLocked, is
     let utteranceId = 0
     let pendingFinals = 0
     let finals: Promise<void> = Promise.resolve()
+    /** 이번 말에서 받아쓴 글 (끊어 보낸 긴 말은 여럿) */
+    let texts: string[] = []
     let isStopped = false
-    setPhase('starting')
+    setState('starting')
     setCaption('')
 
-    function clearCountdown() {
-      if (countdownTimerRef.current) clearTimeout(countdownTimerRef.current)
-      countdownTimerRef.current = null
-      setCountdownAt(null)
-    }
-    function fire() {
-      countdownTimerRef.current = null
-      setCountdownAt(null)
-      // 보내기 직전 세션을 다시 본다 (다른 세션에 보내지 않게)
-      if (isStopped || liveSession !== sessionRef.current) return
-      if (callbacks.current.onAutoSend()) {
-        hasInsertedRef.current = false
-        setSentAt(Date.now())
-        setNow(Date.now())
-      } else {
-        setIsHeld(true)
-        setNote({ text: "Couldn't send automatically · Press Send when ready", isError: true })
-      }
-    }
     function settle() {
       if (isStopped) return
-      if (isReadyToAutoSend({ hasInserted: hasInsertedRef.current, isSpeaking: vad.isSpeaking, pendingFinals })) {
-        if (countdownTimerRef.current) return
-        setPhase('countdown')
-        setCountdownAt(Date.now())
-        countdownTimerRef.current = setTimeout(fire, AUTO_SEND_MS)
+      if (
+        isReadyToSend({
+          hasText: texts.length > 0,
+          isSpeaking: vad.isSpeaking,
+          pendingFinals,
+        })
+      ) {
+        const text = texts.join(' ')
+        texts = []
+        setCaption('')
+        setState('listening')
+        callbacks.current.onUtterance(text)
       } else if (!vad.isSpeaking) {
-        setPhase(pendingFinals > 0 ? 'transcribing' : 'listening')
+        setState(pendingFinals > 0 ? 'transcribing' : 'listening')
       }
     }
-    cancelCountdownRef.current = clearCountdown
 
     function enqueueFinal(samples: Int16Array) {
       if (!hasSpeech(samples)) return
-      const wav = encodeWav(samples)
       pendingFinals += 1
-      // 받은 차례대로 넣는다 (끊어 보낸 긴 말이 뒤섞이지 않게)
-      const request = transcribe(wav, liveSession ?? sessionRef.current, controller.signal)
+      // 받은 차례대로 잇는다 (끊어 보낸 긴 말이 뒤섞이지 않게)
+      const request = transcribe(encodeWav(samples), sessionRef.current ?? '', controller.signal)
       finals = finals.then(async () => {
         try {
           const text = await request
-          if (isStopped || liveSession !== sessionRef.current) return
-          if (text) {
-            callbacks.current.onText(text)
-            hasInsertedRef.current = true
-          }
+          if (!isStopped && text) texts.push(text)
         } catch (error) {
-          if (!isStopped) setNote({ text: (error as Error).message, isError: true })
+          if (!isStopped) callbacks.current.onNote((error as Error).message)
         } finally {
           pendingFinals -= 1
           if (!isStopped) {
@@ -303,7 +226,7 @@ export function useLiveVoice({ sessionId, isWritable, isClaudeTurn, isLocked, is
       const own = new AbortController()
       partial = own
       lastPartialAt = Date.now()
-      transcribe(encodeWav(samples), liveSession ?? sessionRef.current, own.signal, true)
+      transcribe(encodeWav(samples), sessionRef.current ?? '', own.signal, true)
         .then((text) => {
           if (!isStopped && id === utteranceId && vad.isSpeaking && text) setCaption(text)
         })
@@ -316,15 +239,14 @@ export function useLiveVoice({ sessionId, isWritable, isClaudeTurn, isLocked, is
     function onEvent(event: StreamEvent) {
       if (isStopped) return
       if (event.type === 'started') {
-        setPhase('listening')
+        setState('listening')
       } else if (event.type === 'pcm') {
         for (const vadEvent of vad.push(event.samples)) {
           if (vadEvent.type === 'start') {
             utteranceId += 1
             lastPartialAt = null
-            clearCountdown() // 말을 이어 하면 카운트다운을 멈추고 끝난 뒤 다시 센다
             setCaption('')
-            setPhase('speaking')
+            setState('speaking')
           } else {
             if (vadEvent.type === 'end') {
               partial?.abort() // 최종 받아쓰기가 부분 요청 뒤에 밀리지 않게
@@ -334,11 +256,19 @@ export function useLiveVoice({ sessionId, isWritable, isClaudeTurn, isLocked, is
             if (vadEvent.type === 'end') settle()
           }
         }
-        if (shouldRequestPartial({ isSpeaking: vad.isSpeaking, isInFlight: partial !== null, utteranceMs: vad.utteranceMs, lastPartialAt, now: Date.now() })) requestPartial()
+        if (
+          shouldRequestPartial({
+            isSpeaking: vad.isSpeaking,
+            isInFlight: partial !== null,
+            utteranceMs: vad.utteranceMs,
+            lastPartialAt,
+            now: Date.now(),
+          })
+        )
+          requestPartial()
       } else {
         isStopped = true
-        setNote({ text: event.type === 'denied' ? 'Microphone access was denied' : event.message, isError: true })
-        turnOff()
+        callbacks.current.onFailure(event.type === 'denied' ? 'Microphone access was denied' : event.message)
       }
     }
 
@@ -348,49 +278,9 @@ export function useLiveVoice({ sessionId, isWritable, isClaudeTurn, isLocked, is
       stream.stop()
       controller.abort()
       partial?.abort()
-      clearCountdown()
-      cancelCountdownRef.current = () => undefined
       setCaption('')
     }
-  }, [shouldListen, kind])
+  }, [isActive, kind])
 
-  /** Live 버튼 */
-  function toggle() {
-    if (isOn) {
-      turnOff()
-      return
-    }
-    if (!kind || isPushToTalkBusy || !isWritable) return
-    setNote(null)
-    liveSessionRef.current = sessionId
-    hasInsertedRef.current = false
-    setIsHeld(false)
-    setSentAt(null)
-    setIsOn(true)
-  }
-
-  /** 사람이 카운트다운을 취소(누름·Esc)하거나 Live 가 넣은 글을 고쳤다: 자동 보내기를 멈추고 입력칸이 빌 때까지 듣지 않는다 (글은 남긴다) */
-  function hold() {
-    if (!isOn || !hasInsertedRef.current) return
-    cancelCountdownRef.current()
-    setIsHeld(true)
-  }
-
-  // 카운트다운 중 Esc = 취소 (capture 단계에서 먼저 받아 대화의 Esc(작업 중지)·모달로 가지 않게)
-  useEffect(() => {
-    if (countdownAt === null) return
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== 'Escape' || event.isComposing) return
-      event.preventDefault()
-      event.stopPropagation()
-      hold()
-    }
-    window.addEventListener('keydown', onKeyDown, true)
-    return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [countdownAt])
-
-  const state: LiveState = !isOn ? 'off' : pause !== null ? 'paused' : countdownAt !== null ? 'countdown' : phase
-  /** 마이크가 열려 있다 (켜는 중 포함) */
-  const isMicOpen = state !== 'off' && state !== 'paused'
-  return { isVisible: kind !== null && isAvailable, isOn, state, pause, caption, countdownAt, note, isMicOpen, toggle, hold }
+  return { kind, state, caption }
 }

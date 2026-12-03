@@ -77,6 +77,8 @@ import { handOverUnit } from './handOver'
 import { HomePanel } from './HomePanel'
 import { hasTitleBar } from './TitleBar'
 import { UpdateBand } from './UpdateBand'
+import { LiveBand, LiveButton } from './LiveBand'
+import { useAssistantLive } from './useAssistantLive'
 import { NeedsYouTab, NeedsYouView } from './NeedsYouButton'
 import { AllTodosTab, AllTodosView } from './AllTodosButton'
 import { ReminderCards } from './ReminderCards'
@@ -390,6 +392,8 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   const [reorderDrag, setReorderDrag] = useState<{ scope: ReorderScope; id: string; dropIndex: number | null } | null>(null)
   const listRef = useRef<HTMLUListElement>(null)
   const isNarrow = useMediaQuery(NARROW_QUERY)
+  /** 앱 전체 Live (헤더 Live 버튼·맨 위 띠 → voice.md "앱 전체 Live") */
+  const assistantLive = useAssistantLive({ sessions: snapshot.sessions, ensureAssistant })
   /** 마우스가 없는 기기. 세션 줄 ⋯ 는 hover 로 나타나서 두지 않는다 */
   const isTouch = useMediaQuery(TOUCH_QUERY)
   /** 헤더 버튼으로 사무실을 숨겼는지 (localStorage). 폰 폭은 원래 사무실이 없어 이 값과 무관하다 */
@@ -2088,23 +2092,27 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   /** 오른쪽 패널(세션)이 열려 있는지 */
   const hasPanel = selected !== null
   /** 사이드바 헤더 버튼: 브라우저는 헤더 줄, 트레이 창은 제목 띠에 그린다 */
-  /** 비서 세션을 연다. 없거나 퇴근했으면 서버가 띄운다 (비서 규칙은 서버 assistant.ts) */
-  async function openAssistant() {
+  /** 비서 세션 ID. 없거나 퇴근했으면 서버가 띄운다 (비서 규칙은 서버 assistant.ts). 실패면 화면 문구를 던진다 */
+  async function ensureAssistant(): Promise<string> {
     const assistant = snapshot.sessions.find((s) => s.isAssistant && attendanceOf(s) !== 'off')
-    if (assistant) {
-      selectSession(assistant.id, false)
-      return
-    }
+    if (assistant) return assistant.id
+    let response: Response
     try {
-      const response = await postJson('/api/assistant', 'POST', {})
-      const body = (await response.json().catch(() => null)) as { sessionId?: string; message?: string } | null
-      if (!response.ok || !body?.sessionId) {
-        void alertDialog(body?.message ?? `Couldn't open the assistant (HTTP ${response.status})`)
-        return
-      }
-      selectSession(body.sessionId, false)
+      response = await postJson('/api/assistant', 'POST', {})
     } catch {
-      void alertDialog("Couldn't open the assistant: network error")
+      throw new Error("Couldn't open the assistant: network error")
+    }
+    const body = (await response.json().catch(() => null)) as { sessionId?: string; message?: string } | null
+    if (!response.ok || !body?.sessionId) throw new Error(body?.message ?? `Couldn't open the assistant (HTTP ${response.status})`)
+    return body.sessionId
+  }
+
+  /** 비서 세션을 연다 (헤더 Assistant 버튼) */
+  async function openAssistant() {
+    try {
+      selectSession(await ensureAssistant(), false)
+    } catch (error) {
+      void alertDialog((error as Error).message)
     }
   }
 
@@ -2113,6 +2121,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
       <button className="icon" onClick={() => void openAssistant()} title="Assistant" aria-label="Assistant">
         <AssistantIcon />
       </button>
+      <LiveButton live={assistantLive} />
       <button className="icon" onClick={() => setIsAppearanceOpen(true)} title="Settings" aria-label="Settings">
         <AppearanceIcon />
       </button>
@@ -2152,6 +2161,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
         </div>
       )}
       {hasTitleBar && <UpdateBand />}
+      <LiveBand live={assistantLive} />
       <main
         ref={layoutRef}
         className={`layout${hasPanel ? ' with-panel' : ''}${isOfficeHiddenLayout ? ' office-hidden' : ''}${isPanelResizing ? ' panel-resizing' : ''}${isSidebarResizing ? ' sidebar-resizing' : ''}`}

@@ -18,9 +18,12 @@ declare global {
       voiceStop?(): void
       voiceCancel?(): void
       voiceTakeWav?(): string
-      /** Live 음성 입력의 계속 듣기 (앱 0.2.7 부터). 'pray-voice-live' 이벤트로 pcm 조각을 보낸다 */
+      /** Live 계속 듣기 (앱 0.2.7 부터, 앱 전체 Live 가 쓴다). 'pray-voice-live' 이벤트로 pcm 조각을 보낸다 */
       voiceLiveStart?(): string
       voiceLiveStop?(): void
+      /** 비서 답 읽기 (앱 0.2.8 부터). 기기 내장 한국어 음성으로 읽고 'pray-tts' {type: done·error, id} 로 알린다 → speech.ts */
+      ttsSpeak?(text: string, id: string): string
+      ttsStop?(): void
     }
   }
 }

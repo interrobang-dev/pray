@@ -36,6 +36,7 @@ import { appearance, subscribeTheme } from './theme'
 import { asPlainText, sentAsTextIds, unknownCommandTitle } from './unknownCommand'
 import { lastLoginNeededId } from './loginNeeded'
 import { AddAccountModal } from './Accounts'
+import { enqueueInput, SUBMIT_ENTER_DELAY_MS } from './sessionInput'
 
 /**
  * 대화를 불러온 뒤 찾아 갈 곳. 지시·보고 = 팀원 대화에서 글이 같은 메시지 (같은 글이 여럿이면 at 과 시각이 가장 가까운 것),
@@ -852,9 +853,6 @@ interface PendingMessage {
 /** 확인되지 않은 임시 말풍선을 조용히 없애기까지. `/help` 같은 슬래시 명령은 user 메시지로 안 남을 수 있다 */
 const PENDING_TIMEOUT_MS = 15_000
 
-/** 보낼 글을 쓴 뒤 Enter(`\r`) 를 보내기까지. 짧으면 글과 `\r` 이 한 덩어리로 읽혀 제출 대신 줄바꿈이 된다 */
-const SUBMIT_ENTER_DELAY_MS = 300
-
 /** 대기 메시지 취소 결과 (서버 outcome) → 대화 맨 아래 한 줄 */
 const CANCEL_OUTCOME_LABELS: Record<string, string> = {
   // 취소한 글은 웹 입력칸에 넣는다
@@ -1483,7 +1481,6 @@ export function Chat({
   /** 승인 막대가 보이기 시작한 요청 키와 그 시각. 막 뜬 막대의 키는 APPROVAL_KEY_GUARD_MS 동안 무시한다 */
   const approvalShownRef = useRef<{ key: string; at: number } | null>(null)
   const nextPendingIdRef = useRef(1)
-  const sendQueueRef = useRef<Promise<void>>(Promise.resolve())
   const messagesRef = useRef<HTMLDivElement>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
   const composerRef = useRef<ComposerHandle>(null)
@@ -2057,7 +2054,7 @@ export function Chat({
         markFailed()
       }
     }
-    sendQueueRef.current = sendQueueRef.current.then(run)
+    void enqueueInput(run)
   }
 
   sendRef.current = send
@@ -2073,7 +2070,7 @@ export function Chat({
       return
     }
     const run = card.ask(question)
-    sendQueueRef.current = sendQueueRef.current.then(run)
+    void enqueueInput(run)
   }
 
   /** 곁가지 질문 카드를 열고 카드 입력칸에 포커스한다 (입력 상자 버튼·App 의 Ctrl+Shift+B) */
@@ -2527,7 +2524,6 @@ export function Chat({
         isWritable={isWritable}
         isAsking={isAsking}
         isHandingOver={isHandingOver}
-        isClaudeTurn={isTurnInProgress}
         suggestion={isSuggestionShown ? suggestion : null}
         onEmptyChange={setIsDraftEmpty}
         onSend={send}

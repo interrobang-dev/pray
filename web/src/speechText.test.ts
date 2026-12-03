@@ -1,0 +1,77 @@
+import { describe, expect, it } from 'vitest'
+import { pickSpeechVoice, speakableText, speechChunks } from './speechText'
+
+describe('speakableText', () => {
+  it('강조·제목·목록·인용 기호를 뗀다', () => {
+    expect(speakableText('## 요약\n- **Andrew** 는 _작업 중_ 입니다.\n1. 커밋 끝\n> 인용')).toBe('요약\nAndrew 는 작업 중 입니다.\n커밋 끝\n인용')
+  })
+
+  it('코드 블록은 통째로 뺀다 (닫히지 않은 것도)', () => {
+    expect(speakableText('빌드했습니다.\n```ts\nconst a = 1\n```\n끝났습니다.')).toBe('빌드했습니다.\n끝났습니다.')
+    expect(speakableText('보세요.\n```\nnpm test')).toBe('보세요.')
+  })
+
+  it('표 줄은 뺀다', () => {
+    expect(speakableText('결과입니다.\n| 이름 | 상태 |\n|---|---|\n| A | 끝 |\n다음입니다.')).toBe('결과입니다.\n다음입니다.')
+  })
+
+  it('URL·그림은 빼고 링크는 글자만', () => {
+    expect(speakableText('자세한 것은 [설계 문서](https://example.com/a) 와 https://example.com/b 를 보세요. ![x](a.png)')).toBe('자세한 것은 설계 문서 와 를 보세요.')
+  })
+
+  it('짧은 인라인 코드는 읽고 긴 것은 뺀다', () => {
+    expect(speakableText('`npm test` 를 돌렸고 `' + 'x'.repeat(40) + '` 는 길다')).toBe('npm test 를 돌렸고 는 길다')
+  })
+
+  it('긴 경로는 마지막 이름만', () => {
+    expect(speakableText('C:\\workspace\\pray\\web\\src\\Chat.tsx 와 web/src/App.tsx, ~/x/y/z.md 를 고쳤다')).toBe('Chat.tsx 와 App.tsx, z.md 를 고쳤다')
+  })
+
+  it('HTML 태그와 가로줄을 빼고, 글자 없는 줄은 버린다', () => {
+    expect(speakableText('<b>안녕</b>\n---\n***\n…\n좋아요')).toBe('안녕\n좋아요')
+  })
+
+  it('읽을 것이 없으면 빈 글', () => {
+    expect(speakableText('```\ncode\n```')).toBe('')
+    expect(speakableText('')).toBe('')
+  })
+})
+
+describe('speechChunks', () => {
+  it('문장 끝·줄바꿈에서 나눠 max 안으로 모은다', () => {
+    expect(speechChunks('하나입니다. 둘입니다.\n셋', 100)).toEqual(['하나입니다. 둘입니다. 셋'])
+    expect(speechChunks('하나입니다. 둘입니다. 셋입니다.', 12)).toEqual(['하나입니다. 둘입니다.', '셋입니다.'])
+  })
+
+  it('긴 문장은 공백·쉼표에서 자른다', () => {
+    const chunks = speechChunks('가나다 '.repeat(50).trim(), 40)
+    expect(chunks.every((chunk) => chunk.length <= 40)).toBe(true)
+    expect(chunks.join(' ')).toBe('가나다 '.repeat(50).trim())
+  })
+
+  it('공백 없는 긴 글은 max 에서 자른다', () => {
+    expect(speechChunks('a'.repeat(25), 10)).toEqual(['a'.repeat(10), 'a'.repeat(10), 'a'.repeat(5)])
+  })
+
+  it('빈 글은 빈 목록', () => {
+    expect(speechChunks('  \n ')).toEqual([])
+  })
+})
+
+describe('pickSpeechVoice', () => {
+  const voice = (name: string, lang: string, localService: boolean, isDefault = false) => ({ name, lang, localService, default: isDefault })
+
+  it('기기 내장 한국어만 고른다 (클라우드 음성 제외)', () => {
+    const voices = [voice('Google 한국의', 'ko-KR', false), voice('Microsoft Heami', 'ko-KR', true), voice('Microsoft David', 'en-US', true, true)]
+    expect(pickSpeechVoice(voices)?.name).toBe('Microsoft Heami')
+  })
+
+  it('기본 음성이 한국어 내장이면 그것', () => {
+    expect(pickSpeechVoice([voice('A', 'ko_KR', true), voice('B', 'ko-KR', true, true)])?.name).toBe('B')
+  })
+
+  it('없으면 null (ko 로 시작하는 다른 말 꼴도 아님)', () => {
+    expect(pickSpeechVoice([voice('Google 한국의', 'ko-KR', false), voice('X', 'kok-IN', true)])).toBeNull()
+    expect(pickSpeechVoice([])).toBeNull()
+  })
+})

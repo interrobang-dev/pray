@@ -23,10 +23,6 @@ const LIVE_MAX_FRAMES = (LIVE_MAX_SECONDS * 1000) / FRAME_MS
 /** 부분 자막: 말이 1.5초 넘게 이어지면 1초마다 (앞 요청이 안 끝났으면 건너뛴다). 첫 자막을 1초 분량으로 받으면 whisper 가 엉뚱한 글을 내기도 해서 1.5초부터 */
 export const LIVE_FIRST_PARTIAL_MS = 1500
 export const LIVE_PARTIAL_INTERVAL_MS = 1000
-/** 자동 보내기 카운트다운 */
-export const AUTO_SEND_MS = 3000
-/** 자동 보낸 뒤 Claude 가 작업을 시작하길 기다리는 최대 시간 (그 사이 듣지 않는다. 슬래시 명령처럼 작업이 안 생기면 이 뒤 다시 듣는다) */
-export const SENT_WAIT_MS = 10000
 
 /** 50ms 칸 하나의 RMS (0~1) */
 export function frameRms(samples: Int16Array, start = 0, length = samples.length - start): number {
@@ -111,7 +107,10 @@ export class LiveVad {
     this.quietRun = isLoud ? 0 : this.quietRun + 1
     if (this.quietRun >= LIVE_END_QUIET) {
       const keep = this.utterance.length - (this.quietRun - LIVE_TAIL)
-      events.push({ type: 'end', samples: concat(this.utterance.slice(0, keep)) })
+      events.push({
+        type: 'end',
+        samples: concat(this.utterance.slice(0, keep)),
+      })
       this.utterance = null
       this.quietRun = 0
       return
@@ -129,33 +128,9 @@ export function shouldRequestPartial(input: { isSpeaking: boolean; isInFlight: b
   return input.lastPartialAt === null || input.now - input.lastPartialAt >= LIVE_PARTIAL_INTERVAL_MS
 }
 
-/** 카운트다운 남은 ms (0 이면 보낸다) */
-export function countdownLeft(startedAt: number, now: number, total = AUTO_SEND_MS): number {
-  return Math.max(0, total - (now - startedAt))
-}
-
-/** 카운트다운 글자 "3" "2" "1" */
-export function countdownSeconds(leftMs: number): number {
-  return Math.max(1, Math.ceil(leftMs / 1000))
-}
-
-/** 카운트다운을 시작해도 되는지: 넣은 글이 있고, 말하는 중이 아니고, 받아쓰기를 기다리는 조각이 없을 때 */
-export function isReadyToAutoSend(input: { hasInserted: boolean; isSpeaking: boolean; pendingFinals: number }): boolean {
-  return input.hasInserted && !input.isSpeaking && input.pendingFinals === 0
-}
-
-/** 듣기를 쉬는 이유 (마이크를 닫는다). null = 듣는다 */
-export type LivePause = 'working' | 'locked' | 'sent' | 'held'
-
-/**
- * Claude 차례(작업 중·승인 대기) > 입력칸 잠금(질문·인계) > 방금 자동 보냄(작업 시작을 기다림) > 사람이 자동 보내기를 취소함(입력칸이 빌 때까지)
- */
-export function livePauseOf(input: { isClaudeTurn: boolean; isLocked: boolean; sentAt: number | null; now: number; isHeld: boolean }): LivePause | null {
-  if (input.isClaudeTurn) return 'working'
-  if (input.isLocked) return 'locked'
-  if (input.sentAt !== null && input.now - input.sentAt < SENT_WAIT_MS) return 'sent'
-  if (input.isHeld) return 'held'
-  return null
+/** 받아쓴 말을 넘길 때: 받은 글이 있고, 말하는 중이 아니고, 받아쓰기를 기다리는 조각이 없을 때 (이어서 말한 것까지 한 번에) */
+export function isReadyToSend(input: { hasText: boolean; isSpeaking: boolean; pendingFinals: number }): boolean {
+  return input.hasText && !input.isSpeaking && input.pendingFinals === 0
 }
 
 /** 자막 줄에 보일 글: 길면 끝부분만 "…" + 뒤 n자 */

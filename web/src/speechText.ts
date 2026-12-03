@@ -1,0 +1,95 @@
+/**
+ * 비서 답 읽기(TTS)의 순수 함수: 마크다운 답 → 소리로 읽기 좋은 글, 끊어 읽을 조각, 기기 내장 한국어 음성 고르기.
+ * 규칙 → .claude/rules/voice.md "앱 전체 Live". 읽기 자체는 speech.ts
+ */
+
+/** 이보다 긴 인라인 코드는 읽지 않는다 (명령·식별자 한두 낱말만 읽는다) */
+const MAX_INLINE_CODE = 30
+
+/** 경로를 이름만 남기고 줄인다: `C:\a\b\Chat.tsx` · `web/src/Chat.tsx` · `~/x/y` → 마지막 칸 */
+function shortenPaths(text: string): string {
+  return text.replace(/(?<![\w/\\])(?:[A-Za-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|[\\/])?(?:[\w@.-]+[\\/]){2,}([\w@.-]+)/g, '$1').replace(/(?<![\w/\\])[A-Za-z]:[\\/]([\w@.-]+)/g, '$1')
+}
+
+/**
+ * 마크다운 답 → 읽을 글. 코드 블록·표·그림·URL·HTML 태그는 빼고, 링크는 글자만, 강조·제목·목록·인용 기호는 떼고,
+ * 긴 경로는 마지막 이름만 남긴다. 줄은 `\n` 으로 남긴다 (조각 나누기가 문장 끝으로 본다). 읽을 것이 없으면 ''
+ */
+export function speakableText(markdown: string): string {
+  let text = markdown.replace(/\r\n?/g, '\n')
+  // 코드 블록 (``` 또는 ~~~, 닫히지 않았으면 끝까지)
+  text = text.replace(/^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?(?:^[ \t]*\1[ \t]*$|(?![\s\S]))/gm, '\n')
+  const lines: string[] = []
+  for (const raw of text.split('\n')) {
+    let line = raw.trim()
+    // 표 줄 (| 로 시작하거나 구분 줄)
+    if (/^\|/.test(line) || /^:?-{3,}:?(\s*\|\s*:?-{3,}:?)+\s*\|?$/.test(line)) continue
+    // 가로줄
+    if (/^([-*_])(\s*\1){2,}$/.test(line)) continue
+    line = line
+      .replace(/^#{1,6}\s+/, '')
+      .replace(/^(>\s*)+/, '')
+      .replace(/^([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?/, '')
+    line = line
+      .replace(/<[^>\n]+>/g, ' ')
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\bhttps?:\/\/\S+|\bwww\.\S+/gi, ' ')
+      .replace(/`([^`\n]*)`/g, (_match, code: string) => (code.length <= MAX_INLINE_CODE ? code : ' '))
+      .replace(/(\*\*|__|~~)(.+?)\1/g, '$2')
+      .replace(/(?<![\w*])\*(?!\s)([^*\n]+?)\*(?![\w*])/g, '$1')
+      .replace(/(?<![\w_])_(?!\s)([^_\n]+?)_(?![\w_])/g, '$1')
+    line = shortenPaths(line)
+      .replace(/[ \t]+/g, ' ')
+      .replace(/\s+([.,!?])/g, '$1')
+      .trim()
+    if (line && /[\p{L}\p{N}]/u.test(line)) lines.push(line)
+  }
+  return lines.join('\n')
+}
+
+/** 한 번에 읽을 조각 최대 글자 수 (Chrome speechSynthesis 는 긴 글을 중간에 멈추기도 한다) */
+export const SPEECH_CHUNK_CHARS = 180
+
+/** 문장 끝·줄바꿈에서 나누고 max 를 넘지 않게 모은다. 한 문장이 길면 쉼표·공백에서 자른다 */
+export function speechChunks(text: string, max = SPEECH_CHUNK_CHARS): string[] {
+  const sentences = text
+    .split(/\n+|(?<=[.!?。…])\s+/)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean)
+  const pieces: string[] = []
+  for (const sentence of sentences) {
+    let rest = sentence
+    while (rest.length > max) {
+      const window = rest.slice(0, max + 1)
+      let cut = Math.max(window.lastIndexOf(', '), window.lastIndexOf(' '))
+      if (cut < max / 3) cut = max
+      pieces.push(rest.slice(0, cut).trim())
+      rest = rest.slice(cut).replace(/^[,\s]+/, '')
+    }
+    if (rest) pieces.push(rest)
+  }
+  const chunks: string[] = []
+  for (const piece of pieces) {
+    const last = chunks.length - 1
+    if (last >= 0 && chunks[last].length + 1 + piece.length <= max) chunks[last] = `${chunks[last]} ${piece}`
+    else chunks.push(piece)
+  }
+  return chunks
+}
+
+/** 고를 수 있는 음성 (SpeechSynthesisVoice 의 쓰는 칸만) */
+export interface SpeechVoiceInfo {
+  name: string
+  lang: string
+  localService: boolean
+  default: boolean
+}
+
+/**
+ * 기기 내장(localService) 한국어 음성. 클라우드 음성은 읽을 글을 밖으로 보내므로 고르지 않는다. 기본 음성이 있으면 그것, 아니면 처음 것. 없으면 null
+ */
+export function pickSpeechVoice<T extends SpeechVoiceInfo>(voices: readonly T[]): T | null {
+  const korean = voices.filter((voice) => voice.localService && /^ko(?:[-_]|$)/i.test(voice.lang))
+  return korean.find((voice) => voice.default) ?? korean[0] ?? null
+}

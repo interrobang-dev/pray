@@ -1,19 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  AUTO_SEND_MS,
-  captionTail,
-  countdownLeft,
-  countdownSeconds,
-  frameRms,
-  isReadyToAutoSend,
-  LIVE_FRAME_SAMPLES,
-  LIVE_MAX_SECONDS,
-  LiveVad,
-  livePauseOf,
-  SENT_WAIT_MS,
-  shouldRequestPartial,
-  type VadEvent,
-} from './voiceLive'
+import { captionTail, frameRms, isReadyToSend, LIVE_FRAME_SAMPLES, LIVE_MAX_SECONDS, LiveVad, shouldRequestPartial, type VadEvent } from './voiceLive'
 
 /** 50ms 칸 n개: 크기 amp(0~1) 사인파, 0 이면 무음 */
 function frames(count: number, amp: number): Int16Array {
@@ -100,7 +86,13 @@ describe('LiveVad', () => {
 })
 
 describe('shouldRequestPartial', () => {
-  const base = { isSpeaking: true, isInFlight: false, utteranceMs: 1500, lastPartialAt: null, now: 10000 }
+  const base = {
+    isSpeaking: true,
+    isInFlight: false,
+    utteranceMs: 1500,
+    lastPartialAt: null,
+    now: 10000,
+  }
   it('말 1.5초 넘으면 첫 요청', () => expect(shouldRequestPartial(base)).toBe(true))
   it('앞 요청이 안 끝났으면 건너뛴다', () => expect(shouldRequestPartial({ ...base, isInFlight: true })).toBe(false))
   it('1.5초 안 됐으면 기다린다', () => expect(shouldRequestPartial({ ...base, utteranceMs: 1400 })).toBe(false))
@@ -111,32 +103,13 @@ describe('shouldRequestPartial', () => {
   it('조용하면 안 한다', () => expect(shouldRequestPartial({ ...base, isSpeaking: false })).toBe(false))
 })
 
-describe('카운트다운', () => {
-  it('남은 시간과 글자', () => {
-    expect(countdownLeft(1000, 1000)).toBe(AUTO_SEND_MS)
-    expect(countdownSeconds(countdownLeft(1000, 1000))).toBe(3)
-    expect(countdownSeconds(countdownLeft(1000, 2100))).toBe(2)
-    expect(countdownSeconds(countdownLeft(1000, 3990))).toBe(1)
-    expect(countdownLeft(1000, 5000)).toBe(0)
+describe('isReadyToSend', () => {
+  it('받은 글이 있고 말·받아쓰기가 다 끝났을 때만', () => {
+    expect(isReadyToSend({ hasText: true, isSpeaking: false, pendingFinals: 0 })).toBe(true)
+    expect(isReadyToSend({ hasText: true, isSpeaking: true, pendingFinals: 0 })).toBe(false)
+    expect(isReadyToSend({ hasText: true, isSpeaking: false, pendingFinals: 1 })).toBe(false)
+    expect(isReadyToSend({ hasText: false, isSpeaking: false, pendingFinals: 0 })).toBe(false)
   })
-  it('넣은 글이 있고 말·받아쓰기가 다 끝났을 때만 시작', () => {
-    expect(isReadyToAutoSend({ hasInserted: true, isSpeaking: false, pendingFinals: 0 })).toBe(true)
-    expect(isReadyToAutoSend({ hasInserted: true, isSpeaking: true, pendingFinals: 0 })).toBe(false)
-    expect(isReadyToAutoSend({ hasInserted: true, isSpeaking: false, pendingFinals: 1 })).toBe(false)
-    expect(isReadyToAutoSend({ hasInserted: false, isSpeaking: false, pendingFinals: 0 })).toBe(false)
-  })
-})
-
-describe('livePauseOf', () => {
-  const base = { isClaudeTurn: false, isLocked: false, sentAt: null, now: 50000, isHeld: false }
-  it('사람 차례면 듣는다', () => expect(livePauseOf(base)).toBeNull())
-  it('작업 중이 가장 먼저', () => expect(livePauseOf({ ...base, isClaudeTurn: true, isLocked: true, isHeld: true })).toBe('working'))
-  it('입력칸 잠금', () => expect(livePauseOf({ ...base, isLocked: true })).toBe('locked'))
-  it('보낸 뒤 작업 시작을 기다리다 시간이 지나면 다시 듣는다', () => {
-    expect(livePauseOf({ ...base, sentAt: 45000 })).toBe('sent')
-    expect(livePauseOf({ ...base, sentAt: 50000 - SENT_WAIT_MS })).toBeNull()
-  })
-  it('취소해 잡아 둠', () => expect(livePauseOf({ ...base, isHeld: true })).toBe('held'))
 })
 
 describe('captionTail', () => {
