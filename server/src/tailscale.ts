@@ -38,6 +38,11 @@ export interface Machine {
   isSelf: boolean
   isOnline: boolean
   hasPray: boolean
+  /**
+   * 그 PC 의 https 주소 `https://<MagicDNS 이름>` (Tailscale serve 가 그 PC 의 serve 리스너로 걸려 있고 메일 로그인이 있을 때). 없으면 null.
+   * 이 PC 는 serveHttpsUrl, 다른 PC 는 그 PC 의 `/api/auth/me` 가 준 값을 그 기기의 MagicDNS 이름과 맞을 때만 싣는다 (probePray)
+   */
+  httpsUrl: string | null
 }
 
 export interface MachinesPayload {
@@ -125,23 +130,68 @@ export function machineUrl(node: TailnetNode, isMagicDnsEnabled: boolean, port: 
   return null
 }
 
-/** 화면에 줄 PC 목록 (순수). 이 PC 가 맨 앞(Pray 있음·온라인), 나머지는 name 순. ready 가 아니면 빈 목록 */
-export function buildMachines(status: TailscaleStatus, prayIps: ReadonlySet<string>, port: number): MachinesPayload {
+/**
+ * 화면에 줄 PC 목록 (순수). 이 PC 가 맨 앞(Pray 있음·온라인), 나머지는 name 순. ready 가 아니면 빈 목록.
+ * prays = Pray 가 답한 IPv4 → 그 PC 가 알려 준 https 주소(없으면 null), selfHttpsUrl = 이 PC 의 https 주소
+ */
+export function buildMachines(status: TailscaleStatus, prays: ReadonlyMap<string, string | null>, port: number, selfHttpsUrl: string | null = null): MachinesPayload {
   if (status.state !== 'ready') return { tailscale: status.state, machines: [] }
   const peers = [...status.peers]
     .sort((a, b) => a.name.localeCompare(b.name))
-    .map((node) => ({
-      name: node.name,
-      hostName: node.hostName,
-      url: machineUrl(node, status.isMagicDnsEnabled, port),
-      isSelf: false,
-      isOnline: node.isOnline,
-      hasPray: node.isOnline && node.ipv4 !== null && prayIps.has(node.ipv4),
-    }))
+    .map((node) => {
+      const hasPray = node.isOnline && node.ipv4 !== null && prays.has(node.ipv4)
+      return {
+        name: node.name,
+        hostName: node.hostName,
+        url: machineUrl(node, status.isMagicDnsEnabled, port),
+        isSelf: false,
+        isOnline: node.isOnline,
+        hasPray,
+        httpsUrl: hasPray ? peerHttpsUrl(node, prays.get(node.ipv4!) ?? null) : null,
+      }
+    })
   const self = status.self
-    ? [{ name: status.self.name, hostName: status.self.hostName, url: machineUrl(status.self, status.isMagicDnsEnabled, port), isSelf: true, isOnline: true, hasPray: true }]
+    ? [{ name: status.self.name, hostName: status.self.hostName, url: machineUrl(status.self, status.isMagicDnsEnabled, port), isSelf: true, isOnline: true, hasPray: true, httpsUrl: selfHttpsUrl }]
     : []
   return { tailscale: 'ready', machines: [...self, ...peers] }
+}
+
+/** `https://<이름>` (포트·경로 없음). 이름은 소문자 */
+function httpsOrigin(dnsName: string): string {
+  return `https://${dnsName.toLowerCase()}`
+}
+
+/**
+ * 다른 PC 가 알려 준 https 주소를 믿을지 (순수): 꼭 `https://<그 기기의 MagicDNS 이름>` 이어야 한다 (대소문자·끝 `/` 무시, 포트·경로·사용자 정보 없음).
+ * 다른 PC 의 응답이 이 PC 화면을 엉뚱한 사이트로 옮기게 하지 못하게
+ */
+export function peerHttpsUrl(node: TailnetNode, reported: string | null): string | null {
+  if (!reported || !node.dnsName) return null
+  const expected = httpsOrigin(node.dnsName)
+  return reported.toLowerCase().replace(/\/$/, '') === expected ? expected : null
+}
+
+/** serve 핸들러의 대상이 이 PC 의 serve 리스너(`http://127.0.0.1:<port>`)인지. tailscale 은 `127.0.0.1:4712`·`4712` 로 줘도 `http://127.0.0.1:4712` 로 적는다 */
+function isServeTarget(proxy: unknown, servePort: number): boolean {
+  if (typeof proxy !== 'string') return false
+  return [`http://127.0.0.1:${servePort}`, `http://localhost:${servePort}`].includes(proxy.toLowerCase().replace(/\/$/, ''))
+}
+
+/**
+ * `tailscale serve status --json` 으로 이 PC 의 https 주소를 정한다 (순수). 이 PC 의 MagicDNS 전체 이름 `:443` 의 Web 설정에서
+ * 경로 `/` 가 serve 리스너(`http://127.0.0.1:<servePort>`)로 가야 `https://<이름>`, 아니면 null (설정 없음·4710 등 다른 대상·다른 포트·TCP 전달)
+ */
+export function serveHttpsUrl(serve: unknown, status: TailscaleStatus, servePort: number): string | null {
+  const dnsName = status.state === 'ready' ? status.self?.dnsName : null
+  if (!dnsName || !serve || typeof serve !== 'object') return null
+  const web = (serve as Record<string, unknown>).Web
+  if (!web || typeof web !== 'object') return null
+  const key = `${dnsName.toLowerCase()}:443`
+  const entry = Object.entries(web as Record<string, unknown>).find(([host]) => host.toLowerCase() === key)?.[1]
+  const handlers = entry && typeof entry === 'object' ? (entry as Record<string, unknown>).Handlers : null
+  const root = handlers && typeof handlers === 'object' ? (handlers as Record<string, unknown>)['/'] : null
+  if (!root || typeof root !== 'object' || !isServeTarget((root as Record<string, unknown>).Proxy, servePort)) return null
+  return httpsOrigin(dnsName)
 }
 
 /** tailscale CLI 위치: `%ProgramFiles%\Tailscale\tailscale.exe` 가 있으면 그것, 없으면 PATH 의 tailscale */
@@ -176,6 +226,20 @@ export function readTailscaleStatus(run: typeof execFile = execFile, command: st
   })
 }
 
+/** `tailscale serve status --json` 을 셸 없이 부른다 (읽기만). 던지지 않는다 — 실패·해석 안 됨은 null (https 없음으로 본다) */
+export function readServeStatus(run: typeof execFile = execFile, command: string = findTailscale()): Promise<unknown> {
+  return new Promise((resolve) => {
+    run(command, ['serve', 'status', '--json'], { timeout: TAILSCALE_TIMEOUT_MS, windowsHide: true, maxBuffer: 1024 * 1024 }, (error, stdout) => {
+      try {
+        return resolve(JSON.parse(String(stdout ?? '')))
+      } catch {
+        if (error) console.error(`tailscale serve status 실패: ${error.message}`)
+        resolve(null)
+      }
+    })
+  })
+}
+
 /** Pray 가 돌 수 없는 OS (tailscale status 의 OS 값, 소문자로 비교). 폰은 4710 에 응답하지 않아 확인이 제한 시간까지 기다렸다 */
 const NO_PRAY_OS = new Set(['android', 'ios'])
 
@@ -184,15 +248,19 @@ export function isProbeTarget(node: TailnetNode): boolean {
   return node.isOnline && node.ipv4 !== null && !NO_PRAY_OS.has(node.os.toLowerCase())
 }
 
-/** 그 IP 의 4710 에 Pray 가 있는지: `/api/auth/me` 응답 JSON 의 `app` 이 'pray'. 시간 초과·연결 실패·다른 응답은 false */
-export async function probePray(ipv4: string, port: number, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+/** probePray 결과: Pray 가 있으면 그 PC 가 알려 준 https 주소(문자열이 아니면 null — 옛 Pray 는 이 칸이 없다), 없으면 null */
+export type PrayProbe = { httpsUrl: string | null } | null
+
+/** 그 IP 의 4710 에 Pray 가 있는지: `/api/auth/me` 응답 JSON 의 `app` 이 'pray'. 시간 초과·연결 실패·다른 응답은 null */
+export async function probePray(ipv4: string, port: number, fetchImpl: typeof fetch = fetch): Promise<PrayProbe> {
   try {
     const response = await fetchImpl(`http://${ipv4}:${port}/api/auth/me`, { signal: AbortSignal.timeout(PRAY_PROBE_TIMEOUT_MS) })
-    if (!response.ok) return false
-    const body = (await response.json()) as { app?: unknown } | null
-    return body?.app === 'pray'
+    if (!response.ok) return null
+    const body = (await response.json()) as { app?: unknown; httpsUrl?: unknown } | null
+    if (body?.app !== 'pray') return null
+    return { httpsUrl: typeof body.httpsUrl === 'string' ? body.httpsUrl : null }
   } catch {
-    return false
+    return null
   }
 }
 
@@ -222,6 +290,12 @@ class Cached<T> {
     return loading
   }
 
+  /** 기다리지 않고 지금 값 (없으면 undefined). 값이 없거나 시간이 지났으면 뒤에서 새로 읽는다 */
+  peek(): T | undefined {
+    if (!this.value || this.now() - this.value.at >= this.ttlMs) this.refresh().catch(() => {})
+    return this.value?.data
+  }
+
   private refresh(): Promise<T> {
     if (!this.pending) {
       this.pending = this.load()
@@ -239,26 +313,49 @@ class Cached<T> {
 
 export interface TailscaleDeps {
   readStatus?: () => Promise<TailscaleStatus>
-  probe?: (ipv4: string, port: number) => Promise<boolean>
+  readServe?: () => Promise<unknown>
+  probe?: (ipv4: string, port: number) => Promise<PrayProbe>
   now?: () => number
 }
 
-/** tailscale 상태·PC 목록 (각각 30초 캐시). 던지지 않는다 */
+/**
+ * 이 PC 의 https 를 줄 수 있는지 (index.ts 가 정한다): config `tailscaleServe` 의 port 와 지금 줄 수 있는지 —
+ * serve 리스너가 떠 있고 메일 로그인이 있어야 한다 (serve 리스너는 메일 로그인 쿠키로만 들어온다). null 이면 https 없음
+ */
+export interface ServeOption {
+  port: number
+  isAvailable: () => boolean
+}
+
+/** tailscale 상태·이 PC 의 https 주소·PC 목록 (각각 30초 캐시). 던지지 않는다 */
 export class Tailscale {
   private readonly statusCache: Cached<TailscaleStatus>
+  private readonly httpsCache: Cached<string | null>
   private readonly machinesCache: Cached<MachinesPayload>
 
-  constructor(port: number, deps: TailscaleDeps = {}) {
+  constructor(port: number, deps: TailscaleDeps = {}, private readonly serve: ServeOption | null = null) {
     const readStatus = deps.readStatus ?? (() => readTailscaleStatus())
+    const readServe = deps.readServe ?? (() => readServeStatus())
     const probe = deps.probe ?? ((ipv4: string, probePort: number) => probePray(ipv4, probePort))
     const now = deps.now ?? Date.now
     this.statusCache = new Cached(readStatus, TAILSCALE_CACHE_MS, now)
+    this.httpsCache = new Cached(
+      async () => {
+        if (!serve) return null
+        const status = await this.status()
+        if (status.state !== 'ready' || !status.self?.dnsName) return null
+        return serveHttpsUrl(await readServe(), status, serve.port)
+      },
+      TAILSCALE_CACHE_MS,
+      now,
+    )
     this.machinesCache = new Cached(
       async () => {
         const status = await this.status()
         const targets = status.state === 'ready' ? status.peers.filter(isProbeTarget) : []
-        const found = await Promise.all(targets.map(async (node) => ((await probe(node.ipv4!, port)) ? node.ipv4! : null)))
-        return buildMachines(status, new Set(found.filter((ip): ip is string => ip !== null)), port)
+        const found = await Promise.all(targets.map(async (node) => [node.ipv4!, await probe(node.ipv4!, port)] as const))
+        const prays = new Map(found.flatMap(([ip, result]) => (result ? [[ip, result.httpsUrl] as const] : [])))
+        return buildMachines(status, prays, port, await this.httpsUrl())
       },
       TAILSCALE_CACHE_MS,
       now,
@@ -273,5 +370,23 @@ export class Tailscale {
 
   machines(): Promise<MachinesPayload> {
     return this.machinesCache.get()
+  }
+
+  /**
+   * 이 PC 의 https 주소 `https://<MagicDNS 이름>`: serve 가 serve 리스너로 걸려 있고(`serve status --json`, 30초 캐시) 지금 줄 수 있을 때(ServeOption.isAvailable).
+   * config 에 tailscaleServe 가 없으면 CLI 를 부르지 않고 null
+   */
+  async httpsUrl(): Promise<string | null> {
+    if (!this.serve?.isAvailable()) return null
+    return this.httpsCache.get()
+  }
+
+  /**
+   * httpsUrl 을 기다리지 않고 (`/api/auth/me` 용 — 다른 PC 의 probe 는 1.5초만 기다리는데 CLI 는 5초까지 걸릴 수 있다).
+   * 아직 읽은 적이 없거나 30초가 지났으면 뒤에서 읽고 지금은 지난 값(처음이면 null)
+   */
+  httpsUrlNow(): string | null {
+    if (!this.serve?.isAvailable()) return null
+    return this.httpsCache.peek() ?? null
   }
 }

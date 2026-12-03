@@ -4,10 +4,10 @@ import { isExternalUrl, navigationDecision, parseMachines, type PrayMachine } fr
 const SERVER = 'http://127.0.0.1:4710'
 
 const MACHINES: PrayMachine[] = [
-  { name: 'office', hostName: 'DESKTOP-R7FM8CI', url: 'http://office.tailda52be.ts.net:4710', isSelf: true, hasPray: true },
-  { name: 'home', hostName: 'DESKTOP-U8JGUV7', url: 'http://home.tailda52be.ts.net:4710', isSelf: false, hasPray: true },
-  { name: 'laptop', hostName: 'LAPTOP', url: 'http://laptop.tailda52be.ts.net:4710', isSelf: false, hasPray: false },
-  { name: 's26', hostName: 'S26', url: null, isSelf: false, hasPray: true },
+  { name: 'office', hostName: 'DESKTOP-R7FM8CI', url: 'http://office.tailda52be.ts.net:4710', isSelf: true, hasPray: true, httpsUrl: 'https://office.tailda52be.ts.net' },
+  { name: 'home', hostName: 'DESKTOP-U8JGUV7', url: 'http://home.tailda52be.ts.net:4710', isSelf: false, hasPray: true, httpsUrl: 'https://home.tailda52be.ts.net' },
+  { name: 'laptop', hostName: 'LAPTOP', url: 'http://laptop.tailda52be.ts.net:4710', isSelf: false, hasPray: false, httpsUrl: 'https://laptop.tailda52be.ts.net' },
+  { name: 's26', hostName: 'S26', url: null, isSelf: false, hasPray: true, httpsUrl: null },
 ]
 
 describe('isExternalUrl', () => {
@@ -43,6 +43,9 @@ describe('navigationDecision', () => {
     expect(navigationDecision('http://127.0.0.1:4710/', SERVER, [])).toBe('allow')
     expect(navigationDecision('http://home.tailda52be.ts.net:4710/', SERVER, MACHINES)).toBe('allow')
     expect(navigationDecision('http://HOME.tailda52be.ts.net:4710/x', SERVER, MACHINES)).toBe('allow')
+    // https 가 켜진 PC 는 웹 PC 칩이 https 주소로 옮겨 간다
+    expect(navigationDecision('https://home.tailda52be.ts.net/#resume', SERVER, MACHINES)).toBe('allow')
+    expect(isExternalUrl('https://home.tailda52be.ts.net/api/x', SERVER, MACHINES)).toBe(false)
   })
 
   it("sends this PC's own Tailscale address back to the local server", () => {
@@ -50,12 +53,15 @@ describe('navigationDecision', () => {
     expect(navigationDecision('http://office:4710/', SERVER, MACHINES)).toBe('self')
     expect(navigationDecision('http://desktop-r7fm8ci:4710/', SERVER, MACHINES)).toBe('self')
     expect(navigationDecision('http://office:8080/', SERVER, MACHINES)).toBe('external')
+    expect(navigationDecision('https://office.tailda52be.ts.net/#resume', SERVER, MACHINES)).toBe('self')
   })
 
   it('sends everything else to the browser or blocks it', () => {
     expect(navigationDecision('http://laptop.tailda52be.ts.net:4710/', SERVER, MACHINES)).toBe('external')
     expect(navigationDecision('https://evil.ts.net/', SERVER, MACHINES)).toBe('external')
     expect(navigationDecision('http://home.tailda52be.ts.net:4710/', SERVER, [])).toBe('external')
+    expect(navigationDecision('https://laptop.tailda52be.ts.net/', SERVER, MACHINES)).toBe('external')
+    expect(navigationDecision('https://home.tailda52be.ts.net:8443/', SERVER, MACHINES)).toBe('external')
     expect(navigationDecision('http://127.0.0.1:4711/', SERVER, MACHINES)).toBe('external')
     expect(navigationDecision('file:///C:/a.html', SERVER, MACHINES)).toBe('block')
     expect(navigationDecision('javascript:alert(1)', SERVER, MACHINES)).toBe('block')
@@ -70,7 +76,11 @@ describe('parseMachines', () => {
         tailscale: 'ready',
         machines: [{ name: 'office', hostName: 'PC', url: 'http://office:4710', isSelf: true, isOnline: true, hasPray: true }, { url: 'x' }, null],
       }),
-    ).toEqual([{ name: 'office', hostName: 'PC', url: 'http://office:4710', isSelf: true, hasPray: true }])
+    ).toEqual([{ name: 'office', hostName: 'PC', url: 'http://office:4710', isSelf: true, hasPray: true, httpsUrl: null }])
+    const secure = (httpsUrl: unknown) => parseMachines({ machines: [{ name: 'home', url: 'http://home:4710', httpsUrl }] })?.[0].httpsUrl
+    expect(secure('https://home.t.ts.net')).toBe('https://home.t.ts.net')
+    expect(secure('http://home.t.ts.net')).toBeNull()
+    expect(secure(3)).toBeNull()
     expect(parseMachines({ tailscale: 'stopped', machines: [] })).toEqual([])
     expect(parseMachines({ message: 'Login required' })).toBeNull()
     expect(parseMachines(null)).toBeNull()

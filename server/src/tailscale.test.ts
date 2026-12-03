@@ -8,8 +8,11 @@ import {
   isOwnPeerAddress,
   parseTailscaleStatus,
   probePray,
+  peerHttpsUrl,
+  readServeStatus,
   readTailscaleStatus,
   selfHostNames,
+  serveHttpsUrl,
   Tailscale,
   type TailscaleStatus,
 } from './tailscale.js'
@@ -100,20 +103,81 @@ describe('machineUrl', () => {
 
 describe('buildMachines', () => {
   it('puts this PC first and sorts the rest by name', () => {
-    const payload = buildMachines(parseTailscaleStatus(SAMPLE), new Set(['100.105.169.121', '100.101.197.75']), 4710)
+    const prays = new Map([['100.105.169.121', 'https://home.tailda52be.ts.net'], ['100.101.197.75', 'https://s26.tailda52be.ts.net']])
+    const payload = buildMachines(parseTailscaleStatus(SAMPLE), prays, 4710, 'https://office.tailda52be.ts.net')
     expect(payload).toEqual({
       tailscale: 'ready',
       machines: [
-        { name: 'office', hostName: 'DESKTOP-R7FM8CI', url: 'http://office.tailda52be.ts.net:4710', isSelf: true, isOnline: true, hasPray: true },
-        { name: 'home', hostName: 'DESKTOP-U8JGUV7', url: 'http://home.tailda52be.ts.net:4710', isSelf: false, isOnline: true, hasPray: true },
-        // 꺼진 기기는 probe 결과가 있어도 hasPray false
-        { name: 's26', hostName: '준기의 S26', url: 'http://s26.tailda52be.ts.net:4710', isSelf: false, isOnline: false, hasPray: false },
+        { name: 'office', hostName: 'DESKTOP-R7FM8CI', url: 'http://office.tailda52be.ts.net:4710', isSelf: true, isOnline: true, hasPray: true, httpsUrl: 'https://office.tailda52be.ts.net' },
+        { name: 'home', hostName: 'DESKTOP-U8JGUV7', url: 'http://home.tailda52be.ts.net:4710', isSelf: false, isOnline: true, hasPray: true, httpsUrl: 'https://home.tailda52be.ts.net' },
+        // 꺼진 기기는 probe 결과가 있어도 hasPray false·httpsUrl null
+        { name: 's26', hostName: '준기의 S26', url: 'http://s26.tailda52be.ts.net:4710', isSelf: false, isOnline: false, hasPray: false, httpsUrl: null },
       ],
     })
   })
 
+  it('keeps a peer https address only when it is that peer\'s MagicDNS name', () => {
+    const at = (reported: string | null) => buildMachines(parseTailscaleStatus(SAMPLE), new Map([['100.105.169.121', reported]]), 4710).machines.find((m) => m.name === 'home')
+    expect(at(null)).toMatchObject({ hasPray: true, httpsUrl: null })
+    expect(at('https://evil.example')?.httpsUrl).toBeNull()
+    expect(at('https://office.tailda52be.ts.net')?.httpsUrl).toBeNull()
+    expect(buildMachines(parseTailscaleStatus(SAMPLE), new Map(), 4710).machines[0].httpsUrl).toBeNull()
+  })
+
   it('returns no machines unless ready', () => {
-    expect(buildMachines({ state: 'stopped', isMagicDnsEnabled: false, self: null, peers: [], ownerPeerIps: [] }, new Set(), 4710)).toEqual({ tailscale: 'stopped', machines: [] })
+    expect(buildMachines({ state: 'stopped', isMagicDnsEnabled: false, self: null, peers: [], ownerPeerIps: [] }, new Map(), 4710)).toEqual({ tailscale: 'stopped', machines: [] })
+  })
+})
+
+describe('peerHttpsUrl', () => {
+  const node = { name: 'home', hostName: 'H', dnsName: 'home.t.ts.net', ipv4: '100.1.2.3', os: 'windows', isOnline: true }
+  it('accepts only https://<its MagicDNS name>', () => {
+    expect(peerHttpsUrl(node, 'https://home.t.ts.net')).toBe('https://home.t.ts.net')
+    expect(peerHttpsUrl(node, 'HTTPS://Home.T.ts.net/')).toBe('https://home.t.ts.net')
+    for (const bad of ['http://home.t.ts.net', 'https://home.t.ts.net:8443', 'https://home.t.ts.net/x', 'https://a@home.t.ts.net', 'https://home', 'https://other.t.ts.net', '']) {
+      expect(peerHttpsUrl(node, bad)).toBeNull()
+    }
+    expect(peerHttpsUrl({ ...node, dnsName: null }, 'https://home.t.ts.net')).toBeNull()
+  })
+})
+
+// 이 PC(1.104.7)의 실제 `tailscale serve status --json` 꼴
+const SERVE = { TCP: { '443': { HTTPS: true } }, Web: { 'office.tailda52be.ts.net:443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:4712' } } } } }
+
+describe('serveHttpsUrl', () => {
+  const status = parseTailscaleStatus(SAMPLE)
+  it('gives https://<this PC> when :443 / proxies to the serve listener', () => {
+    expect(serveHttpsUrl(SERVE, status, 4712)).toBe('https://office.tailda52be.ts.net')
+    const upper = { Web: { 'Office.TailDA52BE.ts.net:443': { Handlers: { '/': { Proxy: 'http://localhost:4712/' } } } } }
+    expect(serveHttpsUrl(upper, status, 4712)).toBe('https://office.tailda52be.ts.net')
+  })
+
+  it('is null for other targets, ports, names or no serve', () => {
+    const web = (host: string, proxy: unknown, path = '/') => ({ Web: { [host]: { Handlers: { [path]: { Proxy: proxy } } } } })
+    expect(serveHttpsUrl(SERVE, status, 4713)).toBeNull()
+    expect(serveHttpsUrl(web('office.tailda52be.ts.net:443', 'http://127.0.0.1:4710'), status, 4712)).toBeNull()
+    expect(serveHttpsUrl(web('office.tailda52be.ts.net:8443', 'http://127.0.0.1:4712'), status, 4712)).toBeNull()
+    expect(serveHttpsUrl(web('home.tailda52be.ts.net:443', 'http://127.0.0.1:4712'), status, 4712)).toBeNull()
+    expect(serveHttpsUrl(web('office.tailda52be.ts.net:443', 'http://127.0.0.1:4712', '/pray'), status, 4712)).toBeNull()
+    expect(serveHttpsUrl(web('office.tailda52be.ts.net:443', 'https+insecure://127.0.0.1:4712'), status, 4712)).toBeNull()
+    expect(serveHttpsUrl({ TCP: { '443': { TCPForward: '127.0.0.1:4712' } } }, status, 4712)).toBeNull()
+    expect(serveHttpsUrl({}, status, 4712)).toBeNull()
+    expect(serveHttpsUrl(null, status, 4712)).toBeNull()
+    expect(serveHttpsUrl(SERVE, parseTailscaleStatus({ BackendState: 'Stopped' }), 4712)).toBeNull()
+  })
+})
+
+describe('readServeStatus', () => {
+  it('runs only serve status --json without a shell and parses it', async () => {
+    const { run, calls } = fakeRun(null, JSON.stringify(SERVE))
+    expect(await readServeStatus(run, 'ts.exe')).toEqual(SERVE)
+    expect(calls).toEqual([{ command: 'ts.exe', args: ['serve', 'status', '--json'], options: expect.objectContaining({ timeout: 5000, windowsHide: true }) }])
+    expect(calls[0].options.shell).toBeUndefined()
+  })
+
+  it('is null on failure or junk', async () => {
+    expect(await readServeStatus(fakeRun({ code: 'ENOENT' }, '').run, 'x')).toBeNull()
+    expect(await readServeStatus(fakeRun(null, '{broken').run, 'x')).toBeNull()
   })
 })
 
@@ -153,12 +217,14 @@ describe('readTailscaleStatus', () => {
 
 describe('probePray', () => {
   const respond = (body: unknown, status = 200) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch
-  it('is true only for a Pray auth/me answer', async () => {
-    expect(await probePray('100.1.2.3', 4710, respond({ app: 'pray', isAuthenticated: false }))).toBe(true)
-    expect(await probePray('100.1.2.3', 4710, respond({ isAuthenticated: false }))).toBe(false)
-    expect(await probePray('100.1.2.3', 4710, respond({ app: 'pray' }, 500))).toBe(false)
-    expect(await probePray('100.1.2.3', 4710, (async () => new Response('<html>')) as unknown as typeof fetch)).toBe(false)
-    expect(await probePray('100.1.2.3', 4710, (async () => { throw new Error('refused') }) as unknown as typeof fetch)).toBe(false)
+  it('finds Pray only in a Pray auth/me answer and reads its https address', async () => {
+    expect(await probePray('100.1.2.3', 4710, respond({ app: 'pray', isAuthenticated: false }))).toEqual({ httpsUrl: null })
+    expect(await probePray('100.1.2.3', 4710, respond({ app: 'pray', httpsUrl: 'https://home.t.ts.net' }))).toEqual({ httpsUrl: 'https://home.t.ts.net' })
+    expect(await probePray('100.1.2.3', 4710, respond({ app: 'pray', httpsUrl: 7 }))).toEqual({ httpsUrl: null })
+    expect(await probePray('100.1.2.3', 4710, respond({ isAuthenticated: false }))).toBeNull()
+    expect(await probePray('100.1.2.3', 4710, respond({ app: 'pray' }, 500))).toBeNull()
+    expect(await probePray('100.1.2.3', 4710, (async () => new Response('<html>')) as unknown as typeof fetch)).toBeNull()
+    expect(await probePray('100.1.2.3', 4710, (async () => { throw new Error('refused') }) as unknown as typeof fetch)).toBeNull()
   })
 
   it('asks the IP on the given port', async () => {
@@ -181,7 +247,7 @@ describe('Tailscale', () => {
       },
       probe: async (ip) => {
         probed.push(ip)
-        return ip === '100.105.169.121'
+        return ip === '100.105.169.121' ? { httpsUrl: null } : null
       },
     })
     const [a, b] = await Promise.all([tailscale.machines(), tailscale.machines()])
@@ -212,7 +278,7 @@ describe('Tailscale', () => {
       readStatus: async () => parseTailscaleStatus(SAMPLE),
       probe: () =>
         new Promise((resolve) => {
-          const answer = hasPray
+          const answer = hasPray ? { httpsUrl: null } : null
           release = () => resolve(answer)
         }),
     })
@@ -236,7 +302,7 @@ describe('Tailscale', () => {
       readStatus: async () => parseTailscaleStatus(online),
       probe: async (ip) => {
         probed.push(ip)
-        return true
+        return { httpsUrl: null }
       },
     })
     const result = await tailscale.machines()
@@ -261,5 +327,42 @@ describe('isProbeTarget', () => {
     expect(isProbeTarget({ ...node, os: 'iOS' })).toBe(false)
     expect(isProbeTarget({ ...node, isOnline: false })).toBe(false)
     expect(isProbeTarget({ ...node, ipv4: null })).toBe(false)
+  })
+})
+
+describe('Tailscale https address', () => {
+  const ready = async () => parseTailscaleStatus(SAMPLE)
+
+  it('reads serve only when configured and available, caches 30s, and peeks without waiting', async () => {
+    let time = 0
+    let reads = 0
+    let isAvailable = true
+    const tailscale = new Tailscale(
+      4710,
+      { now: () => time, readStatus: ready, probe: async () => null, readServe: async () => { reads++; return SERVE } },
+      { port: 4712, isAvailable: () => isAvailable },
+    )
+    expect(tailscale.httpsUrlNow()).toBeNull()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(reads).toBe(1)
+    expect(tailscale.httpsUrlNow()).toBe('https://office.tailda52be.ts.net')
+    expect(await tailscale.httpsUrl()).toBe('https://office.tailda52be.ts.net')
+    expect((await tailscale.machines()).machines[0].httpsUrl).toBe('https://office.tailda52be.ts.net')
+    expect(reads).toBe(1)
+    isAvailable = false
+    expect(tailscale.httpsUrlNow()).toBeNull()
+    expect(await tailscale.httpsUrl()).toBeNull()
+  })
+
+  it('never runs serve status without tailscaleServe', async () => {
+    const tailscale = new Tailscale(4710, { readStatus: ready, probe: async () => null, readServe: async () => { throw new Error('no') } })
+    expect(tailscale.httpsUrlNow()).toBeNull()
+    expect(await tailscale.httpsUrl()).toBeNull()
+    expect((await tailscale.machines()).machines[0].httpsUrl).toBeNull()
+  })
+
+  it('carries a peer https address from its probe', async () => {
+    const tailscale = new Tailscale(4710, { readStatus: ready, probe: async () => ({ httpsUrl: 'https://home.tailda52be.ts.net' }) })
+    expect((await tailscale.machines()).machines.find((m) => m.name === 'home')?.httpsUrl).toBe('https://home.tailda52be.ts.net')
   })
 })

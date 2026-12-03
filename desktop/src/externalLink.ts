@@ -5,6 +5,8 @@ export interface PrayMachine {
   url: string | null
   isSelf: boolean
   hasPray: boolean
+  /** 그 PC 의 https 주소 (Tailscale serve). 옛 서버·https 없음은 null — 웹 PC 칩은 이것이 있으면 이리로 옮겨 간다 */
+  httpsUrl: string | null
 }
 
 function httpUrl(value: string): URL | null {
@@ -16,20 +18,25 @@ function httpUrl(value: string): URL | null {
   }
 }
 
-/** Tailscale 로 이어진 다른 PC 의 Pray origin (hasPray, 이 PC 는 뺀다) */
-function otherPrayOrigins(machines: readonly PrayMachine[]): string[] {
-  return machines.flatMap((machine) => {
-    const url = machine.isSelf || !machine.hasPray || !machine.url ? null : httpUrl(machine.url)
+/** 그 PC 의 http url·https 주소의 origin */
+function originsOf(machine: PrayMachine): string[] {
+  return [machine.url, machine.httpsUrl].flatMap((value) => {
+    const url = value ? httpUrl(value) : null
     return url ? [url.origin] : []
   })
 }
 
-/** 주소가 이 PC 자신의 Tailscale 주소인지: 이 PC 줄의 url origin, 또는 같은 포트의 그 이름(Tailscale 기기 이름·Windows 이름) */
+/** Tailscale 로 이어진 다른 PC 의 Pray origin (hasPray, 이 PC 는 뺀다). http url 과 https 주소 둘 다 */
+function otherPrayOrigins(machines: readonly PrayMachine[]): string[] {
+  return machines.flatMap((machine) => (machine.isSelf || !machine.hasPray ? [] : originsOf(machine)))
+}
+
+/** 주소가 이 PC 자신의 Tailscale 주소인지: 이 PC 줄의 url·https 주소 origin, 또는 url 과 같은 포트의 그 이름(Tailscale 기기 이름·Windows 이름) */
 function isSelfTailscale(target: URL, machines: readonly PrayMachine[]): boolean {
   const self = machines.find((machine) => machine.isSelf)
+  if (self && originsOf(self).includes(target.origin)) return true
   const selfUrl = self?.url ? httpUrl(self.url) : null
   if (!self || !selfUrl) return false
-  if (target.origin === selfUrl.origin) return true
   if (target.port !== selfUrl.port || target.protocol !== selfUrl.protocol) return false
   const names = [self.name, self.hostName].filter(Boolean).map((name) => name.toLowerCase())
   return names.includes(target.hostname)
@@ -79,6 +86,7 @@ export function parseMachines(json: unknown): PrayMachine[] | null {
         url: typeof raw.url === 'string' ? raw.url : null,
         isSelf: raw.isSelf === true,
         hasPray: raw.hasPray === true,
+        httpsUrl: typeof raw.httpsUrl === 'string' && raw.httpsUrl.startsWith('https://') ? raw.httpsUrl : null,
       },
     ]
   })

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { machineRows, parseMachines, selfMachine, shortcutIndexOf, shortcutLabel, shortcutMachines, switchTargets, unavailableReason, type Machine, type MachinesResponse } from './machines'
+import { machineRows, parseMachines, selfMachine, shortcutIndexOf, shortcutLabel, shortcutMachines, switchTargets, switchUrlOf, unavailableReason, type Machine, type MachinesResponse } from './machines'
 
 function machine(overrides: Partial<Machine> = {}): Machine {
-  return { name: 'home', hostName: 'home.tail.ts.net', url: 'http://home.tail.ts.net:4710', isSelf: false, isOnline: true, hasPray: true, ...overrides }
+  return { name: 'home', hostName: 'home.tail.ts.net', url: 'http://home.tail.ts.net:4710', isSelf: false, isOnline: true, hasPray: true, httpsUrl: null, ...overrides }
 }
 
 const office = machine({ name: 'office', hostName: 'office.tail.ts.net', url: 'http://office.tail.ts.net:4710', isSelf: true })
@@ -26,6 +26,16 @@ describe('parseMachines', () => {
   it('drops a malformed machine and keeps the rest', () => {
     const parsed = parseMachines({ tailscale: 'ready', machines: [office, { name: 'x' }, { ...machine(), url: 5 }] })
     expect(parsed?.machines).toEqual([office])
+  })
+
+  it('reads httpsUrl, treating a missing (old server) or non-https value as none', () => {
+    const at = (extra: Record<string, unknown>) => parseMachines({ tailscale: 'ready', machines: [{ ...machine(), ...extra }] })?.machines[0].httpsUrl
+    expect(at({ httpsUrl: 'https://home.tail.ts.net' })).toBe('https://home.tail.ts.net')
+    const { httpsUrl: _omit, ...old } = machine()
+    expect(parseMachines({ tailscale: 'ready', machines: [old] })?.machines[0]).toEqual(machine())
+    expect(at({ httpsUrl: 'http://home.tail.ts.net:4710' })).toBeNull()
+    expect(at({ httpsUrl: 'javascript:alert(1)' })).toBeNull()
+    expect(at({ httpsUrl: 5 })).toBeNull()
   })
 
   it('treats an empty url as no address', () => {
@@ -116,5 +126,20 @@ describe('shortcutIndexOf', () => {
     expect(shortcutIndexOf({ ...keys, key: 'f' })).toBeNull()
     expect(shortcutIndexOf({ ...keys, shiftKey: false, key: 'F1' })).toBeNull()
     expect(shortcutIndexOf({ ...keys, ctrlKey: true, key: 'F1' })).toBeNull()
+  })
+})
+
+describe('switchUrlOf', () => {
+  const secure = machine({ httpsUrl: 'https://home.tail.ts.net' })
+  it('prefers https in a browser and the tray', () => {
+    expect(switchUrlOf(secure, false)).toBe('https://home.tail.ts.net')
+  })
+
+  it('keeps http without https (old Pray, serve off)', () => {
+    expect(switchUrlOf(machine(), false)).toBe('http://home.tail.ts.net:4710')
+  })
+
+  it('keeps http in the Android app WebView', () => {
+    expect(switchUrlOf(secure, true)).toBe('http://home.tail.ts.net:4710')
   })
 })

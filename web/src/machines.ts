@@ -8,6 +8,8 @@ export interface Machine {
   isSelf: boolean
   isOnline: boolean
   hasPray: boolean
+  /** 그 PC 의 https 주소 `https://<MagicDNS 이름>` (Tailscale serve 가 켜져 있을 때). 옛 서버·https 없음은 null */
+  httpsUrl: string | null
 }
 
 export type TailscaleState = 'ready' | 'not-installed' | 'stopped' | 'error'
@@ -29,11 +31,22 @@ const TAILSCALE_STATES: readonly string[] = ['ready', 'not-installed', 'stopped'
 
 function parseMachine(value: unknown): Machine | null {
   if (typeof value !== 'object' || value === null) return null
-  const { name, hostName, url, isSelf, isOnline, hasPray } = value as Record<string, unknown>
+  const { name, hostName, url, isSelf, isOnline, hasPray, httpsUrl } = value as Record<string, unknown>
   if (typeof name !== 'string' || name === '' || typeof hostName !== 'string') return null
   if (url !== null && typeof url !== 'string') return null
   if (typeof isSelf !== 'boolean' || typeof isOnline !== 'boolean' || typeof hasPray !== 'boolean') return null
-  return { name, hostName, url: url === '' ? null : url, isSelf, isOnline, hasPray }
+  // 옛 서버는 httpsUrl 칸이 없다. https: 가 아니면 버린다
+  const https = typeof httpsUrl === 'string' && httpsUrl.startsWith('https://') ? httpsUrl : null
+  return { name, hostName, url: url === '' ? null : url, isSelf, isOnline, hasPray, httpsUrl: https }
+}
+
+/**
+ * 그 PC 로 옮겨 갈 주소: https 가 있으면 https (다른 기기 브라우저는 http 면 보안 컨텍스트가 아니라 마이크가 없다), 없으면 http url.
+ * 안드로이드 앱 WebView(isInApp)는 늘 http — 앱은 자체 녹음이라 https 가 필요 없고, 앱은 저장한 PC 와 host·port 가 같은 주소만 앱 안에서 열어 https 면 폰 브라우저로 나간다
+ */
+export function switchUrlOf(machine: Machine, isInApp: boolean): string | null {
+  if (!isInApp && machine.httpsUrl) return machine.httpsUrl
+  return machine.url
 }
 
 /**
