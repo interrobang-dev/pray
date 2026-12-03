@@ -1850,6 +1850,11 @@ header h1 {
 .group-toggle .count {
   flex-shrink: 0;
 }
+/* 접지 않는 라벨 (맨 위 Assistant 구역): 접기 단추의 ▾ 칸(1em + 간격 6px)만큼 들여 다른 라벨 이름과 열을 맞춘다 */
+.group-label .group-title {
+  padding-left: calc(1em + 6px);
+  user-select: none;
+}
 /* 접힌 라벨의 상태 요약: 아바타 테두리와 같은 색 점 + 수 (승인 대기 빨강·내 차례 주황·작업 중 파랑) */
 .status-summary {
   display: flex;

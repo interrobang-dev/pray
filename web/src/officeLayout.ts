@@ -53,6 +53,14 @@ const LOBBY_SIGN_H = 1
 export const LOUNGE_W = 10
 /** 라운지 최소 높이: 탕비 줄 + 지그재그 원탁 둘 + 소파 띠 (안의 그림은 officeFixtures.ts) */
 export const LOUNGE_MIN_H = 10
+/**
+ * 안내 데스크(비서 세션 전용, Front desk): 내용(x 0) 왼쪽 여백에 고정. 폭 3 = 이름표 "Front desk" 와 정면 책상 자리(2타일)가 드는 폭,
+ * 높이 5 = 이름표 줄 1 + 자리 3 + 책상 앞 1. 그 오른쪽 1타일(GAP)이 내용과의 통로다
+ */
+const FRONT_DESK_W = 3
+const FRONT_DESK_H = 5
+/** 내용(x 0)의 왼쪽 여백 (타일) = 안내 데스크 + 통로. 그룹·섬은 x 0 미만으로 끌거나 놓을 수 없어 이 여백은 늘 빈다 (Office.tsx PAD_X) */
+export const LEFT_MARGIN_TILES = FRONT_DESK_W + GAP
 
 export interface Point {
   x: number
@@ -70,7 +78,7 @@ export type SeatDirection = 'down' | 'up' | 'right'
 /** 자리 사각형 (절대 타일). 그림은 블록 줄 단위로 그리고 이 사각형은 클릭·선택·포커스·승인 화살표·자리 카드가 쓴다 */
 export interface Seat extends Rect {
   dir: SeatDirection
-  /** Focus Zone 1인 부스 */
+  /** Focus Zone 1인 부스 (아니고 블록 줄에도 없으면 안내 데스크 자리) */
   isBooth: boolean
 }
 
@@ -132,6 +140,10 @@ export interface OfficeLayout {
   booths: Seat[]
   /** 라운지: 로비 오른쪽에 붙는 고정 공간 (세션은 앉지 않는다). 로비와 높이가 같다 */
   lounge: Rect
+  /** 안내 데스크: 내용 왼쪽 여백(음수 x)의 고정 공간. 비서가 없어도 그린다 (Focus Zone·라운지처럼 0명이어도 보이는 고정 공간) */
+  frontDesk: Rect
+  /** 안내 데스크 자리 (정면 down, 구역 가로 가운데·이름표 줄 아래). 근무·휴식 비서(isAssistant)가 여기 앉는다 */
+  frontDeskSeat: Seat
   /** 내용 전체(라운지까지)의 오른쪽·아래 끝 */
   right: number
   bottom: number
@@ -272,12 +284,17 @@ export function pushRight(rects: Rect[], gap: number): number[] {
 
 export function layoutOffice(office: Office, sessions: Session[]): OfficeLayout {
   const teamIds = new Set(office.teams.map((t) => t.id))
-  const seated = sessions.filter((s) => attendanceOf(s) !== 'off' && (!s.teamId || teamIds.has(s.teamId)))
+  // 비서는 폴더와 상관없이 늘 안내 데스크 (팀 섬·Focus Zone 에 넣지 않는다)
+  const seated = sessions.filter((s) => attendanceOf(s) !== 'off' && (s.isAssistant || !s.teamId || teamIds.has(s.teamId)))
   const seats = new Map<string, Seat>()
+  const assistant = seated.find((s) => s.isAssistant)
+  const frontDesk = { x: -LEFT_MARGIN_TILES, y: 0, w: FRONT_DESK_W, h: FRONT_DESK_H }
+  const frontDeskSeat: Seat = { x: frontDesk.x + (FRONT_DESK_W - 2) / 2, y: frontDesk.y + 1, w: 2, h: 3, dir: 'down', isBooth: false }
+  if (assistant) seats.set(assistant.id, frontDeskSeat)
   const islands = office.teams.map((team) =>
     placeTeam(
       team,
-      seated.filter((s) => s.teamId === team.id),
+      seated.filter((s) => s.teamId === team.id && !s.isAssistant),
       seats,
     ),
   )
@@ -316,7 +333,7 @@ export function layoutOffice(office: Office, sessions: Session[]): OfficeLayout 
   }
   // 그룹이 지워진 팀의 섬도 로비가 가리지 않게 같이 본다
   const placed: Rect[] = [...groupAreas, ...islands]
-  const lobbySessions = seated.filter((s) => !s.teamId)
+  const lobbySessions = seated.filter((s) => !s.teamId && !s.isAssistant)
   const rows = Math.max(1, Math.ceil(lobbySessions.length / LOBBY_COLUMNS))
   // 로비·라운지는 같은 높이 = 내용(그룹·섬) 아래 끝까지, 각자 최소 높이 이상
   const lobby = {
@@ -337,7 +354,19 @@ export function layoutOffice(office: Office, sessions: Session[]): OfficeLayout 
   // 그룹이 더 높아 구역이 길면 그 높이만큼 빈 부스를 더 둔다
   const boothRows = Math.max(rows, Math.floor((lobby.h - LOBBY_SIGN_H - 2) / BOOTH_STEP_Y))
   const booths = Array.from({ length: boothRows * LOBBY_COLUMNS }, (_, index) => boothAt(index))
-  return { seated, seats, islands, groupAreas, lobby, booths, lounge, right: lounge.x + lounge.w, bottom: lobby.y + lobby.h }
+  return {
+    seated,
+    seats,
+    islands,
+    groupAreas,
+    lobby,
+    booths,
+    lounge,
+    frontDesk,
+    frontDeskSeat,
+    right: lounge.x + lounge.w,
+    bottom: Math.max(lobby.y + lobby.h, frontDesk.y + frontDesk.h),
+  }
 }
 
 /**

@@ -95,8 +95,8 @@ export function wallFixtures(layout: Pick<OfficeLayout, 'groupAreas' | 'lobby' |
 // ---------- 맵 왼쪽 위 코너 ----------
 
 /**
- * 맵 왼쪽 위 벽 앞 = 정수기·복합기·휴지통 코너 (배치 원점 기준). 벽과 내용 사이 줄(y −1 타일)과 왼쪽 여백 열(x −1 타일)은
- * 내용이 y·x 0 부터라 늘 빈다. 키 큰 그림은 벽 아래쪽에 겹쳐 그려진다
+ * 맵 왼쪽 위 벽 앞 = 정수기·복합기·휴지통 코너 (배치 원점 기준, 맵 왼쪽 끝). 벽과 내용 사이 줄(y −1 타일)은 내용이 y 0 부터라 늘 빈다
+ * (그 아래 왼쪽 여백은 안내 데스크 — officeLayout.ts). 키 큰 그림은 벽 아래쪽에 겹쳐 그려진다
  */
 export function cornerFixtures(padTiles: number): Fixture[] {
   const left = -padTiles * TILE

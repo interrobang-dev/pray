@@ -2075,8 +2075,10 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
 
   /** 그룹이 지워져 소속 그룹이 없는 팀. 라벨 없이 그대로 보여 준다 */
   const orphanTeams = office.teams.filter((t) => !office.groups.some((g) => g.id === t.groupId))
-  /** 팀·로비에는 근무·휴식 세션. 휴식은 호스트가 다시 띄우면 저절로 돌아오므로 자리를 지킨다 */
-  const lobbySessions = snapshot.sessions.filter((s) => !s.teamId && attendanceOf(s) !== 'off')
+  /** 팀·로비에는 근무·휴식 세션. 휴식은 호스트가 다시 띄우면 저절로 돌아오므로 자리를 지킨다. 비서는 로비가 아니라 맨 위 Assistant 구역 */
+  const lobbySessions = snapshot.sessions.filter((s) => !s.teamId && !s.isAssistant && attendanceOf(s) !== 'off')
+  /** 맨 위 Assistant 구역: 근무·휴식 비서 (사무실 안내 데스크와 같다). 퇴근한 비서는 다른 세션처럼 Off Duty */
+  const assistantSessions = snapshot.sessions.filter((s) => s.isAssistant && attendanceOf(s) !== 'off')
   /** 퇴근 세션은 맨 아래 "Off Duty" 에 모은다. 서버가 준 순서 그대로 */
   const offDutySessions = snapshot.sessions.filter((s) => attendanceOf(s) === 'off')
   /** footer 집계는 근무 세션만. 휴식·퇴근 세션은 훅 상태가 남아 있어도 세지 않는다 */
@@ -2197,6 +2199,15 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
           {sidebarView === 'todos' && <AllTodosView office={office} onChangeTodos={changeTodos} onOpenTodos={setTodoScope} />}
           {/* 다른 보기일 때도 지우지 않고 숨긴다: 돌아오면 스크롤 위치·끌기 상태가 그대로 */}
           <ul ref={listRef} className={reorderDrag ? 'sessions reordering' : 'sessions'} hidden={sidebarView !== 'sessions'}>
+            {/* 비서가 근무·휴식일 때만. 한 사람뿐이라 접지 않고 끌 수도 없다 (그룹 끌기는 data-group-id 가 있는 li 만 본다) */}
+            {assistantSessions.length > 0 && (
+              <li className="group">
+                <div className="group-label">
+                  <span className="group-title">Assistant</span>
+                </div>
+                {assistantSessions.map((session) => renderSession(session, false))}
+              </li>
+            )}
             {office.groups.map((group, groupIndex) => {
               const teams = office.teams.filter((t) => t.groupId === group.id)
               const isOpen = !collapsedGroupIds.includes(group.id)

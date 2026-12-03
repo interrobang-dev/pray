@@ -27,6 +27,7 @@ import {
   GROUP_LABEL_H,
   dropGroup,
   dropIsland,
+  LEFT_MARGIN_TILES,
   layoutOffice,
   minGroupDragDelta,
   type BlockRow,
@@ -98,8 +99,11 @@ const ACTIVE_TAIL_MS = 500
 const LOADING_SHOW_DELAY_MS = 200
 const TILE = 16
 const WALL_H = 40
-/** 그룹·책상 원점. 바닥 격자가 x=0, y=WALL_H 부터 TILE 간격이라 둘 다 TILE 배수여야 격자선과 맞는다 */
-const PAD_X = TILE
+/**
+ * 그룹·책상 원점. 바닥 격자가 x=0, y=WALL_H 부터 TILE 간격이라 둘 다 TILE 배수여야 격자선과 맞는다.
+ * 왼쪽 여백은 안내 데스크 + 통로 (officeLayout.ts LEFT_MARGIN_TILES. 배치 x 가 음수인 안내 데스크가 여기 그려진다)
+ */
+const PAD_X = LEFT_MARGIN_TILES * TILE
 const PAD_Y = WALL_H + TILE
 
 const COLOR = {
@@ -249,8 +253,9 @@ interface DotSheetMeta {
 }
 
 /**
- * Focus Zone 부스 자리(96×144 도트 px) 안 배치 (office-v5-props.json meta.jkCorp.seat.booth). 좌표는 스프라이트 왼쪽 위, order 는 그리는 순서.
- * 메타의 seat.down·up·right·partition 은 책상을 자리마다 따로 그리던 때의 것이라 화면이 읽지 않는다 (섬은 block)
+ * 자리(96×144 도트 px) 안 배치 (office-v5-props.json meta.jkCorp.seat). 좌표는 스프라이트 왼쪽 위, order 는 그리는 순서.
+ * booth = Focus Zone 부스, down = 안내 데스크(정면 책상 desk-down 하나). 메타의 seat.up·right·partition 은 책상을 자리마다 따로 그리던 때의 것이라
+ * 화면이 읽지 않는다 (섬은 block)
  */
 interface SeatLayoutMeta {
   order: string[]
@@ -259,6 +264,7 @@ interface SeatLayoutMeta {
   emptyChair?: [number, number]
   char?: [number, number]
   booth?: [number, number]
+  desk?: [number, number]
   icon: [number, number]
 }
 
@@ -287,7 +293,7 @@ interface BlockMeta {
 }
 
 interface PropsSheetMeta extends DotSheetMeta {
-  seat: { booth: SeatLayoutMeta }
+  seat: { booth: SeatLayoutMeta; down: SeatLayoutMeta }
   block: BlockMeta
   /** 머리 위 상태 아이콘 (18×15, 꼬리 끝 아래 왼쪽 x 4) */
   icons: { approval: string; myTurn: string; working: { frames: string[]; fps: number } }
@@ -902,6 +908,29 @@ function drawDotZone(zone: Rect, booths: Seat[], art: DotArt, occupied: Set<stri
   return container
 }
 
+/**
+ * 도트 안내 데스크 (비서 전용 고정 공간, 내용 왼쪽 여백. 끌 수 없다): 데스크존과 같은 카펫·낮은 흰 파티션 + 왼쪽 위 "Front desk" 이름표.
+ * 비서가 자리에 없으면(비서 없음·퇴근) 빈 책상(빈 의자)을 여기서 그리고, 앉은 자리는 drawFrontDeskSeat 가 책상째 그린다
+ */
+function drawDotFrontDesk(zone: Rect, seat: Seat, art: DotArt, isOccupied: boolean): Container {
+  const container = new Container()
+  container.position.set(PAD_X + zone.x * TILE, PAD_Y + zone.y * TILE)
+  const dot = dotLayer()
+  container.addChild(dot)
+  const w = zone.w * DOT_TILE
+  const h = zone.h * DOT_TILE
+  dot.addChild(dotTiling(art, 'desk-carpet', w, h), dotPartitions(w, h))
+  if (!isOccupied) {
+    const desk = drawFrontDeskArt(art, null)
+    desk.position.set((seat.x - zone.x) * DOT_TILE, (seat.y - zone.y) * DOT_TILE)
+    dot.addChild(desk)
+  }
+  const name = spaceLabelText('Front desk', COLOR.spaceLabel)
+  name.position.set(SPACE_LABEL.x, SPACE_LABEL.y)
+  dot.addChild(name)
+  return container
+}
+
 /** 라운지 바닥 = 통로 타일에 따뜻한 색을 곱한 것 (통로·데스크존과 구분) */
 const LOUNGE_FLOOR_TINT = 0xfaf0e2
 
@@ -1173,6 +1202,35 @@ function drawBoothArt(art: DotArt, person: AnimatedSprite | null, isOn: boolean,
   return container
 }
 
+/**
+ * 안내 데스크 그림 (도트 px, 자리 왼쪽 위 기준): office-v5-props 메타 seat.down 의 순서대로 의자 → 사람(정면) → 책상(desk-down, 모니터 뒷면).
+ * person 이 null 이면 빈 의자만 (down 은 emptyChair 가 없어 의자 자리 그대로 — 책상 뒤라 밀어 넣을 필요가 없다)
+ */
+function drawFrontDeskArt(art: DotArt, person: AnimatedSprite | null): Container {
+  const layout = art.propsMeta.seat.down
+  const container = new Container()
+  for (const part of layout.order) {
+    if (part === 'chair' && layout.chair) container.addChild(v5Prop(art, 'chair-down', ...layout.chair))
+    else if (part === 'char' && person && layout.char) {
+      person.position.set(...layout.char)
+      container.addChild(person)
+    } else if (part === 'desk' && layout.desk) container.addChild(v5Prop(art, 'desk-down', ...layout.desk))
+  }
+  return container
+}
+
+/** 안내 데스크에 앉은 비서 (휴식·라운지에 갔으면 빈 의자). 클릭은 자리 사각형(hit), 아이콘은 자리 위 층 */
+function drawFrontDeskSeat(session: Session, seat: Seat, art: DotArt, now: number): { container: Container; animation: AnimatedSprite | null } {
+  const container = new Container()
+  container.position.set(PAD_X + seat.x * TILE, PAD_Y + seat.y * TILE)
+  container.eventMode = 'none'
+  const dot = dotLayer()
+  container.addChild(dot)
+  const animation = personSprite(session, 'down', art, now)
+  dot.addChild(drawFrontDeskArt(art, animation))
+  return { container, animation }
+}
+
 /** 앉은 부스 하나 (부스·사람·의자·명패). 클릭은 자리 사각형(hit), 아이콘은 자리 위 층 */
 function drawBoothSeat(session: Session, seat: Seat, art: DotArt, now: number): { container: Container; animation: AnimatedSprite | null } {
   const container = new Container()
@@ -1240,7 +1298,9 @@ function drawSeatOverlay(session: Session, place: OverlayPlace, isSelected: bool
 function overlayPlaceOf(seat: Seat, row: BlockRow | null, art: DotArt): OverlayPlace {
   const seatOrigin = { x: PAD_X + seat.x * TILE, y: PAD_Y + seat.y * TILE }
   if (!row) {
-    return { origin: seatOrigin, icon: art.propsMeta.seat.booth.icon, rect: { x: 0, y: 0, w: seat.w * TILE, h: seat.h * TILE } }
+    // 부스 또는 안내 데스크
+    const icon = (seat.isBooth ? art.propsMeta.seat.booth : art.propsMeta.seat.down).icon
+    return { origin: seatOrigin, icon, rect: { x: 0, y: 0, w: seat.w * TILE, h: seat.h * TILE } }
   }
   const block = art.propsMeta.block
   const origin = { x: PAD_X + row.x * TILE, y: PAD_Y + row.y * TILE }
@@ -2231,6 +2291,7 @@ export function Office(props: Props) {
             }),
           )
           world.addChild(drawDotZone(layout.lobby, layout.booths, art, occupied))
+          world.addChild(drawDotFrontDesk(layout.frontDesk, layout.frontDeskSeat, art, layout.seated.some((s) => s.isAssistant)))
           const loungePlan = drawLounge(layout, now, selectedId, moreCards)
           for (const island of layout.islands) {
             const { team } = island
@@ -2286,7 +2347,7 @@ export function Office(props: Props) {
             const seat = layout.seats.get(session.id)!
             const row = rowOf.get(session.id) ?? null
             if (!row) {
-              const booth = drawBoothSeat(session, seat, art, now)
+              const booth = seat.isBooth ? drawBoothSeat(session, seat, art, now) : drawFrontDeskSeat(session, seat, art, now)
               if (booth.animation) animations.add(booth.animation)
               world.addChild(booth.container)
             }

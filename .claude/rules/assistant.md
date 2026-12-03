@@ -26,7 +26,7 @@ paths:
 - `server/src/assistantPrompt.ts` — 지침 `assistantSystemPrompt`(claude 가 읽어 한국어)와 spawn 인자 `assistantExtraArgs(token, serverUrl)`: `--name "Pray assistant"`·`--permission-mode default`·`--tools ""`(내장 도구 끔)·`--strict-mcp-config`·`--allowedTools mcp__pray`(비서 도구는 묻지 않고)·`--append-system-prompt`·`--mcp-config`(lead.ts `prayMcpConfig`, env `PRAY_ASSISTANT_TOKEN`·`PRAY_SERVER`). `--tools`·`--allowedTools` 는 memberModel.ts `VALUE_OPTIONS` 에 넣어 두었다 (`--tools` 의 빈 값을 모델 바꾸기가 옵션으로 잘못 읽지 않게)
 - `server/src/index.ts` 의 "비서" 절 — 띄우기 `ensureAssistant`(겹쳐 불려도 하나)·늘 띄우기 `keepAssistantAlive`(1분)·훅 `noteAssistantPrompt`, API 아래. 세션 목록은 비서에 `isAssistant: true` 를 붙인다 (`snapshotPayload`). `buildDailyReport` 는 `/api/daily` 와 같이 쓴다. 예약 보내기 판정 칸 `scheduledContextOf` 도 회차와 같이 쓴다
 - `mcp/src/assistantServer.ts`·`assistantApi.ts` — 비서 모드 MCP (serverInfo `pray`, 도구 6개). `mcp/src/index.ts` 가 env `PRAY_ASSISTANT_TOKEN` 이 있으면 이 모드, 없으면 리드 모드(`mcpModeOf`). 모든 요청에 토큰 머리. 테스트 `assistantServer.test.ts`
-- 화면 — `web/src/App.tsx` 헤더 버튼 "Assistant"(`openAssistant`: 목록에 근무·휴식 비서가 있으면 고르고, 없으면 `POST /api/assistant` 뒤 고른다)·`AssistantIcon`, 목록 줄·패널 머리의 역할 칩이 비서면 강조색(`PositionChip` `isAssistant`, style.css `.position-chip.assistant` = `--accent-pill`·`--accent-text`)
+- 화면 — 왼쪽 목록 맨 위 "Assistant" 구역(`assistantSessions`: 근무·휴식 비서. 없거나 퇴근이면 구역을 그리지 않고 퇴근 비서는 다른 세션처럼 Off Duty. 한 사람뿐이라 접지 않고(▾ 칸만큼 들인 라벨 `.group-title`) 끌지 않는다 — 목록 끌기는 `data-group-id` 가 있는 li 만 본다. 폴더 줄 없음. Focus Zone 개수·줄에서 뺀다), 사무실 안내 데스크(→ office.md 핵심 개념 "안내 데스크"), `web/src/App.tsx` 헤더 버튼 "Assistant"(`openAssistant`: 목록에 근무·휴식 비서가 있으면 고르고, 없으면 `POST /api/assistant` 뒤 고른다)·`AssistantIcon`, 목록 줄·패널 머리의 역할 칩이 비서면 강조색(`PositionChip` `isAssistant`, style.css `.position-chip.assistant` = `--accent-pill`·`--accent-text`)
 
 ## API
 
@@ -42,7 +42,7 @@ paths:
 ## 핵심 개념
 
 - **저장은 hq.json 최상위 `assistant: { sessionId, token, createdAt }`** (`readAssistant`·`setAssistant`, 서버만 쓴다. 옛 호스트는 모르는 키를 보존한다). 세션 기록 자체는 보통 웹 세션처럼 `webSessions`·`offDuty` 다. 이름 `Pray`·역할 `Assistant` 는 `sessionNames`·`positions` 에 둔다 (사람이 바꿀 수 있다 — 구별은 역할이 아니라 `assistant.sessionId` 로 한다)
-- **폴더는 `~/.claude/pray/assistant/`** (없으면 만든다, 띄우기 전에 신뢰 기록). 어느 팀 폴더도 아니라 Focus Zone(팀 없음)에 놓인다 — 그룹·팀 모델에는 들어가지 않는다. 사무실에도 Focus Zone 책상으로 보인다
+- **폴더는 `~/.claude/pray/assistant/`** (없으면 만든다, 띄우기 전에 신뢰 기록). 어느 팀 폴더도 아니고 그룹·팀 모델에 들어가지 않는다. 화면은 Focus Zone 이 아니라 별도 공간이다: 목록 맨 위 Assistant 구역, 사무실 내용 왼쪽 여백의 안내 데스크(Front desk). 판정은 폴더가 아니라 목록의 `isAssistant` 라 같은 폴더 팀이 생겨도 섬에 넣지 않는다. 첫 화면 Recent·커맨드 팔레트·Needs you·Lead models 의 자리 글자는 아직 팀 없는 세션처럼 "Focus Zone" 이다
 - **띄우기**: 처음은 화면 Assistant 버튼(`POST /api/assistant`). 그 뒤 서버가 1분마다: 근무·휴식이면 그대로(휴식은 호스트가 저절로 resume), 퇴근 기록이면 resume(폴더가 있을 때), 어디에도 없으면(한 번도 대화 없이 끝나 기록이 지워짐) 새 ID·새 토큰으로 다시 만든다. **사람이 화면에서 끝낸 것(퇴근 이유 dismissed)은 다시 띄우지 않는다** — 다음 버튼 클릭이 resume 한다. 다시 출근 API 의 "리드가 바뀜" 409 는 지금 비서면 통과한다 (비서도 `--mcp-config` 를 갖고 있어서)
 - **리드와의 관계**: 비서는 리드가 아니고 `team_*` 도구가 없다. 근무 중인 웹 세션(보통 팀장)에 사람 대신 지시를 보낸다. 받는 세션 대화에는 "Instruction from [Assistant] Pray" 말풍선으로 보인다
 - **MCP 권한**: 비서 MCP 만 토큰을 env 로 받는다 (명령줄 인자·화면·세션 목록에는 없다). 서버는 토큰 + 이 PC 요청만 받으므로 리드·팀원 MCP·다른 PC 는 비서 도구를 못 쓴다. **한계**: 같은 PC 의 프로세스는 hq.json 을 읽어 토큰을 얻을 수 있고, `/api/sessions/:id/input` 은 원래 이 PC 무인증이라 의도적인 우회는 막지 못한다 — 막는 것은 claude 의 실수(확인 없이 보내기)다
