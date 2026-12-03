@@ -448,6 +448,12 @@ export function attendanceOf(session: Pick<Session, 'attendance' | 'isAlive'>): 
   return session.attendance ?? (session.isAlive ? 'present' : 'off')
 }
 
+/** 세션 자리 글자 (Needs you·커맨드 팔레트·첫 화면 Recent): 비서는 Front desk, 팀이 있으면 팀 이름, 없으면 Focus Zone */
+export function placeOf(session: Pick<Session, 'teamId' | 'isAssistant'>, teamNames: Map<string, string>): string {
+  if (session.isAssistant) return 'Front desk'
+  return (session.teamId ? teamNames.get(session.teamId) : undefined) ?? 'Focus Zone'
+}
+
 export const statusLabel: Record<SessionStatus, string> = {
   working: 'Working',
   waiting: 'Waiting',

@@ -7,7 +7,7 @@ import { formatDue } from './reminders'
 import { nameOf, positionOf } from './sessionPosition'
 import { PriorityChip } from './TeamTodosModal'
 import { priorityOf } from './teamTodos'
-import { attendanceOf, formatAgo, formatDateTime, type Office, type Session } from './types'
+import { attendanceOf, formatAgo, formatDateTime, placeOf, type Office, type Session } from './types'
 
 interface Props {
   sessions: Session[]
@@ -121,7 +121,7 @@ export function CommandPalette({ sessions, office, now, isHostReachable, isNarro
         const { session } = item
         const at = lastActivityOf(session)
         const iso = at === null ? null : new Date(at).toISOString()
-        const place = (session.teamId ? teamNames.get(session.teamId) : undefined) ?? 'Focus Zone'
+        const place = placeOf(session, teamNames)
         return (
           <>
             {renderAvatar(session)}

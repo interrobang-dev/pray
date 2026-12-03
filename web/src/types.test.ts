@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { formatAgo, offDutyLabel } from './types'
+import { formatAgo, offDutyLabel, placeOf } from './types'
+
+describe('placeOf', () => {
+  const teamNames = new Map([['t1', 'Pray']])
+  it('비서는 Front desk', () => expect(placeOf({ teamId: null, isAssistant: true }, teamNames)).toBe('Front desk'))
+  it('팀이 있으면 팀 이름', () => expect(placeOf({ teamId: 't1' }, teamNames)).toBe('Pray'))
+  it('팀이 없으면 Focus Zone', () => expect(placeOf({ teamId: null }, teamNames)).toBe('Focus Zone'))
+})
 
 const NOW = Date.parse('2026-10-23T12:00:00.000Z')
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString()

@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { needsYouSessions } from './needsYou'
 import { PositionChip } from './PositionChip'
 import { nameOf, positionOf } from './sessionPosition'
-import { formatAgo, formatDateTime, statusLabel, type Session, type Team } from './types'
+import { formatAgo, formatDateTime, placeOf, statusLabel, type Session, type Team } from './types'
 
 /**
  * 사이드바 탭 줄의 "Needs you" 탭 + 개수 배지(승인 대기가 있으면 빨강). 누르면 사이드바가 Needs you 보기로 바뀐다(App 의 sidebarView).
@@ -41,7 +41,7 @@ export function NeedsYouView({ sessions, teams, now, renderAvatar, onSelect }: V
       {rows.length === 0 && <p className="side-view-empty">Nothing needs you</p>}
       {rows.map((session) => {
         const iso = session.turnEndedAt ?? session.lastAt
-        const place = (session.teamId ? teamNames.get(session.teamId) : undefined) ?? 'Focus Zone'
+        const place = placeOf(session, teamNames)
         return (
           <button key={session.id} className="needs-you-row" onClick={() => onSelect(session.id)}>
             {renderAvatar(session)}

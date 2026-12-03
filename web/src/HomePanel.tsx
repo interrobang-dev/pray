@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { greetingOf, lastActivityOf, recentSessions, TEAM_CHIP_LIMIT } from './home'
 import { PositionChip } from './PositionChip'
 import { nameOf, positionOf } from './sessionPosition'
-import { attendanceOf, formatAgo, formatDateTime, type Session, type Team } from './types'
+import { attendanceOf, formatAgo, formatDateTime, placeOf, type Session, type Team } from './types'
 
 interface Props {
   sessions: Session[]
@@ -79,8 +79,7 @@ export function HomePanel({ sessions, teams, now, isHostReachable, renderAvatar,
             {recent.map((session) => {
               const at = lastActivityOf(session)
               const iso = at === null ? null : new Date(at).toISOString()
-              const teamName = session.teamId ? teamNames.get(session.teamId) : undefined
-              const place = teamName ?? 'Focus Zone'
+              const place = placeOf(session, teamNames)
               return (
                 <li key={session.id}>
                   <button
