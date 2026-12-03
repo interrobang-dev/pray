@@ -120,6 +120,17 @@ export function liveTargetOf(sessions: readonly Session[], assistantId: string |
 }
 
 /**
+ * 서버 시계 - 이 기기 시계 (ms). 답 고르기의 sinceMs 를 서버 시계(jsonl timestamp 와 같은 PC 시계)로 바꿀 때 더한다.
+ * 폰 시계가 PC 보다 몇 초 빠르면 바로 온 답이 "보낸 시각 2초 전" 앞으로 보여 읽지 않았다.
+ * dateHeader = 응답의 Date 머리(초 단위라 +500ms 를 가운데로 본다), sentAt·receivedAt = 요청 앞뒤 이 기기 시각. 못 읽으면 0
+ */
+export function serverClockOffset(dateHeader: string | null, sentAt: number, receivedAt: number): number {
+  const server = dateHeader ? Date.parse(dateHeader) : NaN
+  if (!Number.isFinite(server)) return 0
+  return server + 500 - (sentAt + receivedAt) / 2
+}
+
+/**
  * 마지막 차례(마지막 사람 말 뒤)의 마지막 claude 글. sinceMs 가 있으면 그 시각 뒤에 쓴 답만 (오래된 답을 다시 읽지 않게).
  * 사람 말 = role user (대기 중인 것은 아직 차례가 아니라 건너뛴다). 없으면 null
  */

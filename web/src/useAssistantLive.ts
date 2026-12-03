@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { withCaption, type CaptionLine } from './callStage'
 import { parseLiveShow, parseShowEnd, showEndText, type LiveShow } from './liveShow'
-import { assistantStateOf, lastReplyOf, LIVE_OFF, liveReducer, liveTargetOf, WAKE_TIMEOUT_MS, type AssistantState } from './assistantLive'
+import { assistantStateOf, lastReplyOf, LIVE_OFF, liveReducer, liveTargetOf, serverClockOffset, WAKE_TIMEOUT_MS, type AssistantState } from './assistantLive'
 import { submitInput } from './sessionInput'
 import { speak, type SpeechJob } from './speech'
 import { speakableText } from './speechText'
@@ -136,12 +136,18 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
     if (phase.kind !== 'fetching' || !assistantId) return
     let isCurrent = true
     const since = sentAtRef.current
+    const requestedAt = Date.now()
+    // 답 시각(jsonl)은 PC 시계라 보낸 시각도 서버 시계로 바꿔 비교한다 (폰 시계가 몇 초 빠르면 바로 온 답을 버렸다)
+    let offset = 0
     fetch(`/api/sessions/${assistantId}/messages`, { cache: 'no-store' })
-      .then((response) => (response.ok ? (response.json() as Promise<ChatMessage[]>) : []))
+      .then((response) => {
+        offset = serverClockOffset(response.headers.get('date'), requestedAt, Date.now())
+        return response.ok ? (response.json() as Promise<ChatMessage[]>) : []
+      })
       .catch(() => [] as ChatMessage[])
       .then((messages) => {
         if (!isCurrent) return
-        const reply = lastReplyOf(Array.isArray(messages) ? messages : [], since === null ? null : since - 2000)
+        const reply = lastReplyOf(Array.isArray(messages) ? messages : [], since === null ? null : since + offset - 2000)
         const text = reply ? speakableText(reply) : ''
         dispatch({ type: 'reply', text: text || null })
       })

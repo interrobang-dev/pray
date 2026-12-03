@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { assistantStateOf, lastReplyOf, LIVE_OFF, liveReducer, liveTargetOf, SENT_WAIT_MS, WAKE_TIMEOUT_MS, type LiveEvent, type LivePhase } from './assistantLive'
+import { assistantStateOf, lastReplyOf, LIVE_OFF, liveReducer, liveTargetOf, SENT_WAIT_MS, serverClockOffset, WAKE_TIMEOUT_MS, type LiveEvent, type LivePhase } from './assistantLive'
 import type { ChatMessage, Session } from './types'
 
 function run(phase: LivePhase, ...events: LiveEvent[]): LivePhase {
@@ -149,5 +149,32 @@ describe('lastReplyOf', () => {
     const since = Date.parse('2026-12-03T00:00:05Z')
     expect(lastReplyOf([msg('assistant', '옛 답', '2026-12-03T00:00:01Z')], since)).toBeNull()
     expect(lastReplyOf([msg('assistant', '새 답', '2026-12-03T00:00:06Z')], since)).toBe('새 답')
+  })
+})
+
+describe('serverClockOffset', () => {
+  it('Date 머리(초 단위)와 요청 앞뒤 시각으로 서버 시계 - 이 기기 시계를 어림한다', () => {
+    // 서버 15:00:03.4 에 답함 → Date 는 15:00:03. 기기 시계는 4초 빠르다
+    const server = Date.parse('2026-12-03T15:00:03.400Z')
+    const local = server + 4000
+    const offset = serverClockOffset('Thu, 03 Dec 2026 15:00:03 GMT', local - 50, local + 50)
+    expect(Math.abs(offset - -4000)).toBeLessThanOrEqual(1000)
+  })
+  it('Date 머리가 없거나 읽을 수 없으면 0 (기기 시계 그대로)', () => {
+    expect(serverClockOffset(null, 1000, 1100)).toBe(0)
+    expect(serverClockOffset('nope', 1000, 1100)).toBe(0)
+  })
+  it('폰 시계가 PC 보다 몇 초 빠르면 바로 온 답이 기기 시계로는 "보내기 전" 이라 버려진다 — 서버 시계로 바꾸면 읽는다', () => {
+    const msg = (role: ChatMessage['role'], text: string, timestamp: string): ChatMessage => ({ id: text, role, text, timestamp, toolUses: [] })
+    const skew = 4000 // 폰이 4초 빠름
+    const sentServer = Date.parse('2026-12-03T15:08:17.500Z')
+    const messages = [msg('user', '다시 테스트', '2026-12-03T15:08:17.909Z'), msg('assistant', '네, 다시 테스트 답변입니다.', '2026-12-03T15:08:19.025Z')]
+    const sentAtLocal = sentServer + skew
+    // 고치기 전: 기기 시계 그대로 비교하면 못 읽는다
+    expect(lastReplyOf(messages, sentAtLocal - 2000)).toBeNull()
+    // 답을 받은 응답의 Date 머리로 서버 시계로 바꾸면 읽는다
+    const fetchedLocal = Date.parse('2026-12-03T15:08:19.600Z') + skew
+    const offset = serverClockOffset('Thu, 03 Dec 2026 15:08:19 GMT', fetchedLocal - 40, fetchedLocal + 40)
+    expect(lastReplyOf(messages, sentAtLocal + offset - 2000)).toBe('네, 다시 테스트 답변입니다.')
   })
 })
