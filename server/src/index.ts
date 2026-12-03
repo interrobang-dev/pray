@@ -119,7 +119,7 @@ import { assistantExtraArgs } from './assistantPrompt.js'
 import { setupFileLog } from '@pray/host/runtime'
 import { dataDir } from '@pray/host/dataDir'
 import { readConfig } from './config.js'
-import { buildVoicePrompt, cleanTranscript, MAX_VOICE_BYTES, MAX_VOICE_SECONDS, wavPcmBytes, type VoiceContext } from './voice.js'
+import { buildVoicePrompt, cleanTranscript, MAX_VOICE_BYTES, onDutyVoiceWords, MAX_VOICE_SECONDS, wavPcmBytes, type VoiceContext } from './voice.js'
 import { makeWhisperServer, VoiceError } from './whisperServer.js'
 import { AuthStore, TOKEN_TTL_SECONDS, parseCookie, sessionCookie } from './auth.js'
 import { isAllowedHost, isFunnelRequest, isSameOriginRequest, isServeHost, isServeOrigin } from './requestGuard.js'
@@ -136,7 +136,7 @@ import { isOwnPeerAddress, selfHostNames, Tailscale } from './tailscale.js'
 import { makeSendCode } from './mail.js'
 import { applyApprovalAnswered, applyApprovalDenied, applyHook, applyInterrupted, applyQuestionDenied, type HookPayload, type HookState } from './hookState.js'
 import { answerInterruptBox, decideInterrupt, isAwaitingFirstResponse, judgeInterrupt, type InterruptBox, type InterruptJudgement } from './interrupt.js'
-import { findLiveSession, findTranscript, findTranscriptAnalysis, findTranscriptFile, findTranscriptSummary, isLiveSession, listSessions, projectsDir, sessionStatus } from './sessions.js'
+import { findLiveSession, findTranscript, findTranscriptAnalysis, findTranscriptFile, findTranscriptSummary, isLiveSession, listLiveSessions, listSessions, projectsDir, sessionStatus } from './sessions.js'
 import { restConflict } from './rest.js'
 import {
   contentTypeOf,
@@ -1668,10 +1668,26 @@ async function voiceContextOf(sessionId: string | null): Promise<VoiceContext> {
     const team = cwd ? teamOf(cwd, listTeams()) : null
     context.teamName = team?.name ?? null
     context.partName = (team && cwd ? partOfSession(sessionId, cwd, team) : null)?.name ?? null
+    // 비서에게 가는 받아쓰기(앱 전체 Live)는 사람이 다른 세션·팀을 부르므로 근무 중 세션 이름·팀·역할을 더한다
+    if (sessionId === readAssistant()?.sessionId) context.extraWords = await onDutyWordsFor(sessionId)
   } catch (error) {
     console.error(`음성 힌트용 세션 정보 읽기 실패: ${error}`)
   }
   return context
+}
+
+/** 근무 중 세션(호스트 목록 + 살아 있는 pid 기록, 생성순 아님)의 이름·팀·역할 낱말. 비서 자신은 뺀다 */
+async function onDutyWordsFor(assistantId: string): Promise<string[]> {
+  const cwds = new Map<string, string>()
+  for (const s of await listLiveSessions()) cwds.set(s.sessionId, s.cwd)
+  for (const s of host.sessions) cwds.set(s.sessionId, s.cwd)
+  cwds.delete(assistantId)
+  const names = listSessionNames()
+  const positions = listPositions()
+  const teams = listTeams()
+  return onDutyVoiceWords(
+    [...cwds].map(([id, cwd]) => ({ name: names[id] ?? null, position: positions[id] ?? null, teamName: (cwd ? teamOf(cwd, teams) : null)?.name ?? null })),
+  )
 }
 
 /**

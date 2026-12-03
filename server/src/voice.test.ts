@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildVoicePrompt, cleanTranscript, DEFAULT_WHISPER_PORT, parseVoiceConfig, VOICE_FIXED_WORDS, wavPcmBytes } from './voice.js'
+import { buildVoicePrompt, cleanTranscript, DEFAULT_WHISPER_PORT, onDutyVoiceWords, parseVoiceConfig, VOICE_FIXED_WORDS, wavPcmBytes } from './voice.js'
 
 /** 16kHz mono 16bit wav (화면 web/src/voice.ts 의 encodeWav 와 같은 44바이트 머리). extra = fmt 와 data 사이에 끼울 chunk */
 function makeWav(samples: number, opts: { rate?: number; channels?: number; bits?: number; format?: number; extra?: Buffer } = {}): Buffer {
@@ -80,6 +80,36 @@ describe('buildVoicePrompt', () => {
     const prompt = buildVoicePrompt({ sessionName: 'x'.repeat(390), position: null, teamName: null, partName: null })
     expect(prompt.length).toBeLessThanOrEqual(400)
     expect(prompt.startsWith('x'.repeat(390))).toBe(true)
+  })
+})
+
+describe('onDutyVoiceWords', () => {
+  it('이름 → 팀 → 역할 순, 빈 것은 뺀다', () => {
+    const words = onDutyVoiceWords([
+      { name: 'Andrew', position: 'FE', teamName: 'pray' },
+      { name: 'Jisoo', position: null, teamName: 'shop' },
+      { name: null, position: 'Lead', teamName: null },
+    ])
+    expect(words).toEqual(['Andrew', 'Jisoo', 'pray', 'shop', 'FE', 'Lead'])
+  })
+  it('비서 힌트: 비서 자신 다음에 근무 중 세션 낱말, 같은 낱말은 한 번, 고정 낱말은 뒤', () => {
+    const prompt = buildVoicePrompt({
+      sessionName: 'Assistant',
+      position: 'Asst',
+      teamName: null,
+      partName: null,
+      extraWords: onDutyVoiceWords([
+        { name: 'Andrew', position: 'Dev', teamName: 'pray' },
+        { name: 'Mina', position: 'Dev', teamName: 'pray' },
+      ]),
+    })
+    expect(prompt.startsWith('Assistant, Asst, Andrew, Mina, pray, Dev, 팀원')).toBe(true)
+  })
+  it('많으면 400자에서 잘려 고정 낱말이 빠질 수 있다', () => {
+    const many = Array.from({ length: 80 }, (_, index) => ({ name: `Member${index}`, position: null, teamName: null }))
+    const prompt = buildVoicePrompt({ sessionName: null, position: null, teamName: null, partName: null, extraWords: onDutyVoiceWords(many) })
+    expect(prompt.length).toBeLessThanOrEqual(400)
+    expect(prompt.startsWith('Member0, Member1')).toBe(true)
   })
 })
 

@@ -301,6 +301,11 @@ export async function findLiveSession(sessionId: string): Promise<LiveSession | 
   return (await readLiveSessions(sessionsDir)).find((s) => s.sessionId === sessionId)
 }
 
+/** 살아 있는 pid 기록 전부 (근무 중인 외부·웹 세션) */
+export function listLiveSessions(): Promise<LiveSession[]> {
+  return readLiveSessions(sessionsDir)
+}
+
 /** pid 기록이 살아 있는 세션인지. 근무 판정은 이것 또는 호스트 목록 (listSessions 의 attendance 와 같은 기준) */
 export async function isLiveSession(sessionId: string): Promise<boolean> {
   return (await readLiveSessions(sessionsDir)).some((s) => s.sessionId === sessionId)

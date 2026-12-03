@@ -69,13 +69,15 @@ export interface VoiceContext {
   position: string | null
   teamName: string | null
   partName: string | null
+  /** 더 넣을 낱말 (비서에게 가는 받아쓰기 = 근무 중 세션 이름·팀 이름·역할 → onDutyVoiceWords). 고정 낱말보다 앞 */
+  extraWords?: readonly string[]
 }
 
-/** whisper prompt: 세션 이름·역할·팀·파트 이름 + 고정 낱말을 ", " 로 잇는다. 빈 것·같은 낱말(대소문자 무시)은 뺀다 */
+/** whisper prompt: 세션 이름·역할·팀·파트 이름 + 더 넣을 낱말 + 고정 낱말을 ", " 로 잇는다. 빈 것·같은 낱말(대소문자 무시)은 빼고 400자에서 자른다 */
 export function buildVoicePrompt(context: VoiceContext): string {
   const words: string[] = []
   const seen = new Set<string>()
-  for (const word of [context.sessionName, context.position, context.teamName, context.partName, ...VOICE_FIXED_WORDS]) {
+  for (const word of [context.sessionName, context.position, context.teamName, context.partName, ...(context.extraWords ?? []), ...VOICE_FIXED_WORDS]) {
     const text = word?.replace(/\s+/g, ' ').trim()
     if (!text || seen.has(text.toLowerCase())) continue
     seen.add(text.toLowerCase())
@@ -88,6 +90,11 @@ export function buildVoicePrompt(context: VoiceContext): string {
     prompt = next
   }
   return prompt
+}
+
+/** 근무 중 세션들의 힌트 낱말: 이름 모두 → 팀 이름 → 역할 순 (이름이 가장 자주 불린다). 같은 낱말은 buildVoicePrompt 가 뺀다 */
+export function onDutyVoiceWords(sessions: readonly { name: string | null; position: string | null; teamName: string | null }[]): string[] {
+  return [...sessions.map((s) => s.name), ...sessions.map((s) => s.teamName), ...sessions.map((s) => s.position)].filter((word): word is string => Boolean(word))
 }
 
 /**
