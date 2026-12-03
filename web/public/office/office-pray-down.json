@@ -1,0 +1,448 @@
+{
+ "frames": {
+  "char/pray/doze/0": {
+   "frame": {
+    "x": 2,
+    "y": 2,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  },
+  "char/pray/doze/1": {
+   "frame": {
+    "x": 84,
+    "y": 2,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  },
+  "char/pray/doze/2": {
+   "frame": {
+    "x": 166,
+    "y": 2,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  },
+  "char/pray/idle/0": {
+   "frame": {
+    "x": 248,
+    "y": 2,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  },
+  "char/pray/idle/1": {
+   "frame": {
+    "x": 330,
+    "y": 2,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  },
+  "char/pray/idle/2": {
+   "frame": {
+    "x": 412,
+    "y": 2,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  },
+  "char/pray/idle/3": {
+   "frame": {
+    "x": 494,
+    "y": 2,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  },
+  "char/pray/raise-hand/0": {
+   "frame": {
+    "x": 576,
+    "y": 2,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  },
+  "char/pray/raise-hand/1": {
+   "frame": {
+    "x": 658,
+    "y": 2,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  },
+  "char/pray/raise-hand/2": {
+   "frame": {
+    "x": 740,
+    "y": 2,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  },
+  "char/pray/raise-hand/3": {
+   "frame": {
+    "x": 822,
+    "y": 2,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  },
+  "char/pray/typing/0": {
+   "frame": {
+    "x": 904,
+    "y": 2,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  },
+  "char/pray/typing/1": {
+   "frame": {
+    "x": 2,
+    "y": 136,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  },
+  "char/pray/typing/2": {
+   "frame": {
+    "x": 84,
+    "y": 136,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  },
+  "char/pray/typing/3": {
+   "frame": {
+    "x": 166,
+    "y": 136,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  }
+ },
+ "animations": {
+  "char/pray/typing": [
+   "char/pray/typing/0",
+   "char/pray/typing/1",
+   "char/pray/typing/2",
+   "char/pray/typing/3"
+  ],
+  "char/pray/raise-hand": [
+   "char/pray/raise-hand/0",
+   "char/pray/raise-hand/1",
+   "char/pray/raise-hand/2",
+   "char/pray/raise-hand/3"
+  ],
+  "char/pray/idle": [
+   "char/pray/idle/0",
+   "char/pray/idle/1",
+   "char/pray/idle/2",
+   "char/pray/idle/3"
+  ],
+  "char/pray/doze": [
+   "char/pray/doze/0",
+   "char/pray/doze/1",
+   "char/pray/doze/2"
+  ]
+ },
+ "meta": {
+  "app": "jk-corp tools/sprites/build.py",
+  "image": "office-pray-down.png",
+  "format": "RGBA8888",
+  "size": {
+   "w": 986,
+   "h": 270
+  },
+  "scale": 1,
+  "jkCorp": {
+   "spec": {
+    "tile": 48,
+    "cell": [
+     80,
+     132
+    ],
+    "baseline": 128,
+    "bodyHeight": 108,
+    "anchorX": 40
+   },
+   "characters": [
+    {
+     "id": "pray",
+     "pool": "member",
+     "gender": "female"
+    }
+   ],
+   "animations": {
+    "char/pray/typing": {
+     "fps": 8,
+     "loop": true
+    },
+    "char/pray/raise-hand": {
+     "fps": 6,
+     "loop": true
+    },
+    "char/pray/idle": {
+     "fps": 3,
+     "loop": true
+    },
+    "char/pray/doze": {
+     "fps": 3,
+     "loop": true
+    }
+   },
+   "tiles": {},
+   "props": {},
+   "_note": "비서 전용 인물 pray 의 퇴근 거리 창 얼굴 머리 상자. office-v6-street 의 jkCorp.street.headBox 와 같은 꼴이고 pray 값만 있다 (street_seats.py --sheets office-pray 로 잼)",
+   "street": {
+    "headBox": {
+     "pray": [
+      20,
+      20,
+      62
+     ]
+    }
+   }
+  }
+ }
+}

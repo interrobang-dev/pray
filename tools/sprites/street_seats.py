@@ -11,6 +11,8 @@
 사용:
   python tools/sprites/street_seats.py --recipe tools/sprites/recipes/office-v6-street.json --atlas-dir web/public/office [--write]
 --write 면 레시피 jkCorp.street 의 sideSeatLift·headBox 를 고쳐 쓴다 (아니면 출력만)
+--sheets <접두사> (기본 office-v5): 인물 아틀라스 <접두사>-down·-right 를 읽는다. 비서 전용 판은 --sheets office-pray
+(그 판의 인물만 잰다. --write 는 v6 레시피를 그 인물만의 값으로 덮어쓰므로 기본 판에만 쓴다)
 """
 import argparse
 import json
@@ -40,10 +42,11 @@ def main() -> None:
     parser.add_argument('--recipe', required=True, type=Path)
     parser.add_argument('--atlas-dir', required=True, type=Path)
     parser.add_argument('--write', action='store_true')
+    parser.add_argument('--sheets', default='office-v5', help='인물 아틀라스 접두사 (<접두사>-down·-right)')
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding='utf-8')
-    down, down_alpha = load(args.atlas_dir, 'office-v5-down')
-    right, right_alpha = load(args.atlas_dir, 'office-v5-right')
+    down, down_alpha = load(args.atlas_dir, f'{args.sheets}-down')
+    right, right_alpha = load(args.atlas_dir, f'{args.sheets}-right')
     back_x = right['meta']['jkCorp']['spec']['backX']
     characters = [c['id'] for c in down['meta']['jkCorp']['characters']]
 

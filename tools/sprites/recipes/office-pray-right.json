@@ -1,0 +1,81 @@
+{
+ "name": "office-pray-right",
+ "direction": "right",
+ "palette": 255,
+ "slice": "figure",
+ "description": "비서 전용 인물 pray 옆모습(오른쪽을 봄) x 4상태. office-v5-right 와 같은 셀 88x128, 등 x=18. left 는 좌우 반전. scale 은 18명 정면 대비 옆모습 비율의 중앙값에 맞춤 (설계 문서 v7-pray)",
+ "spec": {
+  "tile": 48,
+  "baseline": 124,
+  "bodyHeight": 108,
+  "cell": [
+   88,
+   128
+  ],
+  "backX": 18,
+  "anchorX": 18
+ },
+ "characters": [
+  {
+   "id": "pray",
+   "pool": "member",
+   "gender": "female",
+   "scale": 0.1562,
+   "rows": [
+    {
+     "state": "typing",
+     "strip": "pray-right-typing.png",
+     "count": 4,
+     "fps": 8
+    },
+    {
+     "state": "raise-hand",
+     "strip": "pray-right-raise-hand.png",
+     "count": 4,
+     "fps": 6
+    },
+    {
+     "state": "idle",
+     "strip": "pray-right-idle.png",
+     "count": 4,
+     "fps": 4
+    },
+    {
+     "state": "doze",
+     "strip": "pray-right-doze.png",
+     "count": 4,
+     "fps": 3
+    }
+   ]
+  }
+ ],
+ "jkCorp": {
+  "_note": "비서 전용 인물 pray 의 자리 메타. office-v5-props 의 jkCorp.lounge.sideOffsetY·office-v6-street 의 jkCorp.street.sideSeatLift 와 같은 꼴(같은 키 경로)이고 pray 값만 있다 (lounge_seats.py·street_seats.py --sheets office-pray 로 잼). sideSeatLift 는 잰 값(typing -3·raise-hand -9·idle -5·doze -4 — 엉덩이 잣대 구간에 의자 아래로 늘어진 코트 자락이 잡힘)을 거리 의자 그림 범위 lifts.range -3..6 에 맞춰 -3 으로 둔 것",
+  "lounge": {
+   "sideOffsetY": {
+    "idle": {
+     "pray": -5
+    },
+    "doze": {
+     "pray": -4
+    }
+   }
+  },
+  "street": {
+   "sideSeatLift": {
+    "typing": {
+     "pray": -3
+    },
+    "raise-hand": {
+     "pray": -3
+    },
+    "idle": {
+     "pray": -3
+    },
+    "doze": {
+     "pray": -3
+    }
+   }
+  }
+ }
+}

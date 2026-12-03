@@ -1,0 +1,58 @@
+{
+ "name": "office-pray-down-recolor",
+ "method": 2,
+ "tolerance": 36,
+ "fill": {
+  "grow": 1.5,
+  "growSteps": 3,
+  "majority": 2,
+  "holes": 16
+ },
+ "description": "office-pray-down (비서 전용 인물 pray) 의 머리·윗옷 마스크. 비서는 색을 바꾸지 않지만 목록 머리 칩이 이 JSON 의 기본색을 읽는다. 윗옷은 검은 코트라 외곽선(outlineMax 26 이하) 색이 많아 일부만 잡힌다. 옵션 뜻은 office-v5-down-recolor.json 의 description 그대로",
+ "characters": {
+  "pray": {
+   "hair": {
+    "sample": [
+     [
+      30,
+      24,
+      50,
+      30
+     ],
+     [
+      16,
+      64,
+      26,
+      80
+     ]
+    ],
+    "y": [
+     12,
+     104
+    ]
+   },
+   "top": {
+    "sample": [
+     [
+      26,
+      76,
+      56,
+      82
+     ]
+    ],
+    "y": [
+     56,
+     104
+    ]
+   },
+   "skin": [
+    [
+     34,
+     48,
+     48,
+     52
+    ]
+   ]
+  }
+ }
+}

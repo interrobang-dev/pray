@@ -1,0 +1,491 @@
+{
+ "frames": {
+  "char/pray/right/doze/0": {
+   "frame": {
+    "x": 2,
+    "y": 2,
+    "w": 88,
+    "h": 128
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 88,
+    "h": 128
+   },
+   "sourceSize": {
+    "w": 88,
+    "h": 128
+   },
+   "anchor": {
+    "x": 0.20454545454545456,
+    "y": 0.96875
+   }
+  },
+  "char/pray/right/doze/1": {
+   "frame": {
+    "x": 92,
+    "y": 2,
+    "w": 88,
+    "h": 128
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 88,
+    "h": 128
+   },
+   "sourceSize": {
+    "w": 88,
+    "h": 128
+   },
+   "anchor": {
+    "x": 0.20454545454545456,
+    "y": 0.96875
+   }
+  },
+  "char/pray/right/doze/2": {
+   "frame": {
+    "x": 182,
+    "y": 2,
+    "w": 88,
+    "h": 128
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 88,
+    "h": 128
+   },
+   "sourceSize": {
+    "w": 88,
+    "h": 128
+   },
+   "anchor": {
+    "x": 0.20454545454545456,
+    "y": 0.96875
+   }
+  },
+  "char/pray/right/doze/3": {
+   "frame": {
+    "x": 272,
+    "y": 2,
+    "w": 88,
+    "h": 128
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 88,
+    "h": 128
+   },
+   "sourceSize": {
+    "w": 88,
+    "h": 128
+   },
+   "anchor": {
+    "x": 0.20454545454545456,
+    "y": 0.96875
+   }
+  },
+  "char/pray/right/idle/0": {
+   "frame": {
+    "x": 362,
+    "y": 2,
+    "w": 88,
+    "h": 128
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 88,
+    "h": 128
+   },
+   "sourceSize": {
+    "w": 88,
+    "h": 128
+   },
+   "anchor": {
+    "x": 0.20454545454545456,
+    "y": 0.96875
+   }
+  },
+  "char/pray/right/idle/1": {
+   "frame": {
+    "x": 452,
+    "y": 2,
+    "w": 88,
+    "h": 128
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 88,
+    "h": 128
+   },
+   "sourceSize": {
+    "w": 88,
+    "h": 128
+   },
+   "anchor": {
+    "x": 0.20454545454545456,
+    "y": 0.96875
+   }
+  },
+  "char/pray/right/idle/2": {
+   "frame": {
+    "x": 542,
+    "y": 2,
+    "w": 88,
+    "h": 128
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 88,
+    "h": 128
+   },
+   "sourceSize": {
+    "w": 88,
+    "h": 128
+   },
+   "anchor": {
+    "x": 0.20454545454545456,
+    "y": 0.96875
+   }
+  },
+  "char/pray/right/idle/3": {
+   "frame": {
+    "x": 632,
+    "y": 2,
+    "w": 88,
+    "h": 128
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 88,
+    "h": 128
+   },
+   "sourceSize": {
+    "w": 88,
+    "h": 128
+   },
+   "anchor": {
+    "x": 0.20454545454545456,
+    "y": 0.96875
+   }
+  },
+  "char/pray/right/raise-hand/0": {
+   "frame": {
+    "x": 722,
+    "y": 2,
+    "w": 88,
+    "h": 128
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 88,
+    "h": 128
+   },
+   "sourceSize": {
+    "w": 88,
+    "h": 128
+   },
+   "anchor": {
+    "x": 0.20454545454545456,
+    "y": 0.96875
+   }
+  },
+  "char/pray/right/raise-hand/1": {
+   "frame": {
+    "x": 812,
+    "y": 2,
+    "w": 88,
+    "h": 128
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 88,
+    "h": 128
+   },
+   "sourceSize": {
+    "w": 88,
+    "h": 128
+   },
+   "anchor": {
+    "x": 0.20454545454545456,
+    "y": 0.96875
+   }
+  },
+  "char/pray/right/raise-hand/2": {
+   "frame": {
+    "x": 902,
+    "y": 2,
+    "w": 88,
+    "h": 128
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 88,
+    "h": 128
+   },
+   "sourceSize": {
+    "w": 88,
+    "h": 128
+   },
+   "anchor": {
+    "x": 0.20454545454545456,
+    "y": 0.96875
+   }
+  },
+  "char/pray/right/raise-hand/3": {
+   "frame": {
+    "x": 2,
+    "y": 132,
+    "w": 88,
+    "h": 128
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 88,
+    "h": 128
+   },
+   "sourceSize": {
+    "w": 88,
+    "h": 128
+   },
+   "anchor": {
+    "x": 0.20454545454545456,
+    "y": 0.96875
+   }
+  },
+  "char/pray/right/typing/0": {
+   "frame": {
+    "x": 92,
+    "y": 132,
+    "w": 88,
+    "h": 128
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 88,
+    "h": 128
+   },
+   "sourceSize": {
+    "w": 88,
+    "h": 128
+   },
+   "anchor": {
+    "x": 0.20454545454545456,
+    "y": 0.96875
+   }
+  },
+  "char/pray/right/typing/1": {
+   "frame": {
+    "x": 182,
+    "y": 132,
+    "w": 88,
+    "h": 128
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 88,
+    "h": 128
+   },
+   "sourceSize": {
+    "w": 88,
+    "h": 128
+   },
+   "anchor": {
+    "x": 0.20454545454545456,
+    "y": 0.96875
+   }
+  },
+  "char/pray/right/typing/2": {
+   "frame": {
+    "x": 272,
+    "y": 132,
+    "w": 88,
+    "h": 128
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 88,
+    "h": 128
+   },
+   "sourceSize": {
+    "w": 88,
+    "h": 128
+   },
+   "anchor": {
+    "x": 0.20454545454545456,
+    "y": 0.96875
+   }
+  },
+  "char/pray/right/typing/3": {
+   "frame": {
+    "x": 362,
+    "y": 132,
+    "w": 88,
+    "h": 128
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 88,
+    "h": 128
+   },
+   "sourceSize": {
+    "w": 88,
+    "h": 128
+   },
+   "anchor": {
+    "x": 0.20454545454545456,
+    "y": 0.96875
+   }
+  }
+ },
+ "animations": {
+  "char/pray/right/typing": [
+   "char/pray/right/typing/0",
+   "char/pray/right/typing/1",
+   "char/pray/right/typing/2",
+   "char/pray/right/typing/3"
+  ],
+  "char/pray/right/raise-hand": [
+   "char/pray/right/raise-hand/0",
+   "char/pray/right/raise-hand/1",
+   "char/pray/right/raise-hand/2",
+   "char/pray/right/raise-hand/3"
+  ],
+  "char/pray/right/idle": [
+   "char/pray/right/idle/0",
+   "char/pray/right/idle/1",
+   "char/pray/right/idle/2",
+   "char/pray/right/idle/3"
+  ],
+  "char/pray/right/doze": [
+   "char/pray/right/doze/0",
+   "char/pray/right/doze/1",
+   "char/pray/right/doze/2",
+   "char/pray/right/doze/3"
+  ]
+ },
+ "meta": {
+  "app": "jk-corp tools/sprites/build.py",
+  "image": "office-pray-right.png",
+  "format": "RGBA8888",
+  "size": {
+   "w": 992,
+   "h": 262
+  },
+  "scale": 1,
+  "jkCorp": {
+   "spec": {
+    "tile": 48,
+    "baseline": 124,
+    "bodyHeight": 108,
+    "cell": [
+     88,
+     128
+    ],
+    "backX": 18,
+    "anchorX": 18
+   },
+   "characters": [
+    {
+     "id": "pray",
+     "pool": "member",
+     "gender": "female"
+    }
+   ],
+   "animations": {
+    "char/pray/right/typing": {
+     "fps": 8,
+     "loop": true
+    },
+    "char/pray/right/raise-hand": {
+     "fps": 6,
+     "loop": true
+    },
+    "char/pray/right/idle": {
+     "fps": 4,
+     "loop": true
+    },
+    "char/pray/right/doze": {
+     "fps": 3,
+     "loop": true
+    }
+   },
+   "tiles": {},
+   "props": {},
+   "_note": "비서 전용 인물 pray 의 자리 메타. office-v5-props 의 jkCorp.lounge.sideOffsetY·office-v6-street 의 jkCorp.street.sideSeatLift 와 같은 꼴(같은 키 경로)이고 pray 값만 있다 (lounge_seats.py·street_seats.py --sheets office-pray 로 잼). sideSeatLift 는 잰 값(typing -3·raise-hand -9·idle -5·doze -4 — 엉덩이 잣대 구간에 의자 아래로 늘어진 코트 자락이 잡힘)을 거리 의자 그림 범위 lifts.range -3..6 에 맞춰 -3 으로 둔 것",
+   "lounge": {
+    "sideOffsetY": {
+     "idle": {
+      "pray": -5
+     },
+     "doze": {
+      "pray": -4
+     }
+    }
+   },
+   "street": {
+    "sideSeatLift": {
+     "typing": {
+      "pray": -3
+     },
+     "raise-hand": {
+      "pray": -3
+     },
+     "idle": {
+      "pray": -3
+     },
+     "doze": {
+      "pray": -3
+     }
+    }
+   }
+  }
+ }
+}

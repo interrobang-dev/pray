@@ -12,6 +12,8 @@
 사용:
   python tools/sprites/lounge_seats.py --recipe tools/sprites/recipes/office-v5-props.json --atlas-dir web/public/office [--write] [--preview <폴더>]
 --write 면 레시피 jkCorp.lounge.sideOffsetY 를 고쳐 쓴다 (아니면 출력만). 그다음 build.py 로 아틀라스 JSON 을 다시 만든다
+--sheets <접두사> (기본 office-v5): 인물 아틀라스 <접두사>-down·-up·-right 를 읽는다. 비서 전용 판은 --sheets office-pray
+(그 판의 인물만 재고 미리보기에 앉힌다. --write 는 v5-props 레시피에 그 인물만의 값으로 덮어쓰므로 기본 판에만 쓴다)
 """
 import argparse
 import json
@@ -115,9 +117,10 @@ def main() -> None:
     parser.add_argument('--preview', type=Path)
     parser.add_argument('--scale', type=int, default=2)
     parser.add_argument('--frames', default='0', help='미리보기 칸 번호들 (쉼표)')
+    parser.add_argument('--sheets', default='office-v5', help='인물 아틀라스 접두사 (<접두사>-down·-up·-right)')
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding='utf-8')
-    atlases = {name: load(args.atlas_dir, f'office-v5-{name}') for name in ('down', 'up', 'right')}
+    atlases = {name: load(args.atlas_dir, f'{args.sheets}-{name}') for name in ('down', 'up', 'right')}
     right, right_pixels = atlases['right']
     characters = [c['id'] for c in atlases['down'][0]['meta']['jkCorp']['characters']]
     offsets = side_offsets(right, right_pixels, characters)

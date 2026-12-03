@@ -1,0 +1,10 @@
+{
+ "atlas": "office-pray-down",
+ "mask": "office-pray-down-recolor.png",
+ "characters": {
+  "pray": {
+   "hair": "#fdeba1",
+   "top": "#262623"
+  }
+ }
+}

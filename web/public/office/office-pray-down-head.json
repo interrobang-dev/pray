@@ -1,0 +1,1 @@
+{"app":"pray tools/sprites/heads.mts","image":"office-pray-down-head.png","mask":"office-pray-down-head-recolor.png","characters":[{"id":"pray","pool":"member","gender":"female"}],"frames":{"pray":{"x":0,"y":0,"w":46,"h":46}},"bases":{"pray":{"hair":"#fdeba1","top":"#262623"}}}
