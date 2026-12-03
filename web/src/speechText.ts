@@ -51,8 +51,8 @@ export function speakableText(markdown: string): string {
 /** 한 번에 읽을 조각 최대 글자 수 (Chrome speechSynthesis 는 긴 글을 중간에 멈추기도 한다) */
 export const SPEECH_CHUNK_CHARS = 180
 
-/** 문장 끝·줄바꿈에서 나누고 max 를 넘지 않게 모은다. 한 문장이 길면 쉼표·공백에서 자른다 */
-export function speechChunks(text: string, max = SPEECH_CHUNK_CHARS): string[] {
+/** 문장 끝·줄바꿈에서 나눈 문장들. 한 문장이 max 보다 길면 쉼표·공백에서 자른다 (모으지 않는다) */
+export function speechSentences(text: string, max: number): string[] {
   const sentences = text
     .split(/\n+|(?<=[.!?。…])\s+/)
     .map((sentence) => sentence.trim())
@@ -69,6 +69,12 @@ export function speechChunks(text: string, max = SPEECH_CHUNK_CHARS): string[] {
     }
     if (rest) pieces.push(rest)
   }
+  return pieces
+}
+
+/** 문장 끝·줄바꿈에서 나누고 max 를 넘지 않게 모은다. 한 문장이 길면 쉼표·공백에서 자른다 */
+export function speechChunks(text: string, max = SPEECH_CHUNK_CHARS): string[] {
+  const pieces = speechSentences(text, max)
   const chunks: string[] = []
   for (const piece of pieces) {
     const last = chunks.length - 1
@@ -76,6 +82,17 @@ export function speechChunks(text: string, max = SPEECH_CHUNK_CHARS): string[] {
     else chunks.push(piece)
   }
   return chunks
+}
+
+/** PC 목소리 한 요청 글 상한 (모델이 한국어를 한 번에 120자까지 넣는다. 서버 상한은 300자) */
+export const PC_SPEECH_CHUNK_CHARS = 120
+
+/**
+ * PC 목소리로 읽을 조각: 문장 하나씩 (첫 소리가 빨리 나게 — 앞 조각을 읽는 동안 다음 조각을 만든다).
+ * 글자·숫자가 없는 조각은 뺀다
+ */
+export function pcSpeechChunks(text: string): string[] {
+  return speechSentences(text, PC_SPEECH_CHUNK_CHARS).filter((piece) => /[\p{L}\p{N}]/u.test(piece))
 }
 
 /** 고를 수 있는 음성 (SpeechSynthesisVoice 의 쓰는 칸만) */

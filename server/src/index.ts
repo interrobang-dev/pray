@@ -124,6 +124,9 @@ import { dataDir } from '@pray/host/dataDir'
 import { readConfig } from './config.js'
 import { buildVoicePrompt, cleanTranscript, MAX_VOICE_BYTES, onDutyVoiceWords, MAX_VOICE_SECONDS, wavPcmBytes, type VoiceContext } from './voice.js'
 import { makeWhisperServer, VoiceError } from './whisperServer.js'
+import { parseTtsRequest, TTS_MODEL_BYTES, TTS_VOICES } from './tts.js'
+import { TtsModel, ttsModelDir } from './ttsModel.js'
+import { makeTtsServer, TtsError } from './ttsServer.js'
 import { AuthStore, TOKEN_TTL_SECONDS, parseCookie, sessionCookie } from './auth.js'
 import { isAllowedHost, isFunnelRequest, isSameOriginRequest, isServeHost, isServeOrigin } from './requestGuard.js'
 import {
@@ -1665,9 +1668,50 @@ function isVoiceAvailable(): boolean {
   return config.voice !== null && existsSync(config.voice.whisperServer) && existsSync(config.voice.model)
 }
 
+/** PC 목소리(Supertonic 3) 모델 폴더·워커 (voice-pc.md). 받아쓰기 config 와 따로 — 모델을 받으면 쓸 수 있다 */
+const ttsModel = new TtsModel(ttsModelDir(dataDir()))
+const tts = makeTtsServer(ttsModel.dir)
+
 app.get('/api/voice', (_req, res) => {
   res.set('Cache-Control', 'no-store')
-  res.json({ isAvailable: isVoiceAvailable() })
+  res.json({ isAvailable: isVoiceAvailable(), tts: { ...ttsModel.status(), voices: TTS_VOICES, size: TTS_MODEL_BYTES } })
+})
+
+/** PC 목소리 모델 받기 시작 (Voice 탭 [Download]). 진행은 GET /api/voice 의 tts. 이미 받는 중·다 있으면 그대로 */
+app.post('/api/voice/tts/download', (_req, res) => {
+  ttsModel.start()
+  res.json(ttsModel.status())
+})
+
+/**
+ * PC 목소리로 읽기: `{ text(300자까지), voice(F1~M5), speed(0.5~1.5) }` → audio/wav (22.05kHz mono 16bit).
+ * 워커는 첫 요청 때 띄우고 10분 쉬면 끈다. 요청은 한 번에 하나씩 — 차례가 오기 전에 화면이 끊었으면(읽기 멈춤) 만들지 않는다
+ */
+app.post('/api/voice/tts', async (req, res) => {
+  const request = parseTtsRequest(req.body)
+  if ('error' in request) {
+    res.status(400).json({ message: request.error })
+    return
+  }
+  if (!ttsModel.isReady()) {
+    res.status(404).json({ message: "PC voice isn't downloaded" })
+    return
+  }
+  let isClosed = false
+  res.on('close', () => {
+    isClosed = true
+  })
+  try {
+    const startedAt = Date.now()
+    const wav = await tts.synthesize(request, () => isClosed)
+    if (wav === null) return
+    console.log(`PC 목소리 ${[...request.text].length}자 → ${((wav.length - 44) / 44100).toFixed(1)}초, ${Date.now() - startedAt}ms`)
+    res.set('Cache-Control', 'no-store')
+    res.type('audio/wav').send(wav)
+  } catch (error) {
+    if (!(error instanceof TtsError)) console.error(`PC 목소리 실패: ${error}`)
+    res.status(502).json({ message: error instanceof TtsError ? error.message : "Couldn't make the PC voice" })
+  }
 })
 
 /** 받아쓰기 힌트에 넣을 그 세션의 이름·역할·팀·파트. 모르면(목록에 없음·hq 를 못 읽음) 빈 칸 */

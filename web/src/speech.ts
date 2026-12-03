@@ -1,8 +1,10 @@
+import { speakPc } from './pcSpeech'
 import { speechRateValue, speechSettings } from './speechSettings'
 import { onDeviceKoreanVoices, pickSpeechVoice, speechChunks } from './speechText'
 
 /**
- * 비서 답 읽기(TTS). 기기 내장 음성만 쓴다 — 규칙 → .claude/rules/voice.md "앱 전체 Live"
+ * 비서 답 읽기(TTS). 엔진 둘 (설정 창 Voice 탭): PC 목소리(pcSpeech.ts, 이 PC 서버가 만든 소리 → .claude/rules/voice-pc.md) 또는
+ * 기기 내장 음성 — 규칙 → .claude/rules/voice.md "앱 전체 Live". 기기 음성 경로:
  * - app: 안드로이드 앱 0.2.8+ 의 네이티브 TextToSpeech (`PrayApp.ttsSpeak`, 'pray-tts' 이벤트). 앱이 기기 내장 한국어 음성만 고른다
  * - browser: `speechSynthesis` 의 한국어이고 `localService === true` 인 음성 (클라우드 음성은 글을 밖으로 보낸다)
  * 고른 음성·속도는 읽을 때마다 speechSettings() 에서 읽는다 (설정 창 Voice 탭)
@@ -137,13 +139,27 @@ function speakApp(text: string, onEnd: (result: SpeechResult) => void): SpeechJo
   }
 }
 
-/** 글(이미 speakableText 로 다듬은 것)을 읽는다. 읽을 경로가 없으면 바로 실패로 끝난다 */
-export function speak(text: string, onEnd: (result: SpeechResult) => void): SpeechJob {
+/** 기기 음성으로 읽는다. 읽을 경로가 없으면 바로 실패로 끝난다 */
+function speakDevice(text: string, onEnd: (result: SpeechResult) => void): SpeechJob {
   const kind = speechKind()
   if (kind === 'app') return speakApp(text, onEnd)
   if (kind === 'browser') return speakBrowser(text, onEnd)
   queueMicrotask(() => onEnd({ ok: false, reason: "This browser can't read aloud" }))
   return { stop: () => undefined }
+}
+
+/**
+ * 글(이미 speakableText 로 다듬은 것)을 고른 엔진으로 읽는다. PC 목소리가 실패하면 남은 글을 기기 음성으로 읽고
+ * onNote("Read with device voice · <이유>") 를 부른다
+ */
+export function speak(text: string, onEnd: (result: SpeechResult) => void, onNote?: (note: string) => void): SpeechJob {
+  const settings = speechSettings()
+  if (settings.engine !== 'pc') return speakDevice(text, onEnd)
+  return speakPc(
+    text,
+    { voice: settings.pcVoice, speed: settings.pcSpeed, fallback: speakDevice, onFallback: (reason) => onNote?.(`Read with device voice · ${reason}`) },
+    onEnd,
+  )
 }
 
 /** 설정 창에 보일 음성 목록. names = 고를 수 있는 기기 내장 한국어 음성 이름, auto = Auto 가 지금 고를 음성 */

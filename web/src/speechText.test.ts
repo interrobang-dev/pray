@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { onDeviceKoreanVoices, pickSpeechVoice, speakableText, speechChunks } from './speechText'
+import { onDeviceKoreanVoices, pcSpeechChunks, pickSpeechVoice, speakableText, speechChunks } from './speechText'
 
 describe('speakableText', () => {
   it('강조·제목·목록·인용 기호를 뗀다', () => {
@@ -34,6 +34,19 @@ describe('speakableText', () => {
   it('읽을 것이 없으면 빈 글', () => {
     expect(speakableText('```\ncode\n```')).toBe('')
     expect(speakableText('')).toBe('')
+  })
+})
+
+describe('pcSpeechChunks', () => {
+  it('문장 하나씩 (모으지 않는다), 글자 없는 조각은 뺀다', () => {
+    expect(pcSpeechChunks('네. 확인했습니다!\n커밋 24개 — 끝\n...')).toEqual(['네.', '확인했습니다!', '커밋 24개 — 끝'])
+  })
+  it('120자 넘는 문장은 공백에서 자른다', () => {
+    const long = `${'가나다라 '.repeat(40).trim()}.`
+    const chunks = pcSpeechChunks(long)
+    expect(chunks.length).toBeGreaterThan(1)
+    for (const chunk of chunks) expect(chunk.length).toBeLessThanOrEqual(120)
+    expect(chunks.join(' ')).toBe(long)
   })
 })
 

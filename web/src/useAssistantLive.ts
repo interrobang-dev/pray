@@ -2,6 +2,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { withCaption, type CaptionLine } from './callStage'
 import { parseLiveShow, parseShowEnd, showEndText, type LiveShow } from './liveShow'
 import { assistantStateOf, lastReplyOf, LIVE_OFF, liveReducer, liveTargetOf, serverClockOffset, WAKE_TIMEOUT_MS, type AssistantState } from './assistantLive'
+import { primePcAudio } from './pcSpeech'
 import { submitInput } from './sessionInput'
 import { speak, type SpeechJob } from './speech'
 import { speakableText } from './speechText'
@@ -89,6 +90,8 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
       turnOff()
       return
     }
+    // PC 목소리를 틀 AudioContext 는 누른 순간에 연다 (안드로이드 WebView 는 사용자 동작 없이 소리를 시작하지 못한다)
+    primePcAudio()
     setDetail(null)
     dispatch({ type: 'start', now: Date.now() })
     try {
@@ -162,11 +165,15 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
   useEffect(() => {
     if (readingText === null) return
     addCaption('assistant', readingText)
-    const job = speak(readingText, (result) => {
-      speechRef.current = null
-      if (!result.ok) setDetail({ kind: 'note', text: `Not read aloud · ${result.reason}` })
-      dispatch({ type: 'readEnd' })
-    })
+    const job = speak(
+      readingText,
+      (result) => {
+        speechRef.current = null
+        if (!result.ok) setDetail({ kind: 'note', text: `Not read aloud · ${result.reason}` })
+        dispatch({ type: 'readEnd' })
+      },
+      (note) => setDetail({ kind: 'note', text: note }),
+    )
     speechRef.current = job
     return () => {
       job.stop()

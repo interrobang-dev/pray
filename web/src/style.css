@@ -2794,6 +2794,21 @@ li.group.drop-after::after {
   font-size: calc(12px * var(--font-scale));
   color: var(--error);
 }
+/* 설정 창 Voice 탭: PC 목소리 받기 (Engine 아래) */
+.pc-voice-download {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pc-voice-download-row {
+  align-items: center;
+  gap: 10px;
+}
+.pc-voice-progress {
+  width: 100%;
+  height: 6px;
+  accent-color: var(--accent);
+}
 /* 설정 창 탭 (App · Chat) */
 /* 탭 줄 아래 선은 없다 — 지금 탭만 강조색 밑줄 */
 .appearance-tabs {

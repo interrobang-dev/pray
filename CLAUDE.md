@@ -41,6 +41,7 @@
 | `assistant.md` | 비서 세션(Pray 가 만든 전용 웹 세션, `~/.claude/pray/assistant/`): hq.json `assistant`·띄우기·늘 띄우기·비서 MCP 도구(`assistant_*`)와 토큰·보내기 확인 2단계(`ConfirmGate`)·비서 지침·고정 인물 `pray`·Hand over |
 | `live-call.md` | 앱 전체 Live 통화 카드(`LiveCall.tsx`, 얼굴·단계·파형·자막·음소거·따라가기·끊기)와 비서 지시 연출: 따라가는 화면 SSE `/api/assistant/live-follow`·보내기 전 연출 시간만큼 미루기(`liveShow.ts`)·그 세션 열기·입력칸에 치는 모습(`LiveTyping.tsx`) |
 | `voice.md` | 음성 입력(눌러서 말하기·Live 계속 듣고 자동 보내기): config `voice`·`/api/voice`·받아쓰기 힌트·whisper-server 수명(`whisperServer.ts`)·입력 상자 마이크·Live 버튼·Live 말 감지(VAD)·부분 자막·카운트다운·녹음 두 경로(브라우저·안드로이드 앱 브리지 계약 `PrayApp.voice*`) |
+| `voice-pc.md` | PC 목소리(Supertonic 3, onnxruntime-node): 모델 받기(`ttsModel.ts`, `~/.claude/pray/tts/`)·워커 수명(`ttsServer.ts`·`ttsWorker.ts`)·`/api/voice/tts*`·화면 읽기와 기기 음성으로 넘어가기(`pcSpeech.ts`)·안드로이드 AudioContext |
 
 저절로 읽히는 경로는 각 파일 머리의 `paths:` 를 본다.
 

@@ -1,5 +1,5 @@
 // 트레이 앱 설치 파일(NSIS)을 만든다: npm run package
-// 1) 호스트·서버·MCP·검색 worker 를 esbuild 로 묶어 release/resources/pray/ 에 (node-pty 만 밖에 두고 prebuild 를 같이 복사)
+// 1) 호스트·서버·MCP·검색 worker·PC 목소리 워커를 esbuild 로 묶어 release/resources/pray/ 에 (네이티브 node-pty·onnxruntime-node 는 밖에 두고 win32-x64 바이너리를 같이 복사)
 // 2) 트레이 main 을 electron-updater 까지 묶어 release/app/main.js 에 (package.json 은 의존성 없이 — npm workspaces 의 node_modules 를 모으지 않게)
 // 3) electron-builder 로 release/dist/Pray-Setup-<버전>.exe. GitHub Releases 에 올리는 것은 .github/workflows/release.yml 이 gh 로 한다
 // 웹 빌드(web/dist)는 먼저 npm run build 로 만들어 둔다.
@@ -33,6 +33,7 @@ await bundle({
     host: join(root, 'host', 'src', 'index.ts'),
     server: join(root, 'server', 'src', 'index.ts'),
     workspaceSearchWorker: join(root, 'server', 'src', 'workspaceSearchWorker.ts'),
+    ttsWorker: join(root, 'server', 'src', 'ttsWorker.ts'),
     mcp: join(root, 'mcp', 'src', 'index.ts'),
   },
   outdir: prayDir,
@@ -41,7 +42,7 @@ await bundle({
   platform: 'node',
   format: 'esm',
   target: 'node22',
-  external: ['node-pty'],
+  external: ['node-pty', 'onnxruntime-node'],
   banner: { js: requireBanner },
   logLevel: 'warning',
 })
@@ -52,6 +53,20 @@ const ptyTarget = join(prayDir, 'node_modules', 'node-pty')
 cpSync(join(ptySource, 'package.json'), join(ptyTarget, 'package.json'))
 cpSync(join(ptySource, 'lib'), join(ptyTarget, 'lib'), { recursive: true })
 cpSync(join(ptySource, 'prebuilds', 'win32-x64'), join(ptyTarget, 'prebuilds', 'win32-x64'), { recursive: true })
+
+// onnxruntime-node (PC 목소리 워커만 쓴다): JS 와 win32-x64 바이너리만. 바이너리를 ../bin/napi-v6/<플랫폼>/<arch> 에서 찾아 묶지 못한다.
+// DirectML.dll·dxcompiler.dll 은 CPU 만 쓰므로 뺀다 (없는 채로 워커가 도는 것을 확인했다)
+const ortSource = join(root, 'node_modules', 'onnxruntime-node')
+const ortTarget = join(prayDir, 'node_modules', 'onnxruntime-node')
+cpSync(join(ortSource, 'package.json'), join(ortTarget, 'package.json'))
+cpSync(join(ortSource, 'dist'), join(ortTarget, 'dist'), { recursive: true })
+for (const file of ['onnxruntime_binding.node', 'onnxruntime.dll']) {
+  cpSync(join(ortSource, 'bin', 'napi-v6', 'win32', 'x64', file), join(ortTarget, 'bin', 'napi-v6', 'win32', 'x64', file))
+}
+const ortCommonSource = join(root, 'node_modules', 'onnxruntime-common')
+const ortCommonTarget = join(prayDir, 'node_modules', 'onnxruntime-common')
+cpSync(join(ortCommonSource, 'package.json'), join(ortCommonTarget, 'package.json'))
+cpSync(join(ortCommonSource, 'dist'), join(ortCommonTarget, 'dist'), { recursive: true })
 
 await bundle({
   entryPoints: [join(root, 'desktop', 'src', 'main.ts')],
@@ -87,6 +102,8 @@ await buildApp({
       // electron-builder 는 extraResources 안의 node_modules 를 기본으로 뺀다 — node-pty 는 따로, 들어갈 자리를 to 로 준다
       { from: prayDir, to: 'pray', filter: ['*.mjs'] },
       { from: ptyTarget, to: 'pray/node_modules/node-pty' },
+      { from: ortTarget, to: 'pray/node_modules/onnxruntime-node' },
+      { from: ortCommonTarget, to: 'pray/node_modules/onnxruntime-common' },
       { from: join(root, 'web', 'dist'), to: 'web' },
       { from: join(root, 'mod'), to: 'mod', filter: ['**/*', '!tests/**', '!.claude-plugin/types/**'] },
     ],
