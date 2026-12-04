@@ -40,7 +40,7 @@ const LEAD_TITLE: Record<LeadKind, string> = { lead: '팀장', 'part-lead': '파
 const HANDOFF_HEAD = /^아래는 이전 (팀장|파트장|비서)\(/
 
 /** 비서 인계에만 붙는 말: 확인 2단계는 서버 메모리라 새 비서에게 넘어가지 않는다 */
-const ASSISTANT_HANDOFF_NOTE = ' 요약 속에서 사람의 확인을 기다리던 보내기는 이어지지 않는다 — 사람이 다시 원하면 assistant_prepare_send 부터 다시 하라.'
+const ASSISTANT_HANDOFF_NOTE = ' 요약 속에서 사람의 확인을 기다리던 보내기·팀 만들기는 이어지지 않는다 — 사람이 다시 원하면 assistant_prepare_send·assistant_prepare_create_team 부터 다시 하라.'
 
 /** Claude Code 요약의 꼬리: 같은 세션이 이어 가라는 지시라 새 지시자에게는 맞지 않는다 */
 const SUMMARY_TAIL = '\nContinue the conversation from where it left off'

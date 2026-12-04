@@ -1,8 +1,9 @@
-import { attendanceOf, type Group, type Office, type Part, type Session, type Team } from './types'
+import { attendanceOf, type Group, type Office, type Part, type Session, type Team } from './types.js'
 
 /**
  * 사무실 배치 (순수 함수, 모든 값은 타일). 그리기(Office.tsx)와 새 그룹·팀 자리 찾기(App.tsx)가 같이 쓴다.
- * 섬·그룹 크기는 여기서만 정해지므로 빈 자리도 여기서 찾는다 (서버는 화면이 준 좌표를 저장만 한다)
+ * 섬·그룹 크기는 여기서만 정해지므로 빈 자리도 여기서 찾는다 (서버는 화면이 준 좌표를 저장하고, 비서 팀 만들기만 spotForNewTeam 을 직접 불러 쓴다 —
+ * 그래서 import 는 서버 NodeNext 검사를 지나게 .js 를 붙인다)
  */
 
 /**

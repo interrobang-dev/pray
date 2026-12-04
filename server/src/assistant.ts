@@ -1,8 +1,12 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { win32 } from 'node:path'
+import { normalizeCwd } from '@pray/host/team'
 import type { DailyTask, DailyTodo, DailyTokens } from './dailyReport.js'
 import type { DayCommits } from './dayCommits.js'
+import { folderNameError, normalizeFolderPath, parentFolderOf } from './folderPicker.js'
 import type { ChatMessage } from './messages.js'
 import type { Session } from './types.js'
+import type { Vcs } from './vcs.js'
 
 /**
  * 비서 세션의 서버 규칙 (순수. 저장은 @pray/host/hq 의 readAssistant·setAssistant, 라우트·띄우기는 index.ts).
@@ -30,32 +34,46 @@ export function isAssistantToken(given: unknown, expected: string | null): boole
   return a.length === b.length && timingSafeEqual(a, b)
 }
 
-/** 다른 세션에 영향을 주는 일 하나 (지금 보내기 또는 예약). 사람이 확인하기 전까지 서버 메모리에만 있다 */
-export interface PendingSend {
-  id: string
+/** 다른 세션에 영향을 주는 일 하나 (지금 보내기 또는 예약) */
+export interface SendAction {
+  kind: 'send'
   targetId: string
   text: string
   /** 예약 시각 UTC ISO. null 이면 지금 보낸다 */
   at: string | null
+}
+
+/** 팀 만들기 하나 (폴더 만들기·git init 포함). 실행 직전에 폴더·그룹·팀을 다시 본다 */
+export interface CreateTeamAction {
+  kind: 'create-team'
+  plan: TeamPlan
+}
+
+export type AssistantAction = SendAction | CreateTeamAction
+
+/** 사람이 확인하기 전까지 서버 메모리에만 있는 일 */
+export type PendingConfirm = AssistantAction & {
+  id: string
   preparedAt: number
   /** prepare 때까지 센 사람 입력 수 */
   promptCountAtPrepare: number
 }
 
-export type ConfirmRejection = 'unknown' | 'expired' | 'no-reply' | 'stale'
+export type ConfirmRejection = 'unknown' | 'expired' | 'no-reply' | 'stale' | 'wrong-tool'
 
 /**
- * 확인 2단계. 지침만 믿지 않고 서버가 막는다:
+ * 확인 2단계. 지침만 믿지 않고 서버가 막는다 (보내기·팀 만들기가 같은 게이트를 쓴다):
  * prepare 가 확인 ID 를 주고, confirm 은 prepare 뒤 비서 세션에 사람의 새 입력(UserPromptSubmit 훅)이 정확히 하나 온 뒤에만 통과한다.
  * - 아직 사람 입력이 없음(no-reply): 비서가 묻지 않고 바로 confirm 한 것. pending 은 남겨 둔다 (사람이 답한 뒤 다시 부르면 된다)
  * - 사람 입력이 둘 이상(stale): 확인 대신 다른 말을 했고 그 뒤에 또 말했다. 버린다 — 다시 prepare 하고 다시 물어야 한다
  * - 시간 초과(expired)·모르는 ID(unknown): 버린다
+ * - 다른 일의 confirm 도구로 부름(wrong-tool): 남겨 둔다 (보내기 ID 로 팀 만들기를 하거나 그 반대가 되지 않게)
  * 사람 입력이 "네" 인지는 서버가 알 수 없다 (받아쓰기 글이라 낱말로 가리면 틀린다) — 그 하나의 답을 해석하는 것은 비서다.
- * 한 번에 하나만 둔다 (새 prepare 가 앞 것을 바꾼다). 서버 메모리라 서버를 재시작하면 사라진다
+ * 한 번에 하나만 둔다 (새 prepare 가 종류와 상관없이 앞 것을 바꾼다). 서버 메모리라 서버를 재시작하면 사라진다
  */
 export class ConfirmGate {
   private promptCount = 0
-  private pending: PendingSend | null = null
+  private pending: PendingConfirm | null = null
 
   /** 비서 세션의 UserPromptSubmit. `<` 로 시작하는 글(백그라운드 작업 알림 등 Claude Code 가 넣는 것)은 사람 입력으로 세지 않는다 */
   notePrompt(prompt: unknown): void {
@@ -63,19 +81,24 @@ export class ConfirmGate {
     this.promptCount += 1
   }
 
-  prepare(input: { id: string; targetId: string; text: string; at: string | null }, now: number): PendingSend {
+  prepare(input: AssistantAction & { id: string }, now: number): PendingConfirm {
     this.pending = { ...input, preparedAt: now, promptCountAtPrepare: this.promptCount }
     return this.pending
   }
 
-  current(now: number): PendingSend | null {
+  current(now: number): PendingConfirm | null {
     if (this.pending && now - this.pending.preparedAt > CONFIRM_TTL_MS) this.pending = null
     return this.pending
   }
 
-  confirm(id: string, now: number): { send: PendingSend } | { rejection: ConfirmRejection } {
+  confirm<K extends AssistantAction['kind']>(
+    kind: K,
+    id: string,
+    now: number,
+  ): { confirmed: Extract<PendingConfirm, { kind: K }> } | { rejection: ConfirmRejection } {
     const pending = this.pending
     if (!pending || pending.id !== id) return { rejection: 'unknown' }
+    if (pending.kind !== kind) return { rejection: 'wrong-tool' }
     if (now - pending.preparedAt > CONFIRM_TTL_MS) {
       this.pending = null
       return { rejection: 'expired' }
@@ -84,7 +107,7 @@ export class ConfirmGate {
     if (replies === 0) return { rejection: 'no-reply' }
     this.pending = null
     if (replies > 1) return { rejection: 'stale' }
-    return { send: pending }
+    return { confirmed: pending as Extract<PendingConfirm, { kind: K }> }
   }
 
   /** 비서 세션이 바뀌면 (새로 만듦) 세던 것을 버린다 */
@@ -96,11 +119,121 @@ export class ConfirmGate {
 
 /** confirm 거절 문구 — 비서 claude 가 읽는다 (화면 글자가 아니다) */
 export const CONFIRM_REJECTION_MESSAGES: Record<ConfirmRejection, string> = {
-  unknown: '확인 ID 가 없거나 이미 쓰였다. assistant_prepare_send 부터 다시 하고 사람에게 다시 물어라.',
-  expired: '확인 ID 의 시간(5분)이 지났다. assistant_prepare_send 부터 다시 하고 사람에게 다시 물어라.',
+  unknown: '확인 ID 가 없거나 이미 쓰였다. 준비 도구(assistant_prepare_send·assistant_prepare_create_team)부터 다시 하고 사람에게 다시 물어라.',
+  expired: '확인 ID 의 시간(5분)이 지났다. 준비 도구(assistant_prepare_send·assistant_prepare_create_team)부터 다시 하고 사람에게 다시 물어라.',
   'no-reply':
-    '아직 사람이 답하지 않았다. 보낼 내용을 사람에게 소리 내어 읽어 주고 "보낼까요?" 라고 물은 뒤, 사람이 답하면 그때 다시 불러라. 묻지 않고 보내는 것은 서버가 막는다.',
-  stale: '확인을 물은 뒤 사람이 두 번 이상 말해서 이 확인은 버렸다. 보낼 일이 아직 맞으면 assistant_prepare_send 부터 다시 하고 다시 물어라.',
+    '아직 사람이 답하지 않았다. 할 일(readBack)을 사람에게 소리 내어 읽어 주고 "할까요?" 라고 물은 뒤, 사람이 답하면 그때 다시 불러라. 묻지 않고 하는 것은 서버가 막는다.',
+  stale: '확인을 물은 뒤 사람이 두 번 이상 말해서 이 확인은 버렸다. 할 일이 아직 맞으면 준비 도구부터 다시 하고 다시 물어라.',
+  'wrong-tool': '이 확인 ID 는 다른 일의 것이다. 보내기면 assistant_confirm_send, 팀 만들기면 assistant_confirm_create_team 으로 불러라 (확인은 그대로 남아 있다).',
+}
+
+/** 비서 팀 만들기에서 폴더를 주지 않았을 때의 부모 폴더. 이 PC 사용자의 프로젝트는 모두 C:\workspace 아래에 있다 (pray 도 C:\workspace\pray) */
+export const DEFAULT_TEAM_PARENT = 'C:\\workspace'
+
+/** 팀 이름 상한 (목록·사무실 라벨에 들어가는 이름이라 짧게) */
+export const MAX_TEAM_NAME = 100
+
+/** 비서가 만들 팀. folder 는 normalizeFolderPath 를 지난 Windows 절대 경로 */
+export interface TeamPlan {
+  name: string
+  folder: string
+  groupId: string
+  groupName: string
+  gitInit: boolean
+  /** 팀을 만든 뒤 팀장(리드)도 띄울지 (기본 true) */
+  startLead: boolean
+}
+
+export type Problem = { status: 400 | 404 | 409; message: string }
+
+/** 같은 그룹·같은 폴더 팀 검사 (prepare 와 confirm 이 같이 쓴다). 문구는 비서 claude 가 읽는다 */
+export function teamPlanProblem(plan: TeamPlan, office: { groups: { id: string }[]; teams: { name: string; cwd: string }[] }): Problem | null {
+  if (!office.groups.some((group) => group.id === plan.groupId)) return { status: 404, message: `${plan.groupName} 그룹이 이제 없다. 준비부터 다시 해라` }
+  const same = office.teams.find((team) => normalizeCwd(team.cwd) === normalizeCwd(plan.folder))
+  if (same) return { status: 409, message: `이 폴더(${plan.folder})의 팀이 이미 있다: ${same.name}. 같은 폴더 팀은 만들지 않는다` }
+  return null
+}
+
+/**
+ * 비서의 팀 만들기 입력 → 만들 팀 (순수). 폴더를 빼면 DEFAULT_TEAM_PARENT\<이름> (그때 이름은 폴더 이름 규칙 folderNameError 를 지나야 한다),
+ * 그룹을 빼면 첫 그룹, 그룹 이름은 앞뒤 공백·대소문자를 무시하고 찾는다 (못 찾으면 있는 그룹 이름을 알려 준다). gitInit·startLead 기본 true
+ */
+export function teamPlanOf(
+  input: { name?: unknown; folder?: unknown; group?: unknown; gitInit?: unknown; startLead?: unknown },
+  office: { groups: { id: string; name: string }[]; teams: { name: string; cwd: string }[] },
+): { plan: TeamPlan } | { problem: Problem } {
+  const bad = (message: string): { problem: Problem } => ({ problem: { status: 400, message } })
+  const name = typeof input.name === 'string' ? input.name.trim() : ''
+  if (name === '' || name.length > MAX_TEAM_NAME) return bad(`팀 이름은 1~${MAX_TEAM_NAME}자`)
+  if (input.gitInit !== undefined && input.gitInit !== null && typeof input.gitInit !== 'boolean') return bad('gitInit 은 true·false')
+  if (input.startLead !== undefined && input.startLead !== null && typeof input.startLead !== 'boolean') return bad('startLead 는 true·false')
+  let folder: string | null
+  if (input.folder === undefined || input.folder === null || (typeof input.folder === 'string' && input.folder.trim() === '')) {
+    const nameError = folderNameError(name)
+    if (nameError) return bad(`팀 이름을 폴더 이름으로 쓸 수 없다 (${nameError}). 폴더 경로를 따로 줘라`)
+    folder = win32.join(DEFAULT_TEAM_PARENT, name)
+  } else {
+    folder = normalizeFolderPath(typeof input.folder === 'string' ? input.folder.trim() : input.folder)
+    if (!folder) return bad('폴더는 C:\\workspace\\이름 같은 드라이브 절대 경로여야 한다')
+  }
+  if (office.groups.length === 0) return { problem: { status: 404, message: '그룹이 하나도 없다. 사람이 화면에서 그룹을 먼저 만들어야 한다' } }
+  let group = office.groups[0]
+  if (input.group !== undefined && input.group !== null && !(typeof input.group === 'string' && input.group.trim() === '')) {
+    const wanted = typeof input.group === 'string' ? input.group.trim().toLowerCase() : ''
+    const found = office.groups.find((g) => g.name.trim().toLowerCase() === wanted)
+    if (!found) return { problem: { status: 404, message: `그룹을 찾지 못했다: ${String(input.group)}. 있는 그룹: ${office.groups.map((g) => g.name).join(', ')}` } }
+    group = found
+  }
+  const plan: TeamPlan = { name, folder, groupId: group.id, groupName: group.name, gitInit: input.gitInit !== false, startLead: input.startLead !== false }
+  const problem = teamPlanProblem(plan, office)
+  return problem ? { problem } : { plan }
+}
+
+export type FolderState = 'missing' | 'not-folder' | 'folder'
+
+/** 실행 직전에 디스크에서 본 것: 폴더·위 폴더 상태, 폴더(없으면 위 폴더)가 든 저장소 (detectVcs — 위로 올라가며 찾는다) */
+export interface TeamFolderFacts {
+  state: FolderState
+  parentState: FolderState
+  vcs: Vcs | null
+}
+
+/** 할 일: 폴더를 만들지, git init 을 할지·건너뛸지 */
+export interface TeamSteps {
+  createFolder: boolean
+  git: 'init' | 'skip-repo' | 'off'
+  vcs: Vcs | null
+}
+
+/**
+ * 폴더 상태 → 할 일 (순수). 없는 폴더는 위 폴더 안에 하나만 만든다 (재귀 아님, 이름 규칙은 /api/fs/mkdir 와 같은 folderNameError).
+ * 이미 있는 폴더는 비었든 아니든 그대로 쓴다. 이미 git·SVN 저장소 안이면 git init 은 건너뛴다 (/api/team 은 409 지만 비서는 건너뛰고 알린다)
+ */
+export function teamStepsOf(plan: TeamPlan, facts: TeamFolderFacts): TeamSteps | { problem: Problem } {
+  if (facts.state === 'not-folder') return { problem: { status: 409, message: `${plan.folder} 는 폴더가 아니라 파일이다` } }
+  let createFolder = false
+  if (facts.state === 'missing') {
+    const parent = parentFolderOf(plan.folder)
+    if (parent === '') return { problem: { status: 404, message: `드라이브가 없다: ${plan.folder}` } }
+    const nameError = folderNameError(win32.basename(plan.folder))
+    if (nameError) return { problem: { status: 400, message: `폴더 이름을 쓸 수 없다 (${nameError})` } }
+    if (facts.parentState !== 'folder') return { problem: { status: 404, message: `위 폴더가 없다: ${parent}. 폴더는 한 단계만 만든다` } }
+    createFolder = true
+  }
+  const git = !plan.gitInit ? 'off' : facts.vcs ? 'skip-repo' : 'init'
+  return { createFolder, git, vcs: facts.vcs }
+}
+
+/** 사람에게 읽어 줄 할 일 (소리로 읽힌다) */
+export function teamReadBackOf(plan: TeamPlan, steps: TeamSteps): string {
+  const where = steps.createFolder ? `${plan.folder} 폴더를 새로 만들고` : `이미 있는 ${plan.folder} 폴더로`
+  const git =
+    steps.git === 'init'
+      ? ' git init 한 뒤'
+      : steps.git === 'skip-repo'
+        ? ` (이미 ${steps.vcs?.kind === 'svn' ? 'SVN' : 'git'} 저장소 안이라 git init 은 건너뛰고)`
+        : ' (git init 은 하지 않고)'
+  return `${where}${git} ${plan.groupName} 그룹에 ${plan.name} 팀을 만들${plan.startLead ? '고 팀장도 띄울' : ''}게요.`
 }
 
 const STATUS_WORDS: Record<string, string> = {

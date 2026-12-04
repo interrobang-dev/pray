@@ -12,36 +12,40 @@ import {
   parseReadCount,
   recentConversationOf,
   spokenNameOf,
+  teamPlanOf,
+  teamReadBackOf,
+  teamStepsOf,
+  type TeamPlan,
 } from './assistant.js'
 import { assistantExtraArgs, assistantSystemPrompt } from './assistantPrompt.js'
 import { modelSettingOf, withModelSetting } from './memberModel.js'
 import type { ChatMessage } from './messages.js'
 import type { Session } from './types.js'
 
-const SEND = { id: 'c1', targetId: 't1', text: '테스트 돌려 줘', at: null }
+const SEND = { kind: 'send' as const, id: 'c1', targetId: 't1', text: '테스트 돌려 줘', at: null }
 
 describe('ConfirmGate', () => {
   it('prepare 직후(사람 입력 없음) confirm 은 거절하고 확인은 남긴다', () => {
     const gate = new ConfirmGate()
     gate.prepare(SEND, 0)
-    expect(gate.confirm('c1', 10)).toEqual({ rejection: 'no-reply' })
+    expect(gate.confirm('send', 'c1', 10)).toEqual({ rejection: 'no-reply' })
     gate.notePrompt('네 보내 주세요')
-    expect(gate.confirm('c1', 20)).toMatchObject({ send: { targetId: 't1', text: '테스트 돌려 줘' } })
+    expect(gate.confirm('send', 'c1', 20)).toMatchObject({ confirmed: { targetId: 't1', text: '테스트 돌려 줘' } })
   })
 
   it('한 번만 통과한다', () => {
     const gate = new ConfirmGate()
     gate.prepare(SEND, 0)
     gate.notePrompt('네')
-    expect(gate.confirm('c1', 1)).toHaveProperty('send')
-    expect(gate.confirm('c1', 2)).toEqual({ rejection: 'unknown' })
+    expect(gate.confirm('send', 'c1', 1)).toHaveProperty('confirmed')
+    expect(gate.confirm('send', 'c1', 2)).toEqual({ rejection: 'unknown' })
   })
 
   it('prepare 전의 입력은 세지 않는다', () => {
     const gate = new ConfirmGate()
     gate.notePrompt('리드한테 테스트 돌리라고 해')
     gate.prepare(SEND, 0)
-    expect(gate.confirm('c1', 1)).toEqual({ rejection: 'no-reply' })
+    expect(gate.confirm('send', 'c1', 1)).toEqual({ rejection: 'no-reply' })
   })
 
   it('확인 뒤 사람이 두 번 이상 말했으면 버린다 (확인 대신 다른 말을 한 경우)', () => {
@@ -49,16 +53,16 @@ describe('ConfirmGate', () => {
     gate.prepare(SEND, 0)
     gate.notePrompt('아 잠깐 상태부터 보여 줘')
     gate.notePrompt('응 이제 보내')
-    expect(gate.confirm('c1', 1)).toEqual({ rejection: 'stale' })
-    expect(gate.confirm('c1', 2)).toEqual({ rejection: 'unknown' })
+    expect(gate.confirm('send', 'c1', 1)).toEqual({ rejection: 'stale' })
+    expect(gate.confirm('send', 'c1', 2)).toEqual({ rejection: 'unknown' })
   })
 
   it('5분이 지나면 expired, 다른 ID 는 unknown', () => {
     const gate = new ConfirmGate()
     gate.prepare(SEND, 0)
     gate.notePrompt('네')
-    expect(gate.confirm('other', 1)).toEqual({ rejection: 'unknown' })
-    expect(gate.confirm('c1', CONFIRM_TTL_MS + 1)).toEqual({ rejection: 'expired' })
+    expect(gate.confirm('send', 'other', 1)).toEqual({ rejection: 'unknown' })
+    expect(gate.confirm('send', 'c1', CONFIRM_TTL_MS + 1)).toEqual({ rejection: 'expired' })
   })
 
   it('새 prepare 는 앞 확인을 바꾸고, < 로 시작하는 알림 글은 사람 입력으로 세지 않는다', () => {
@@ -66,10 +70,10 @@ describe('ConfirmGate', () => {
     gate.prepare(SEND, 0)
     gate.prepare({ ...SEND, id: 'c2' }, 1)
     gate.notePrompt('<task-notification>…</task-notification>')
-    expect(gate.confirm('c2', 2)).toEqual({ rejection: 'no-reply' })
+    expect(gate.confirm('send', 'c2', 2)).toEqual({ rejection: 'no-reply' })
     gate.notePrompt('네')
-    expect(gate.confirm('c1', 3)).toEqual({ rejection: 'unknown' })
-    expect(gate.confirm('c2', 3)).toHaveProperty('send')
+    expect(gate.confirm('send', 'c1', 3)).toEqual({ rejection: 'unknown' })
+    expect(gate.confirm('send', 'c2', 3)).toHaveProperty('confirmed')
   })
 
   it('reset 은 센 것과 확인을 버린다', () => {
@@ -77,7 +81,117 @@ describe('ConfirmGate', () => {
     gate.prepare(SEND, 0)
     gate.notePrompt('네')
     gate.reset()
-    expect(gate.confirm('c1', 1)).toEqual({ rejection: 'unknown' })
+    expect(gate.confirm('send', 'c1', 1)).toEqual({ rejection: 'unknown' })
+  })
+})
+
+describe('ConfirmGate 팀 만들기', () => {
+  const PLAN: TeamPlan = { name: 'snack-pop', folder: 'C:\\workspace\\snack-pop', groupId: 'g1', groupName: 'Project', gitInit: true, startLead: true }
+
+  it('보내기와 같은 규칙: 사람 답 한 번 뒤에만 통과하고 한 번에 하나', () => {
+    const gate = new ConfirmGate()
+    gate.prepare({ kind: 'create-team', id: 't1', plan: PLAN }, 0)
+    expect(gate.confirm('create-team', 't1', 1)).toEqual({ rejection: 'no-reply' })
+    gate.notePrompt('응 만들어')
+    expect(gate.confirm('create-team', 't1', 2)).toEqual({ confirmed: expect.objectContaining({ kind: 'create-team', plan: PLAN }) })
+    expect(gate.confirm('create-team', 't1', 3)).toEqual({ rejection: 'unknown' })
+  })
+
+  it('다른 일의 confirm 으로 부르면 wrong-tool 이고 확인은 남는다', () => {
+    const gate = new ConfirmGate()
+    gate.prepare({ kind: 'create-team', id: 't1', plan: PLAN }, 0)
+    gate.notePrompt('네')
+    expect(gate.confirm('send', 't1', 1)).toEqual({ rejection: 'wrong-tool' })
+    expect(gate.confirm('create-team', 't1', 2)).toHaveProperty('confirmed')
+  })
+
+  it('팀 만들기 prepare 는 기다리던 보내기를 바꾼다', () => {
+    const gate = new ConfirmGate()
+    gate.prepare(SEND, 0)
+    gate.prepare({ kind: 'create-team', id: 't1', plan: PLAN }, 1)
+    gate.notePrompt('네')
+    expect(gate.confirm('send', 'c1', 2)).toEqual({ rejection: 'unknown' })
+    expect(gate.confirm('create-team', 't1', 2)).toHaveProperty('confirmed')
+  })
+})
+
+describe('teamPlanOf', () => {
+  const office = {
+    groups: [
+      { id: 'g0', name: 'Main' },
+      { id: 'g1', name: 'Project' },
+    ],
+    teams: [{ name: 'Pray', cwd: 'C:\\workspace\\pray' }],
+  }
+
+  it('폴더를 빼면 C:\\workspace\\<이름>, 그룹을 빼면 첫 그룹, gitInit 기본 true', () => {
+    expect(teamPlanOf({ name: ' snack-pop ' }, office)).toEqual({
+      plan: { name: 'snack-pop', folder: 'C:\\workspace\\snack-pop', groupId: 'g0', groupName: 'Main', gitInit: true, startLead: true },
+    })
+  })
+
+  it('그룹 이름은 대소문자·공백을 무시하고, 폴더는 정규화한다', () => {
+    expect(teamPlanOf({ name: 'x', group: ' project ', folder: 'd:/work/x/', gitInit: false }, office)).toEqual({
+      plan: { name: 'x', folder: 'D:\\work\\x', groupId: 'g1', groupName: 'Project', gitInit: false, startLead: true },
+    })
+  })
+
+  it('못 찾은 그룹은 있는 그룹 이름을 알려 준다', () => {
+    const result = teamPlanOf({ name: 'x', group: 'Projekt' }, office)
+    expect(result).toMatchObject({ problem: { status: 404 } })
+    expect('problem' in result && result.problem.message).toContain('Main, Project')
+  })
+
+  it('그룹이 없으면 404', () => {
+    expect(teamPlanOf({ name: 'x' }, { groups: [], teams: [] })).toMatchObject({ problem: { status: 404 } })
+  })
+
+  it('같은 폴더 팀은 거절 (대소문자·슬래시 무시)', () => {
+    expect(teamPlanOf({ name: 'p2', folder: 'c:/Workspace/PRAY' }, office)).toMatchObject({ problem: { status: 409 } })
+    expect(teamPlanOf({ name: 'pray' }, office)).toMatchObject({ problem: { status: 409 } })
+  })
+
+  it('이름·폴더·gitInit 꼴', () => {
+    expect(teamPlanOf({ name: '  ' }, office)).toMatchObject({ problem: { status: 400 } })
+    expect(teamPlanOf({ name: 'a'.repeat(101) }, office)).toMatchObject({ problem: { status: 400 } })
+    // 폴더를 빼면 이름이 폴더 이름 규칙을 지나야 한다
+    expect(teamPlanOf({ name: 'a/b' }, office)).toMatchObject({ problem: { status: 400 } })
+    expect(teamPlanOf({ name: 'con' }, office)).toMatchObject({ problem: { status: 400 } })
+    expect(teamPlanOf({ name: 'a/b', folder: 'D:\\ab' }, office)).toHaveProperty('plan')
+    expect(teamPlanOf({ name: 'x', folder: '\\\\server\\share' }, office)).toMatchObject({ problem: { status: 400 } })
+    expect(teamPlanOf({ name: 'x', folder: 'relative' }, office)).toMatchObject({ problem: { status: 400 } })
+    expect(teamPlanOf({ name: 'x', gitInit: 'yes' }, office)).toMatchObject({ problem: { status: 400 } })
+    expect(teamPlanOf({ name: 'x', startLead: 'no' }, office)).toMatchObject({ problem: { status: 400 } })
+  })
+
+  it('startLead 는 기본 true, false 면 팀장을 띄우지 않는다', () => {
+    expect(teamPlanOf({ name: 'x', startLead: false }, office)).toMatchObject({ plan: { startLead: false } })
+    expect(teamPlanOf({ name: 'x', startLead: null }, office)).toMatchObject({ plan: { startLead: true } })
+  })
+})
+
+describe('teamStepsOf·teamReadBackOf', () => {
+  const plan: TeamPlan = { name: 'snack-pop', folder: 'C:\\workspace\\snack-pop', groupId: 'g1', groupName: 'Project', gitInit: true, startLead: true }
+  const repo = { kind: 'git' as const, root: 'C:\\workspace' }
+
+  it('없는 폴더는 만들고 git init', () => {
+    const steps = teamStepsOf(plan, { state: 'missing', parentState: 'folder', vcs: null })
+    expect(steps).toEqual({ createFolder: true, git: 'init', vcs: null })
+    expect(teamReadBackOf(plan, steps as never)).toBe('C:\\workspace\\snack-pop 폴더를 새로 만들고 git init 한 뒤 Project 그룹에 snack-pop 팀을 만들고 팀장도 띄울게요.')
+    expect(teamReadBackOf({ ...plan, startLead: false }, steps as never)).toMatch(/snack-pop 팀을 만들게요\.$/)
+  })
+
+  it('있는 폴더는 그대로 쓰고, 이미 저장소 안이면 git init 을 건너뛴다', () => {
+    const steps = teamStepsOf(plan, { state: 'folder', parentState: 'folder', vcs: repo })
+    expect(steps).toEqual({ createFolder: false, git: 'skip-repo', vcs: repo })
+    expect(teamReadBackOf(plan, steps as never)).toContain('이미 git 저장소 안이라 git init 은 건너뛰고')
+    expect(teamStepsOf({ ...plan, gitInit: false }, { state: 'folder', parentState: 'folder', vcs: null })).toEqual({ createFolder: false, git: 'off', vcs: null })
+  })
+
+  it('위 폴더가 없으면 만들지 않는다 (재귀 아님), 파일 자리는 거절', () => {
+    expect(teamStepsOf(plan, { state: 'missing', parentState: 'missing', vcs: null })).toMatchObject({ problem: { status: 404 } })
+    expect(teamStepsOf(plan, { state: 'not-folder', parentState: 'folder', vcs: null })).toMatchObject({ problem: { status: 409 } })
+    expect(teamStepsOf({ ...plan, folder: 'C:\\workspace\\nul' }, { state: 'missing', parentState: 'folder', vcs: null })).toMatchObject({ problem: { status: 400 } })
   })
 })
 
@@ -175,6 +289,9 @@ describe('assistantExtraArgs', () => {
     const prompt = assistantSystemPrompt()
     expect(prompt).toContain('assistant_prepare_send')
     expect(prompt).toContain('이 차례에는 assistant_confirm_send 를 부르지 않는다')
+    expect(prompt).toContain('assistant_prepare_create_team')
+    expect(prompt).toContain('다음 말이 승낙일 때만 assistant_confirm_create_team')
+    expect(prompt).toContain('startLead 를 false')
     expect(prompt).toContain('할 수 없는 일')
   })
 })

@@ -52,4 +52,12 @@ export class AssistantApi {
   confirmSend(confirmId: string): Promise<unknown> {
     return this.call(`/sends/${encodeURIComponent(confirmId)}/confirm`, { method: 'POST', body: '{}' })
   }
+
+  prepareCreateTeam(input: { name: string; folder?: string; group?: string; gitInit?: boolean; startLead?: boolean }): Promise<unknown> {
+    return this.call('/teams', { method: 'POST', body: JSON.stringify(input) })
+  }
+
+  confirmCreateTeam(confirmId: string): Promise<unknown> {
+    return this.call(`/teams/${encodeURIComponent(confirmId)}/confirm`, { method: 'POST', body: '{}' })
+  }
 }

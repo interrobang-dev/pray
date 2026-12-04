@@ -42,13 +42,15 @@ describe('sendAtOf', () => {
 })
 
 describe('createAssistantServer', () => {
-  it('비서 도구 여섯 개만 있고 팀장 도구는 없다', async () => {
+  it('비서 도구 여덟 개만 있고 팀장 도구는 없다', async () => {
     const client = await connect(new AssistantApi('http://x', 't'))
     const { tools } = await client.listTools()
     expect(tools.map((t) => t.name).sort()).toEqual([
+      'assistant_confirm_create_team',
       'assistant_confirm_send',
       'assistant_daily',
       'assistant_overview',
+      'assistant_prepare_create_team',
       'assistant_prepare_send',
       'assistant_read_session',
       'assistant_remind',
@@ -71,6 +73,23 @@ describe('createAssistantServer', () => {
     ])
     for (const call of calls) expect((call.init.headers as Record<string, string>)['X-Pray-Assistant-Token']).toBe('secret')
     expect(JSON.parse(calls[2].init.body as string)).toEqual({ sessionId: 's1', text: '테스트 돌려 줘', at: null })
+    await client.close()
+  })
+
+  it('팀 만들기 두 단계의 경로·본문 (빠진 칸은 보내지 않아 서버가 기본값을 정한다)', async () => {
+    const { calls, impl } = fakeFetch(() => ({ status: 200, body: { ok: true } }))
+    const client = await connect(new AssistantApi('http://x', 'secret', impl))
+    await client.callTool({ name: 'assistant_prepare_create_team', arguments: { name: 'snack-pop' } })
+    await client.callTool({ name: 'assistant_prepare_create_team', arguments: { name: 'x', folder: 'D:/x', group: 'project', gitInit: false, startLead: false } })
+    await client.callTool({ name: 'assistant_confirm_create_team', arguments: { confirmId: 'abc' } })
+    expect(calls.map((c) => [c.init.method, c.url])).toEqual([
+      ['POST', 'http://x/api/assistant/tools/teams'],
+      ['POST', 'http://x/api/assistant/tools/teams'],
+      ['POST', 'http://x/api/assistant/tools/teams/abc/confirm'],
+    ])
+    for (const call of calls) expect((call.init.headers as Record<string, string>)['X-Pray-Assistant-Token']).toBe('secret')
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({ name: 'snack-pop' })
+    expect(JSON.parse(calls[1].init.body as string)).toEqual({ name: 'x', folder: 'D:/x', group: 'project', gitInit: false, startLead: false })
     await client.close()
   })
 

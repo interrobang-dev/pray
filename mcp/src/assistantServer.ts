@@ -23,7 +23,7 @@ export function sendAtOf(at: string | undefined, inMinutes: number | undefined, 
   return reminderAtOf(at, inMinutes, now)
 }
 
-/** 비서 도구 6개. 설명은 비서 claude 가 읽는다 (한국어) */
+/** 비서 도구 8개. 설명은 비서 claude 가 읽는다 (한국어) */
 export function createAssistantServer(api: AssistantApi): McpServer {
   const server = new McpServer({ name: 'pray', version: '0.1.0' })
   const run = async (work: () => Promise<unknown>) => {
@@ -114,6 +114,32 @@ export function createAssistantServer(api: AssistantApi): McpServer {
       inputSchema: { confirmId: z.string().describe('assistant_prepare_send 결과의 confirmId') },
     },
     ({ confirmId }) => run(() => api.confirmSend(confirmId)),
+  )
+
+  server.registerTool(
+    'assistant_prepare_create_team',
+    {
+      description:
+        '새 팀을 만들기 위한 1단계 (아직 아무것도 만들지 않는다). 폴더를 빼면 C:\\workspace\\<팀 이름>, 그룹을 빼면 첫 그룹, gitInit 기본 true. 폴더가 없으면 위 폴더 안에 하나만 만들고(위 폴더는 있어야 한다), 이미 있으면 그대로 쓰고, 이미 저장소 안이면 git init 은 건너뛴다. 같은 폴더의 팀이 있거나 그룹을 못 찾으면 거절한다 (그룹 목록을 알려 준다). 결과의 readBack 을 사람에게 그대로 읽어 주고 만들지 물은 뒤 차례를 끝내라. 같은 차례에 assistant_confirm_create_team 을 부르면 서버가 거절한다. startLead 기본 true 면 확인 뒤 팀장(리드)도 띄운다 (readBack 에 들어 있다).',
+      inputSchema: {
+        name: z.string().describe('팀 이름 (1~100자). 폴더를 빼면 폴더 이름으로도 쓴다'),
+        folder: z.string().optional().describe('팀 폴더 절대 경로 (예: D:\\work\\foo). 사람이 말하지 않았으면 뺀다'),
+        group: z.string().optional().describe('넣을 그룹 이름 (대소문자 무시). 사람이 말하지 않았으면 뺀다'),
+        gitInit: z.boolean().optional().describe('git init 할지 (기본 true). 사람이 하지 말라고 했을 때만 false'),
+        startLead: z.boolean().optional().describe('팀을 만든 뒤 팀장도 띄울지 (기본 true). 사람이 팀장은 띄우지 말라고 했을 때만 false'),
+      },
+    },
+    ({ name, folder, group, gitInit, startLead }) => run(() => api.prepareCreateTeam({ name, folder, group, gitInit, startLead })),
+  )
+
+  server.registerTool(
+    'assistant_confirm_create_team',
+    {
+      description:
+        '팀 만들기 2단계: 사람이 readBack 을 듣고 바로 다음 말로 분명히 승낙했을 때만 부른다. 보내기와 같은 규칙으로 서버가 막는다 (prepare 뒤 사람이 정확히 한 번 말했을 때만, 5분 안). 결과: 만든 팀·그룹·폴더, isFolderCreated, git(initialized·skipped-existing-repo·off), lead(started 면 팀장 이름 name·sessionId, failed 면 reason — 팀은 남아 있다, off), note(사람에게 말할 한 줄).',
+      inputSchema: { confirmId: z.string().describe('assistant_prepare_create_team 결과의 confirmId') },
+    },
+    ({ confirmId }) => run(() => api.confirmCreateTeam(confirmId)),
   )
 
   return server

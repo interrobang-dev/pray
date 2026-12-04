@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, mkdirSync } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { freemem, homedir, hostname, totalmem } from 'node:os'
-import { basename, join, relative } from 'node:path'
+import { basename, join, relative, win32 } from 'node:path'
 import compression from 'compression'
 import { ensureHooks, type HookStatus } from './hookInstall.js'
 import express from 'express'
@@ -117,9 +117,18 @@ import {
   recentConversationOf,
   localTimeText,
   spokenNameOf,
+  teamPlanOf,
+  teamPlanProblem,
+  teamReadBackOf,
+  teamStepsOf,
   type DailyReportBody,
+  type TeamFolderFacts,
+  type TeamPlan,
+  type TeamSteps,
 } from './assistant.js'
 import { assistantExtraArgs } from './assistantPrompt.js'
+// 사무실 배치는 화면 규칙 하나를 같이 쓴다 (비서 팀 만들기의 새 팀 자리 = 화면 팀 만들기 창의 자리)
+import { layoutOffice, spotForNewTeam } from '../../web/src/officeLayout.js'
 import { setupFileLog } from '@pray/host/runtime'
 import { dataDir } from '@pray/host/dataDir'
 import { readConfig } from './config.js'
@@ -766,60 +775,64 @@ async function autoCharacterFor(target: { id: string; gender: SessionGender | nu
  * character 가 있으면 그 인물로 (화면이 미리 보인 것 그대로), 없으면 자동 배정 (autoCharacterFor)
  */
 app.post('/api/sessions', async (req, res) => {
-  const { cwd: rawCwd, teamId, partId, prompt, isLead, name, gender, position, carryOverHistory, replacesLead, character: rawCharacter } = req.body as {
-    cwd?: string
-    teamId?: string
-    partId?: string
-    prompt?: string
-    isLead?: boolean
-    name?: unknown
-    /** 이름 추천 API 가 준 성별. 화면은 추천 이름을 그대로 쓸 때만 넘긴다 */
-    gender?: unknown
-    position?: unknown
-    carryOverHistory?: unknown
-    replacesLead?: unknown
-    /** 세션 추가 창의 인물 (parseCharacter 꼴. isAuto 면 Auto 카드로 뽑은 후보). 없거나 틀리면 자동 배정 */
-    character?: unknown
-  }
+  const result = await startWebSession(req.body as StartSessionInput)
+  if ('message' in result) res.status(result.status).json({ message: result.message })
+  else res.json(result)
+})
+
+interface StartSessionInput {
+  cwd?: string
+  teamId?: string
+  partId?: string
+  prompt?: string
+  isLead?: boolean
+  name?: unknown
+  /** 이름 추천 API 가 준 성별. 화면은 추천 이름을 그대로 쓸 때만 넘긴다 */
+  gender?: unknown
+  position?: unknown
+  carryOverHistory?: unknown
+  replacesLead?: unknown
+  /** 세션 추가 창의 인물 (parseCharacter 꼴. isAuto 면 Auto 카드로 뽑은 후보). 없거나 틀리면 자동 배정 */
+  character?: unknown
+}
+
+/**
+ * POST /api/sessions 의 본체 (비서 팀 만들기의 팀장 띄우기도 이것을 쓴다). 거절은 { status, message }(화면용 영어),
+ * 띄우면 { sessionId, isTrustFailed }. 호스트에 spawn 을 보낸 뒤의 office 알림·인계 시작까지 여기서 한다
+ */
+async function startWebSession(input: StartSessionInput): Promise<{ sessionId: string; isTrustFailed: boolean } | { status: number; message: string }> {
+  const { cwd: rawCwd, teamId, partId, prompt, isLead, name, gender, position, carryOverHistory, replacesLead, character: rawCharacter } = input
   if (carryOverHistory !== undefined && typeof carryOverHistory !== 'boolean') {
-    res.status(400).json({ message: 'carryOverHistory must be true or false' })
-    return
+    return { status: 400, message: 'carryOverHistory must be true or false' }
   }
   if (replacesLead !== undefined && typeof replacesLead !== 'boolean') {
-    res.status(400).json({ message: 'replacesLead must be true or false' })
-    return
+    return { status: 400, message: 'replacesLead must be true or false' }
   }
   const team = teamId ? findTeam(teamId) : undefined
   if (teamId && !team) {
-    res.status(404).json({ message: 'Team not found' })
-    return
+    return { status: 404, message: 'Team not found' }
   }
   const part = team ? unitPart(team, partId) : null
   if (part === undefined || (partId && !team)) {
-    res.status(404).json({ message: 'Part not found' })
-    return
+    return { status: 404, message: 'Part not found' }
   }
   const cwd = part?.worktree?.cwd ?? team?.cwd ?? rawCwd
   if (!cwd) {
-    res.status(400).json({ message: 'cwd or teamId required' })
-    return
+    return { status: 400, message: 'cwd or teamId required' }
   }
   const parsedPosition = parsePositionInput(position)
   if (parsedPosition === undefined) {
-    res.status(400).json({ message: POSITION_FORMAT_MESSAGE })
-    return
+    return { status: 400, message: POSITION_FORMAT_MESSAGE }
   }
   if (!host.isReachable) {
-    res.status(503).json({ message: 'Not connected to session host' })
-    return
+    return { status: 503, message: 'Not connected to session host' }
   }
   let extraArgs: string[] | undefined
   // 직전 지시자: 아래에서 leadSessionId 를 새 ID 로 바꾸기 전에 잡아 둔다 (살아 있으면 409 이거나 replacesLead 로 끝낸 뒤라 여기까지 오면 끝난 세션이다)
   let previousLeadId: string | null = null
   if (isLead) {
     if (!team) {
-      res.status(400).json({ message: 'Choose a team for the lead' })
-      return
+      return { status: 400, message: 'Choose a team for the lead' }
     }
     const currentLeadId = part ? part.leadSessionId : team.leadSessionId
     previousLeadId = currentLeadId ?? null
@@ -828,12 +841,10 @@ app.post('/api/sessions', async (req, res) => {
       const { sessions } = await snapshotPayload()
       if (sessions.some((s) => s.id === currentLeadId && s.isAlive)) {
         if (replacesLead !== true) {
-          res.status(409).json({ message: hasLeadMessage })
-          return
+          return { status: 409, message: hasLeadMessage }
         }
         if (!endWebSession(currentLeadId)) {
-          res.status(503).json({ message: 'Not connected to session host' })
-          return
+          return { status: 503, message: 'Not connected to session host' }
         }
         const endStartedAt = Date.now()
         const outcome = await waitForLeadEnd({
@@ -843,18 +854,15 @@ app.post('/api/sessions', async (req, res) => {
         })
         console.log(`지시자 교대 (${currentLeadId.slice(0, 8)} 끝내기): ${outcome}, ${Date.now() - endStartedAt}ms`)
         if (outcome === 'timeout') {
-          res.status(409).json({ message: "Couldn't end the current lead" })
-          return
+          return { status: 409, message: "Couldn't end the current lead" }
         }
         if (outcome === 'superseded') {
-          res.status(409).json({ message: hasLeadMessage })
-          return
+          return { status: 409, message: hasLeadMessage }
         }
       }
       // 기다리는 사이(await) 다른 요청이 지시자를 바꿨으면 거절한다. 여기부터 아래 leadSessionId 바꾸기까지 await 가 없어야 겹치지 않는다
       if (unitLeadId(team.id, part?.id ?? null) !== currentLeadId) {
-        res.status(409).json({ message: hasLeadMessage })
-        return
+        return { status: 409, message: hasLeadMessage }
       }
     }
   }
@@ -885,7 +893,6 @@ app.post('/api/sessions', async (req, res) => {
   // 신뢰 확인 창(기본 "No, exit")에 막혀 세션이 꺼지지 않게 띄우기 전에 폴더를 신뢰로 기록한다. 실패해도 띄우고 화면이 경고한다
   const isTrustFailed = markFolderTrusted(cwd) === false
   const isSpawnSent = host.send({ type: 'spawn', sessionId, cwd, prompt: prompt || undefined, extraArgs })
-  res.json({ sessionId, isTrustFailed })
   if (isLead || part) broadcastOffice()
   if (isSpawnSent && carryOverHistory === true && previousLeadId) {
     // 인계 글이 정해지기 전부터 입력 상자를 막는다. 이름은 먼저 저장된 이름(없으면 ID 앞 8자리)으로, handOverHistory 가 자동 제목까지 본 이름으로 고친다
@@ -893,7 +900,8 @@ app.post('/api/sessions', async (req, res) => {
     void broadcast()
     void handOverHistory(sessionId, previousLeadId, part ? 'part-lead' : 'lead')
   }
-})
+  return { sessionId, isTrustFailed }
+}
 
 /**
  * 새 지시자에게 직전 지시자 jsonl 로 만든 인계 글(leadHandoff.ts)을 첫 메시지로 보낸다. 팀원 첫 지시처럼 spawn 뒤 MEMBER_FIRST_INPUT_DELAY_MS 를
@@ -4420,7 +4428,7 @@ app.post('/api/assistant/tools/sends', async (req, res) => {
   const { sessions } = await snapshotPayload()
   const target = sessions.find((s) => s.id === sessionId)!
   const now = Date.now()
-  const pending = assistantGate.prepare({ id: randomUUID().slice(0, 8), targetId: sessionId, text: text.text, at }, now)
+  const pending = assistantGate.prepare({ kind: 'send', id: randomUUID().slice(0, 8), targetId: sessionId, text: text.text, at }, now)
   // 비서가 새로 만들어진 직후라 아직 센 것이 없으면 지금 비서로 맞춘다
   assistantGateSessionId ??= readAssistant()?.sessionId ?? null
   const targetName = spokenNameOf(target)
@@ -4442,13 +4450,13 @@ app.post('/api/assistant/tools/sends', async (req, res) => {
  * 바로 보내기도 지금 시각의 예약 메시지를 만들고 회차를 한 번 돌린다 (승인 대기·질문·다른 입력 중이면 미루고, 글 → 조용해지면 Enter → UserPromptSubmit 확인. 규칙은 scheduledSend.ts)
  */
 app.post('/api/assistant/tools/sends/:confirmId/confirm', async (req, res) => {
-  const outcome = assistantGate.confirm(req.params.confirmId, Date.now())
+  const outcome = assistantGate.confirm('send', req.params.confirmId, Date.now())
   if ('rejection' in outcome) {
     console.log(`비서 보내기 확인 거절 (${req.params.confirmId}): ${outcome.rejection}`)
     res.status(409).json({ message: CONFIRM_REJECTION_MESSAGES[outcome.rejection], code: outcome.rejection })
     return
   }
-  const { send } = outcome
+  const send = outcome.confirmed
   const problem = await sendTargetProblem(send.targetId, send.at !== null)
   if (problem) {
     res.status(problem.status).json({ message: `확인은 됐지만 보낼 수 없다: ${problem.message}` })
@@ -4493,6 +4501,167 @@ app.post('/api/assistant/tools/sends/:confirmId/confirm', async (req, res) => {
   else if (result.outcome === 'deferred')
     res.json({ ...result, note: '지금은 보낼 수 없어 미뤘다 (승인 대기·질문·다른 입력 중 등). 30초마다 다시 보고, 60분 안에 못 보내면 실패로 사람에게 알린다' })
   else res.json(result)
+})
+
+/** 팀 폴더의 지금 상태 (폴더·위 폴더·저장소). 폴더가 없으면 위 폴더가 든 저장소를 본다 — 그 안에 만들면 그 저장소 안이다 */
+async function teamFolderFactsOf(folder: string): Promise<TeamFolderFacts> {
+  const state = await folderState(folder)
+  const parent = parentFolderOf(folder)
+  const parentState = parent ? await folderState(parent) : 'missing'
+  const vcs = state === 'folder' ? detectVcs(folder) : parentState === 'folder' ? detectVcs(parent) : null
+  return { state, parentState, vcs }
+}
+
+/** 팀 만들기 판정: 입력·그룹·같은 폴더 팀·폴더 상태 (prepare 와 confirm 이 같이 쓴다) */
+async function assistantTeamCheck(plan: TeamPlan): Promise<{ steps: TeamSteps } | { problem: { status: number; message: string } }> {
+  const problem = teamPlanProblem(plan, readOffice())
+  if (problem) return { problem }
+  const steps = teamStepsOf(plan, await teamFolderFactsOf(plan.folder))
+  return 'problem' in steps ? steps : { steps }
+}
+
+/**
+ * 팀 만들기 1단계: 만들 팀(폴더·git init·그룹)을 정하고 사람에게 읽어 줄 글을 준다. 아무것도 만들지 않는다.
+ * 이 PC + 비서 토큰은 위 미들웨어가 본다 (폴더 만들기·git init 은 이 PC 에서만 되는 일)
+ */
+app.post('/api/assistant/tools/teams', async (req, res) => {
+  const body = (req.body ?? {}) as { name?: unknown; folder?: unknown; group?: unknown; gitInit?: unknown; startLead?: unknown }
+  const parsed = teamPlanOf(body, readOffice())
+  if ('problem' in parsed) {
+    res.status(parsed.problem.status).json({ message: parsed.problem.message })
+    return
+  }
+  const checked = await assistantTeamCheck(parsed.plan)
+  if ('problem' in checked) {
+    res.status(checked.problem.status).json({ message: checked.problem.message })
+    return
+  }
+  const now = Date.now()
+  const pending = assistantGate.prepare({ kind: 'create-team', id: randomUUID().slice(0, 8), plan: parsed.plan }, now)
+  assistantGateSessionId ??= readAssistant()?.sessionId ?? null
+  const { steps } = checked
+  res.json({
+    confirmId: pending.id,
+    team: parsed.plan.name,
+    group: parsed.plan.groupName,
+    folder: parsed.plan.folder,
+    willCreateFolder: steps.createFolder,
+    git: steps.git,
+    repoRoot: steps.vcs?.root ?? null,
+    startLead: parsed.plan.startLead,
+    expiresAt: new Date(now + CONFIRM_TTL_MS).toISOString(),
+    readBack: teamReadBackOf(parsed.plan, steps),
+    next: '이 readBack 을 사람에게 읽어 주고 만들지 물은 뒤 차례를 끝내라. 사람이 승낙하면 그 다음 차례에 assistant_confirm_create_team 을 불러라.',
+  })
+})
+
+/** 새 팀 섬 앵커: 화면 팀 만들기 창과 같은 규칙(spotForNewTeam — 그룹 안 왼쪽 위에서 가장 가까운 빈 자리). 그룹이 없으면 null(hq 기본값) */
+async function newTeamSpot(groupId: string): Promise<{ x: number; y: number } | null> {
+  const { sessions } = await snapshotPayload()
+  return spotForNewTeam(layoutOffice(readOfficeWithVcs(), sessions), groupId)
+}
+
+/** 화면이 팀장을 띄울 때 붙이는 역할 (web sessionPosition.ts LEAD_POSITION) */
+const LEAD_POSITION = 'Lead'
+
+type TeamLeadStart = { outcome: 'started'; name: string; sessionId: string; isTrustFailed: boolean } | { outcome: 'failed'; reason: string }
+
+/**
+ * 팀장 띄우기: 화면과 같은 길 — 이름은 이름 추천(member-name)과 같은 pickMemberName(같은 팀에 쓰인 이름 피함), 역할 Lead, 성별 같이,
+ * 인물은 자동 배정, 모델·effort 는 넘기지 않아 사용자 기본값 (화면 세션 추가 창도 넘기지 않는다). 실패는 던지지 않고 이유를 돌려준다
+ */
+async function startTeamLead(teamId: string): Promise<TeamLeadStart> {
+  try {
+    const picked = pickMemberName(await usedMemberNames(teamId))
+    const result = await startWebSession({ teamId, isLead: true, name: picked.name, gender: picked.gender, position: LEAD_POSITION })
+    if ('message' in result) return { outcome: 'failed', reason: `${result.message} (${result.status})` }
+    return { outcome: 'started', name: picked.name, sessionId: result.sessionId, isTrustFailed: result.isTrustFailed }
+  } catch (error) {
+    console.error(`비서 팀장 띄우기 실패 (${teamId}): ${error}`)
+    return { outcome: 'failed', reason: String(error) }
+  }
+}
+
+/** 팀장 결과를 비서가 사람에게 말할 한 줄 (비서 claude 가 읽는다) */
+function teamLeadNote(lead: TeamLeadStart | null): string {
+  if (!lead) return '팀장은 띄우지 않았다 (startLead false). 필요하면 사람이 화면에서 띄운다'
+  if (lead.outcome === 'failed') return `팀은 만들었지만 팀장을 띄우지 못했다: ${lead.reason}. 사람에게 알리고 화면에서 띄우시라고 한다`
+  const trust = lead.isTrustFailed ? ' 폴더 신뢰 기록에 실패해 터미널 탭에서 신뢰를 허용해야 할 수 있다.' : ''
+  return `팀장 ${lead.name} 을(를) 띄웠다 (뜨는 데 몇 초 걸린다).${trust}`
+}
+
+/**
+ * 팀 만들기 2단계: prepare 뒤 사람이 정확히 한 번 말한 뒤에만 (ConfirmGate). 폴더·그룹·팀을 다시 보고
+ * 폴더 만들기(한 단계) → git init(저장소 안이면 건너뜀) → addTeam(자리는 화면과 같은 빈 자리) → startLead 면 팀장 띄우기.
+ * git init 이 실패하면 팀을 만들지 않는다 (/api/team 과 같다). 팀장 띄우기가 실패해도 팀은 남기고 결과 lead 에 이유를 싣는다
+ */
+app.post('/api/assistant/tools/teams/:confirmId/confirm', async (req, res) => {
+  const outcome = assistantGate.confirm('create-team', req.params.confirmId, Date.now())
+  if ('rejection' in outcome) {
+    console.log(`비서 팀 만들기 확인 거절 (${req.params.confirmId}): ${outcome.rejection}`)
+    res.status(409).json({ message: CONFIRM_REJECTION_MESSAGES[outcome.rejection], code: outcome.rejection })
+    return
+  }
+  const { plan } = outcome.confirmed
+  const checked = await assistantTeamCheck(plan)
+  if ('problem' in checked) {
+    res.status(checked.problem.status).json({ message: `확인은 됐지만 만들 수 없다: ${checked.problem.message}` })
+    return
+  }
+  const { steps } = checked
+  let isFolderCreated = false
+  if (steps.createFolder) {
+    try {
+      await createFolder(parentFolderOf(plan.folder), win32.basename(plan.folder))
+      isFolderCreated = true
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      // 그 사이 누가 만들었으면 그대로 쓴다
+      if (code !== 'EEXIST' || (await folderState(plan.folder)) !== 'folder') {
+        res.status(500).json({ message: `폴더를 만들지 못했다 (${code ?? String(error)}): ${plan.folder}` })
+        return
+      }
+    }
+  }
+  const folderNote = isFolderCreated ? '폴더는 만들었지만' : '폴더는 있지만'
+  if (steps.git === 'init') {
+    try {
+      await runGitInit(plan.folder)
+    } catch (error) {
+      if (!(error instanceof GitInitError)) throw error
+      res.status(500).json({ message: `${folderNote} git init 이 실패해 팀은 만들지 않았다: ${error.message}`, isFolderCreated })
+      return
+    }
+    vcsOf.forget(plan.folder)
+  }
+  let team: { id: string; name: string }
+  try {
+    const spot = await newTeamSpot(plan.groupId)
+    team = addTeam({ name: plan.name, cwd: plan.folder, groupId: plan.groupId, ...spot })
+  } catch (error) {
+    if (error instanceof TeamConflictError || error instanceof GroupNotFoundError) {
+      const why = error instanceof TeamConflictError ? '같은 폴더 팀이 그 사이 생겼다' : '그룹이 그 사이 없어졌다'
+      res.status(409).json({ message: `${folderNote}${steps.git === 'init' ? '(git init 함)' : ''} 팀은 만들지 못했다: ${why}`, isFolderCreated })
+      return
+    }
+    throw error
+  }
+  broadcastOffice()
+  const lead = plan.startLead ? await startTeamLead(team.id) : null
+  const leadLog = !lead ? '안 띄움' : lead.outcome === 'started' ? `${lead.name} ${lead.sessionId.slice(0, 8)}` : `실패 ${lead.reason}`
+  console.log(`비서 팀 만들기 → ${team.name} (${plan.folder}, 그룹 ${plan.groupName}, 폴더 ${isFolderCreated ? '만듦' : '있음'}, git ${steps.git}, 팀장 ${leadLog})`)
+  res.json({
+    outcome: 'created',
+    team: team.name,
+    teamId: team.id,
+    group: plan.groupName,
+    folder: plan.folder,
+    isFolderCreated,
+    git: steps.git === 'init' ? 'initialized' : steps.git === 'skip-repo' ? 'skipped-existing-repo' : 'off',
+    repoRoot: steps.git === 'skip-repo' ? (steps.vcs?.root ?? null) : null,
+    lead: lead ?? { outcome: 'off' },
+    note: teamLeadNote(lead),
+  })
 })
 
 /**
