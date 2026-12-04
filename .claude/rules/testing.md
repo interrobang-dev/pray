@@ -19,7 +19,7 @@ npm run shot -- http://127.0.0.1:4710 --out scratchpad/a.png                 # �
 npm run shot -- http://127.0.0.1:4710 --out scratchpad/p.png --phone         # 390x844 mobile·터치·hover:none
 npm run shot -- http://127.0.0.1:4710 --out scratchpad/s.png --s26           # 360x780 배율 3 (갤럭시 S26). --height 400 을 더하면 키보드가 열린 높이
 npm run shot -- <url> --out a.png --eval "document.title"                    # 캡처 직전 JS 결과를 JSON 으로 출력
-npm run shot -- <url> --out a.png --steps steps.json                         # [{type: click|drag|key|eval|wait|shot, ...}]
+npm run shot -- <url> --out a.png --steps steps.json                         # [{type: click|hover|drag|key|eval|wait|shot, ...}]  hover = 마우스만 옮김(툴팁·hover 모양)
 ```
 
 - 포트는 비어 있는 것을 알아서 잡아 여러 팀원이 동시에 써도 겹치지 않는다 (`--port` 로 고정 가능). 캡처 파일은 `Read` 로 열어 본다.

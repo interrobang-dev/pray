@@ -19,8 +19,9 @@ const HELP = `Usage: npm run shot -- <url> --out <png> [options]
   --allow-writes       do not stub non-GET /api requests (default: answered with fake 200 '{}')
   --port <n>           Chrome debugging port (default: a free port)
   --eval "<js>"        run in the page just before the final capture, print the result as JSON
-  --steps <json file>  [{ "type": "click"|"drag"|"key"|"eval"|"wait"|"shot", ... }] run in order after the wait
+  --steps <json file>  [{ "type": "click"|"hover"|"drag"|"key"|"eval"|"wait"|"shot", ... }] run in order after the wait
       click  { "selector": "css" } or { "x": 10, "y": 20 }
+      hover  { "selector": "css" } or { "x": 10, "y": 20 }  moves the mouse only
       drag   { "from": "css" | [x,y] | {x,y}, "to": same }
       key    { "key": "Escape" }  modifiers: "Ctrl+Shift+F"
       eval   { "js": "document.title" }
@@ -280,6 +281,9 @@ async function main() {
       await mouse('mouseMoved', p, { button: 'none', clickCount: 0 })
       await mouse('mousePressed', p)
       await mouse('mouseReleased', p)
+    } else if (s.type === 'hover') {
+      // 마우스만 옮긴다 (누르지 않음) — 툴팁·hover 모양 확인
+      await mouse('mouseMoved', await point(s.selector ? { selector: s.selector } : s), { button: 'none', clickCount: 0 })
     } else if (s.type === 'drag') {
       const a = await point(s.from)
       const b = await point(s.to)

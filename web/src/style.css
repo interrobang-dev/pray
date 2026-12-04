@@ -1633,6 +1633,43 @@ header h1 {
   color: var(--text);
   background: var(--surface-2);
 }
+/* title 툴팁 (Tooltip.tsx). 브라우저 기본 툴팁 대신 하나만 fixed 로 띄운다. 모든 창·제목 띠 위, 눌리지 않는다.
+   상태 표시줄 팝업처럼 --pop-ring 1px — 다크에서 --pop-bg 가 사이드바 카드(--surface-1)와 같은 색이라 */
+.tooltip {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 40;
+  box-sizing: border-box;
+  max-width: 280px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--pop-bg);
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--pop-ring), var(--shadow-pop);
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 400;
+  line-height: 1.4;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.tooltip[hidden] {
+  display: none;
+}
+.tooltip.is-visible {
+  animation: tooltip-in 90ms ease-out;
+}
+@keyframes tooltip-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tooltip.is-visible {
+    animation: none;
+  }
+}
 /* 앱 안 확인·알림·입력 창 (Dialog.tsx). 다른 모달(z-index 10) 위에 뜬다 */
 .dialog-overlay {
   z-index: 20;

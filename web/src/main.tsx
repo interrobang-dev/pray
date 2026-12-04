@@ -7,6 +7,7 @@ import { IsLocalPage } from './ChatPath'
 import { DialogHost } from './Dialog'
 import { Login } from './Login'
 import { hasTitleBar, TitleBar } from './TitleBar'
+import { Tooltip } from './Tooltip'
 import './theme'
 // 터미널 조각(lazyPart.tsx)의 CSS 는 작아서 첫 CSS 에 둔다 — 조각 CSS 를 한 번 못 받으면 Vite 가 다시 받지 않아 터미널이 깨진 채 뜬다
 import '@xterm/xterm/css/xterm.css'
@@ -34,21 +35,23 @@ function Root() {
   const [titleBarActions, setTitleBarActions] = useState<HTMLDivElement | null>(null)
   // 트레이 창의 띠는 서버 답을 기다리는 동안에도 그린다 (창을 끌 수 있게)
   const titleBar = hasTitleBar ? <TitleBar actionsRef={setTitleBarActions} /> : null
-  if (!me) return titleBar
-  if (!me.isAuthenticated)
-    return (
+  let body = null
+  if (me && !me.isAuthenticated) body = <Login canLogin={me.canLogin} onLoggedIn={() => void load()} />
+  else if (me)
+    body = (
       <>
-        {titleBar}
-        <Login canLogin={me.canLogin} onLoggedIn={() => void load()} />
+        <IsLocalPage.Provider value={me.isLocal}>
+          <App isLocal={me.isLocal} titleBarActions={titleBarActions} />
+        </IsLocalPage.Provider>
+        <DialogHost />
       </>
     )
   return (
     <>
       {titleBar}
-      <IsLocalPage.Provider value={me.isLocal}>
-        <App isLocal={me.isLocal} titleBarActions={titleBarActions} />
-      </IsLocalPage.Provider>
-      <DialogHost />
+      {body}
+      {/* title 툴팁 하나 (로그인 화면 포함) */}
+      <Tooltip />
     </>
   )
 }

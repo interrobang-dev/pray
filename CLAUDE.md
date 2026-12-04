@@ -35,7 +35,7 @@
 | `office-art.md` | 목록 아바타·인물 고르기·색 바꾸기, 스프라이트 파이프라인·아틀라스 |
 | `reminders.md` | 알림(Reminders): 정한 시각에 사람에게 울리고 확인·미루기까지 5분마다 다시 울리기 — hq.json `reminders` 저장·`/api/reminders`·30초 울리기·목록 툴바 Reminders 창·트레이 알림(Done·Snooze 버튼)·폰 다시 울리기 |
 | `scheduled-messages.md` | 예약 보내기: 정한 시각에 웹 세션 입력으로 글 한 번 — hq.json `scheduledMessages`·`/api/scheduled-messages`·보낼지 미룰지 판정·보내는 동안 입력 잠금·입력 상자 시계 버튼·Reminders 창 Scheduled 구역·실패 트레이 알림 |
-| `theme.md` | 화면 테마(모드·팔레트·강조색·글자 크기)·설정 창 App 탭·대비 규칙·스크롤바·로고·대화 모양(설정 창 Chat 탭) |
+| `theme.md` | 화면 테마(모드·팔레트·강조색·글자 크기)·설정 창 App 탭·대비 규칙·스크롤바·title 툴팁(`Tooltip.tsx`)·로고·대화 모양(설정 창 Chat 탭) |
 | `daily.md` | 오늘 한 일 API(`GET /api/daily`) — 팀마다 그날 커밋·끝난 task·토큰(jsonl)·끝낸 할 일, 출처별 한계·토큰 기준. 화면(Today 창)은 `toolbar.md` |
 | `android.md` | 안드로이드 앱(`android/`): WebView 로 지금 웹을 띄우는 껍데기·PC 목록·알림 서비스(각 PC 의 `/api/notifications/stream` SSE), 앱 업데이트(GitHub 릴리스 `android`), 빌드(`npm run android`, 이 PC debug 키)·올리기(`npm run android:release`) |
 | `assistant.md` | 비서 세션(Pray 가 만든 전용 웹 세션, `~/.claude/pray/assistant/`): hq.json `assistant`·띄우기·늘 띄우기·비서 MCP 도구(`assistant_*`)와 토큰·보내기 확인 2단계(`ConfirmGate`)·비서 지침·비서 인물 고르기(Amy·Pray, 설정 창 Assistant 탭)·Hand over |
