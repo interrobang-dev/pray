@@ -401,7 +401,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   const [isOfficeHidden, setIsOfficeHidden] = useState(readIsOfficeHidden)
   /** 목록 아바타를 도트 인물 머리로 그릴 아틀라스. 읽기 전·못 읽으면 빈 칩 */
   const [dotHeadArt, setDotHeadArt] = useState<HeadArt | null>(null)
-  /** 비서 전용 판(pray)의 머리 아틀라스. 비서가 목록에 있을 때만 받는다. 읽기 전·못 읽으면 비서는 대체 인물(lead-suit) 머리 */
+  /** 비서 전용 판(pray)의 머리 아틀라스. 본 판과 같이 받아 같이 넣는다. 못 읽으면 비서는 대체 인물(lead-suit) 머리 */
   const [assistantHeadArt, setAssistantHeadArt] = useState<HeadArt | null>(null)
   /** 데스크톱에서 사무실을 숨긴 화면: 패널이 목록 오른쪽 폭을 다 쓰고, 세션을 안 골랐으면 그 자리에 안내 */
   const isOfficeHiddenLayout = !isNarrow && isOfficeHidden
@@ -441,10 +441,19 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   const nextListScrollIdRef = useRef(1)
   const tasksTeam = tasksTeamId ? office.teams.find((t) => t.id === tasksTeamId) : undefined
 
+  // 비서 전용 머리 판(약 3KB)도 본 판과 같이 받아 같이 넣는다 — 목록이 온 뒤 따로 받으면 그동안 대체 인물·빈 칩이 잠깐 보였다
   useEffect(() => {
     let isCurrent = true
-    loadHeadArt().then(
-      (art) => isCurrent && setDotHeadArt(art),
+    const assistantLoad = loadHeadArt(ASSISTANT_ATLAS.down).catch((error: unknown) => {
+      console.warn('비서 전용 인물 판을 읽지 못해 대체 인물로 그린다', error)
+      return null
+    })
+    Promise.all([loadHeadArt(), assistantLoad]).then(
+      ([art, assistantArt]) => {
+        if (!isCurrent) return
+        setDotHeadArt(art)
+        setAssistantHeadArt(assistantArt)
+      },
       (error: unknown) => console.error('목록 아바타용 도트 인물을 읽지 못해 빈 칩으로 둔다', error),
     )
     return () => {
@@ -452,19 +461,6 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
     }
   }, [])
 
-  // 비서 머리 판은 비서가 목록에 생길 때 받는다 (못 읽으면 다음에 비서가 생길 때·새로고침 때 다시)
-  const hasAssistant = snapshot.sessions.some((s) => s.isAssistant)
-  useEffect(() => {
-    if (!hasAssistant || assistantHeadArt) return
-    let isCurrent = true
-    loadHeadArt(ASSISTANT_ATLAS.down).then(
-      (art) => isCurrent && setAssistantHeadArt(art),
-      (error: unknown) => console.warn('비서 전용 인물 판을 읽지 못해 대체 인물로 그린다', error),
-    )
-    return () => {
-      isCurrent = false
-    }
-  }, [hasAssistant, assistantHeadArt])
   /** 목록 아바타·자동 인물이 보는 인물 목록 (기존 + 비서 전용 판을 읽었으면 pray). 머리 판을 읽기 전이면 null */
   const dotCharacters = useMemo(
     () => (dotHeadArt ? withAssistantCharacters(dotHeadArt.sheet.characters, assistantHeadArt?.sheet.characters ?? []) : null),

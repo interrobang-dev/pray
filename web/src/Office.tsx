@@ -380,7 +380,7 @@ async function loadSheetUncached(url: string): Promise<Spritesheet> {
 
 /** 아틀라스들과 반복 타일을 읽고 확대를 nearest 로 (전역 기본값을 바꾸면 글자까지 바뀌어 텍스처마다) */
 async function loadDotArt(): Promise<DotArt> {
-  const [[down, up, right], props, env, wall, street, recolor] = await Promise.all([
+  const [[down, up, right], props, env, wall, street, recolor, assistantPeople] = await Promise.all([
     Promise.all(DIRECTIONS.map((direction) => Assets.load<Spritesheet>(`/office/${CHARACTER_ATLAS[direction]}.json`))),
     loadSheetUncached(DOT_PROPS_URL),
     Assets.load<Spritesheet>(DOT_ENV_URL),
@@ -390,6 +390,14 @@ async function loadDotArt(): Promise<DotArt> {
       console.error('도트 인물 색 바꾸기를 읽지 못해 기본색으로 그린다', error)
       return null
     }),
+    // 비서 전용 판도 같이 받는다 — 첫 그림부터 pray 로 그린다 (못 읽으면 failed: 대체 인물, 다음 마운트 때 loadAssistantPeople 이 다시)
+    Promise.all(DIRECTIONS.map((direction) => Assets.load<Spritesheet>(`/office/${ASSISTANT_ATLAS[direction]}.json`))).then(
+      ([assistantDown, assistantUp, assistantRight]): DotArt['assistantPeople'] => ({ down: assistantDown, up: assistantUp, right: assistantRight }),
+      (error: unknown): DotArt['assistantPeople'] => {
+        console.warn('비서 전용 인물 판을 읽지 못해 대체 인물로 그린다', error)
+        return 'failed'
+      },
+    ),
   ])
   const metaOf = <T = DotSheetMeta,>(sheet: Spritesheet) => (sheet.data.meta as unknown as { jkCorp: T }).jkCorp
   // office-v2 의 바닥·그룹·섬·Focus Zone·보도 타일은 office-v5-props·v6 타일로 바뀌어 읽지 않는다
@@ -404,7 +412,8 @@ async function loadDotArt(): Promise<DotArt> {
     ),
   )
   const people = { down, up, right }
-  for (const source of [...[down, up, right, props, env, wall, street].map((sheet) => sheet.textureSource), ...tileEntries.map(([, tile]) => tile.texture.source)]) {
+  const assistantSheets = assistantPeople && typeof assistantPeople === 'object' ? [assistantPeople.down, assistantPeople.up, assistantPeople.right] : []
+  for (const source of [...[down, up, right, props, env, wall, street, ...assistantSheets].map((sheet) => sheet.textureSource), ...tileEntries.map(([, tile]) => tile.texture.source)]) {
     source.scaleMode = 'nearest'
   }
   const propsMeta = metaOf<PropsSheetMeta>(props)
@@ -415,7 +424,7 @@ async function loadDotArt(): Promise<DotArt> {
   return {
     people,
     characters: metaOf(down).characters ?? [],
-    assistantPeople: null,
+    assistantPeople,
     props,
     propsMeta,
     propSizes,
@@ -471,7 +480,7 @@ function recolorOf(art: DotArt, direction: CharacterDirection): RecolorArt | nul
   return state === 'loading' || state === 'failed' ? null : state
 }
 
-/** 비서 전용 판을 읽기 시작한다 (비서가 있는 장면에서만 — 비서가 없으면 판을 받지 않는다). 다 읽으면 onRecolorLoaded 로 다시 그린다 */
+/** 비서 전용 판을 다시 읽는다 (처음엔 loadDotArt 가 같이 받는다. 못 읽은 뒤 다음 마운트에서 비서가 있는 장면일 때만). 다 읽거나 못 읽으면 onRecolorLoaded 로 다시 그린다 */
 function loadAssistantPeople(art: DotArt): void {
   if (art.assistantPeople !== null) return
   art.assistantPeople = 'loading'
@@ -484,6 +493,7 @@ function loadAssistantPeople(art: DotArt): void {
     (error: unknown) => {
       console.warn('비서 전용 인물 판을 읽지 못해 대체 인물로 그린다', error)
       art.assistantPeople = 'failed'
+      art.onRecolorLoaded()
     },
   )
 }
@@ -2593,8 +2603,14 @@ export function Office(props: Props) {
           const { office, sessions, selectedId } = latest.current
           const now = Date.now()
           drawnSceneKey = sceneKeyAt(now)
-          // 비서가 있을 때만 전용 판을 받는다 (읽는 동안은 대체 인물, 다 읽으면 다시 그린다)
-          if (sessions.some((session) => session.isAssistant)) loadAssistantPeople(art)
+          // 비서가 있을 때만 전용 판을 받는다. 읽는 동안은 그리지 않는다 — 대체 인물이 잠깐 보였다 pray 로 바뀌지 않게 (다 읽거나 못 읽으면 onRecolorLoaded 가 다시 그린다. 못 읽으면 대체 인물)
+          if (sessions.some((session) => session.isAssistant)) {
+            loadAssistantPeople(art)
+            if (art.assistantPeople === 'loading') {
+              drawnSceneKey = null
+              return
+            }
+          }
           // 새 그림을 그리고, 화살표·자리 카드도 새 자리를 따라가게
           wake()
           // 지난 그림은 destroy 해 글자 텍스처·Graphics 의 GPU 자료를 돌려준다. 텍스처(모듈 캐시 dotArtOnce 의 것)는 지우지 않는다 — texture: true 를 주면 안 된다

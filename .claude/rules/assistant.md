@@ -67,8 +67,8 @@ paths:
 
 - **합치는 규칙은 하나** (`withAssistantCharacters`): 본 판 인물 목록에 전용 판의 `pray` 만 더한다 (전용 판의 다른 인물은 무시, 본 판에 이미 `pray` 가 있으면 그대로). 전용 판이 없으면 목록에 `pray` 가 없어 `assistantLookOf` 가 저절로 `lead-suit` 를 준다 — 오류·빈 칩 없음
 - **서버** (`character.ts` `makeCharacterListReader`): 본 판 + 전용 판 down JSON 을 읽어 합친다. 전용 판은 조용히 읽어(없음·깨짐 로그 없음) 없으면 본 판만. 인물 검사·쓰는 중 세기가 이 목록을 쓴다
-- **화면 목록·첫 화면** (App.tsx): 비서 세션(`isAssistant`)이 목록에 있을 때만 `loadHeadArt('office-pray-down')` (머리 판은 판 이름마다 캐시, 실패하면 캐시를 지워 다음에 다시). `renderAvatar` 는 `look.id === 'pray'` 면 전용 머리 판으로 그린다
-- **사무실** (Office.tsx): 비서가 있을 때만 `loadAssistantPeople` 이 세 방향 전용 판을 받는다 (`DotArt.assistantPeople` null=안 받음·loading·failed·판). 받으면 다시 그린다. 인물 목록(`charactersOf`)·판 고르기(`peopleSheetOf` → `characterArt.ts` `atlasOf`)가 `pray` 만 전용 판으로 보낸다. 실패는 console.warn 하고 lead-suit 로, 화면을 다시 띄우면 다시 시도한다
+- **화면 목록·첫 화면** (App.tsx): 본 판 머리와 **같이** `loadHeadArt('office-pray-down')`(약 3KB)을 받아 둘이 다 오면 한 번에 넣는다 (머리 판은 판 이름마다 캐시. 전용 판만 못 읽으면 경고하고 본 판만 — 비서는 lead-suit, 새로고침 때 다시). 예전처럼 비서가 목록에 생긴 뒤 따로 받으면 그동안 lead-suit 가 잠깐 보였다 pray 로 바뀌었다. `renderAvatar` 는 `look.id === 'pray'` 면 전용 머리 판으로 그린다
+- **사무실** (Office.tsx): 첫 그리기 전에 `loadDotArt` 가 본 판과 같이 세 방향 전용 판(약 140KB)을 받아 첫 그림부터 pray 다 (`DotArt.assistantPeople` null=안 받음·loading·failed·판). 못 읽으면 failed 로 lead-suit 이고, 다음 마운트에서 비서가 있으면 `loadAssistantPeople` 이 다시 받으며 그동안(loading)은 redraw 가 그리지 않고 돌아가 받거나 못 읽으면 `onRecolorLoaded` 로 다시 그린다. 인물 목록(`charactersOf`)·판 고르기(`peopleSheetOf` → `characterArt.ts` `atlasOf`)가 `pray` 만 전용 판으로 보낸다. 실패는 console.warn 하고 lead-suit 로, 화면을 다시 띄우면 다시 시도한다
 - **트레이 알림 얼굴** (`desktop/src/main.ts` `sessionFace`): 비서면 전용 판 down 을 읽어 `noticeFace.ts` `withAssistantFaces` 로 `pray` 인물·머리만 더한다. 못 읽으면 경고만 하고 본 판으로(lead-suit)
 - **자리 메타도 전용 판에 있다**: pray 의 라운지 옆자리 `sideOffsetY`·카페 의자 `sideSeatLift` 는 `office-pray-right.json`, 창 얼굴 `headBox` 는 `office-pray-down.json` 의 `meta.jkCorp` 에 v5-props·v6 와 같은 키 경로로 있다. 화면(Office.tsx `loungeMetaOf`·`streetMetaOf`)이 `characterArt.ts` `withAssistantByState` 로 pray 값만 본 메타에 더한다. 전용 판이 없으면 본 메타 그대로(pray 를 안 그리니 쓸 일 없음)
 - 판을 바꾼 뒤: `npm run build` 하고 새로고침. 서버는 다음 읽기에서 바뀐 판을 본다 (재시작 필요 없음)
