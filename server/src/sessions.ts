@@ -26,7 +26,7 @@ import {
 } from './shells.js'
 import { turnEndStatus, type TurnEndFacts } from './turnEnd.js'
 import { isResting } from './rest.js'
-import { readLiveSessions, type LiveSession } from './liveSessions.js'
+import { readLiveSessions, type ClaudeActivity, type LiveSession } from './liveSessions.js'
 import { modelSettingOf } from './memberModel.js'
 import { partOfSession, roleOf, teamOf, type Team } from '@pray/host/team'
 import type { OffDutyRecord, SessionCharacter, SessionGender, WebSessionRecord } from '@pray/host/hq'
@@ -327,13 +327,16 @@ export function displayStatus(hook: HookState | undefined, attendance: Session['
  * 휴식·퇴근과 그 밖의 상태는 displayStatus 그대로.
  * 근무 중인데 훅 상태로 차례를 알 수 없으면(훅 없음·unknown, 또는 ended 인데 끝나기 직전이 my-turn 이 아님 — 서버·호스트 재시작) jsonl 의 마지막 차례(turn)로 다시 만든다:
  * ended → 마지막 말로 turnEnd 규칙, interrupted·cut → my-turn, in-progress → 훅을 모르면 working(프로세스가 살아 있다. 다음 훅이 고친다)·재시작 뒤 ended 면 my-turn(프로세스가 죽었다 다시 떠 차례가 끊겼다),
- * none → 지금대로(unknown·idle). 훅 상태가 있는 평소 경우는 그대로다
+ * none → 지금대로(unknown·idle). 훅 상태가 있는 평소 경우는 그대로다.
+ * 단 in-progress 라도 Claude Code 의 pid 기록(activity)이 그 차례의 사람 입력 뒤에 idle·shell 이 됐으면 차례는 끝났다
+ * (답도 중지 줄도 Stop 도 없이 끊긴 요청) — 끝난 말이 없으니 interrupted 처럼 my-turn
  */
 export function sessionStatus(
   hook: HookState | undefined,
   attendance: Session['attendance'],
   facts: () => Omit<TurnEndFacts, 'lastPromptAt' | 'isInterrupted'>,
   turn: TurnOutcome | null = null,
+  activity: ClaudeActivity | null = null,
 ): SessionStatus {
   if (attendance === 'present' && turn && turn.kind !== 'none') {
     const isHookUnknown = !hook || hook.status === 'unknown'
@@ -342,13 +345,20 @@ export function sessionStatus(
       if (turn.kind === 'ended') {
         return turnEndStatus({ ...facts(), lastAssistantText: turn.text, lastPromptAt: hook?.lastPromptAt ?? null, isInterrupted: false })
       }
-      if (turn.kind === 'in-progress' && isHookUnknown) return 'working'
+      if (turn.kind === 'in-progress' && isHookUnknown && !isIdleSince(activity, turn.inputAt ?? null)) return 'working'
       return 'my-turn'
     }
   }
   const status = displayStatus(hook, attendance)
   if (status !== 'my-turn' || attendance !== 'present' || !hook) return status
   return turnEndStatus({ ...facts(), lastPromptAt: hook.lastPromptAt, isInterrupted: hook.isInterrupted })
+}
+
+/** Claude Code 가 이 차례의 사람 입력(inputAt) 뒤에 쉬는 상태(idle·shell)가 됐는지. 기록에 status 가 없거나 입력 시각을 모르면 false */
+export function isIdleSince(activity: ClaudeActivity | null, inputAt: string | null): boolean {
+  if (!activity || (activity.status !== 'idle' && activity.status !== 'shell') || inputAt === null) return false
+  const input = Date.parse(inputAt)
+  return Number.isFinite(input) && activity.statusUpdatedAt > input
 }
 
 /** 목록에 싣는 마지막 말의 글자 수 (공백·`#`·`*` 빼고). 쓰는 곳 중 가장 긴 것(화면 자리 카드 300자)보다 길어야 한다 */
@@ -431,7 +441,7 @@ export async function listSessions(
         hasRunningBackground: hasWakingTask(analysis?.backgroundTasks ?? []),
         latestTask: role === 'member' ? latestTaskOf(id) : null,
         lastAssistantText,
-      }), transcript?.turn ?? null)
+      }), transcript?.turn ?? null, liveEntry?.activity ?? null)
       const isRestingNow = isResting({ restedAt: restedAt[id], attendance, status, lastPromptAt: hook?.lastPromptAt ?? null, turnEndedAt })
       return {
         id,

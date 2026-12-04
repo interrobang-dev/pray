@@ -24,7 +24,7 @@ describe('summarizeTranscript', () => {
       effort: null,
       contextTokens: null,
       turnUsage: null,
-      turn: { kind: 'in-progress', text: null },
+      turn: { kind: 'in-progress', text: null, inputAt: '2026-10-20T01:00:00Z' },
     })
   })
 
@@ -39,7 +39,7 @@ describe('summarizeTranscript', () => {
       effort: null,
       contextTokens: null,
       turnUsage: null,
-      turn: { kind: 'none', text: null },
+      turn: { kind: 'none', text: null, inputAt: null },
     })
   })
 

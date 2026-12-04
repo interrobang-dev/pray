@@ -13,9 +13,24 @@ const finalText = (text: string, stopReason: string | null = 'end_turn', extra: 
   line({ type: 'assistant', message: { model: 'claude-opus-5-5', stop_reason: stopReason, content: [{ type: 'text', text }] }, ...extra })
 const thinkingEnd = () => line({ type: 'assistant', message: { model: 'claude-opus-5-5', stop_reason: 'end_turn', content: [{ type: 'thinking', thinking: '…' }] } })
 const costState = () => line({ type: 'cost-state', totalCostUSD: 1 })
-const turnOf = (...lines: string[]): TurnOutcome => summarizeTranscript(lines.join('\n')).turn
+/** 차례의 kind·text 만 (inputAt 은 아래 따로 본다) */
+const turnOf = (...lines: string[]): Omit<TurnOutcome, 'inputAt'> => {
+  const { kind, text } = summarizeTranscript(lines.join('\n')).turn
+  return { kind, text }
+}
 
 describe('summarizeTranscript turn', () => {
+  it('keeps the time of the last human input that opened the turn (inputAt)', () => {
+    const at = (time: string) => ({ timestamp: time })
+    const inputAt = (...lines: string[]) => summarizeTranscript(lines.join('\n')).turn.inputAt
+    expect(inputAt()).toBeNull()
+    // 프롬프트 뒤 api-request 줄만 남은 차례 (답이 없음)
+    expect(inputAt(human('a', at('2026-12-04T00:00:00Z')), finalText('끝'), human('b', at('2026-12-04T00:22:16.859Z')), line({ type: 'api-request', timestamp: '2026-12-04T00:22:16.966Z' }))).toBe('2026-12-04T00:22:16.859Z')
+    // 도구 결과·응답은 입력이 아니다
+    expect(inputAt(human('a', at('2026-12-04T00:00:00Z')), toolCall(), toolResult(), finalText('끝'))).toBe('2026-12-04T00:00:00Z')
+    expect(inputAt(human('a'))).toBeNull()
+  })
+
   it('is none without any conversation line', () => {
     expect(turnOf()).toEqual({ kind: 'none', text: null })
     expect(turnOf(line({ type: 'ai-title', aiTitle: 't' }), costState())).toEqual({ kind: 'none', text: null })

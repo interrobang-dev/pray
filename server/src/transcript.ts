@@ -11,6 +11,8 @@ export interface TurnOutcome {
   kind: TurnKind
   /** ended 일 때만: 그 차례의 마지막 claude 글 (글이 없었으면 null) */
   text: string | null
+  /** 그 차례를 연 마지막 사람 입력 줄의 시각 (차례가 없거나 그 줄에 timestamp 가 없으면 null) */
+  inputAt?: string | null
 }
 
 export interface TranscriptSummary {
@@ -146,6 +148,8 @@ export interface TranscriptState {
   phase: 'none' | 'ended' | 'interrupted' | 'working'
   hasBoundary: boolean
   turnText: string | null
+  /** 마지막 사람 입력 줄의 시각 (TurnOutcome.inputAt) */
+  turnInputAt: string | null
   /** turnUsage 에 마지막으로 더한 응답 (같은 message.id 조각이 또 오면 그 값을 빼고 새 값을 더한다) */
   turnUsageMessage: { id: string; usage: TurnUsage } | null
 }
@@ -166,6 +170,7 @@ export function newTranscriptState(): TranscriptState {
     phase: 'none',
     hasBoundary: false,
     turnText: null,
+    turnInputAt: null,
     turnUsageMessage: null,
   }
 }
@@ -205,6 +210,7 @@ export function applyTranscriptRecord(state: TranscriptState, record: Record<str
     state.hasBoundary = false
     if (event === 'input') {
       state.turnText = null
+      state.turnInputAt = typeof record.timestamp === 'string' ? record.timestamp : null
       summary.turnUsage = null
       state.turnUsageMessage = null
     }
@@ -235,7 +241,7 @@ export function applyTranscriptRecord(state: TranscriptState, record: Record<str
 /** 지금까지 넣은 줄의 요약 (새 객체. 상태는 그대로라 줄을 더 넣고 다시 꺼낼 수 있다) */
 export function summaryOf(state: TranscriptState): TranscriptSummary {
   const kind: TurnKind = state.phase === 'working' ? (state.hasBoundary ? 'cut' : 'in-progress') : state.phase
-  return { ...state.summary, turn: { kind, text: kind === 'ended' ? state.turnText : null } }
+  return { ...state.summary, turn: { kind, text: kind === 'ended' ? state.turnText : null, inputAt: state.turnInputAt } }
 }
 
 export function summarizeTranscript(jsonl: string): TranscriptSummary {

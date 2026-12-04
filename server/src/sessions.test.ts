@@ -10,6 +10,7 @@ import { compareByCreatedAt, displayStatus, PREVIEW_TEXT_LIMIT, previewText, ses
 import { clipStatusText } from './teamMembers.js'
 import { noticeBody, type NotifySession } from '@pray/host/sessionNotice'
 import type { HookState } from './hookState.js'
+import { activityOf, type ClaudeActivity } from './liveSessions.js'
 
 const SESSION = 'a56abbde-182b-475e-ab39-c3cf9c7933a7'
 const OTHER = 'b71b8d90-4669-4e3c-ac7d-3bb381806d49'
@@ -468,9 +469,64 @@ describe('sessionStatus from the transcript turn', () => {
     expect(sessionStatus(hook('ended'), 'off', facts(), turn('cut'))).toBe('ended')
   })
 
+  describe('in-progress turn and the Claude Code pid record status', () => {
+    // 실제 사례: 사람 프롬프트 → api-request 줄로 끝나고 답·중지 줄·Stop 이 없다. pid 기록은 3초 뒤 idle
+    const promptAt = '2026-12-04T00:22:16.859Z'
+    const stuck = summarizeTranscript(
+      [
+        JSON.stringify({ type: 'user', timestamp: '2026-12-04T00:20:00.000Z', message: { role: 'user', content: '앞 지시' } }),
+        JSON.stringify({ type: 'assistant', timestamp: '2026-12-04T00:20:05.000Z', message: { model: 'claude-opus-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text: '했습니다.' }] } }),
+        JSON.stringify({ type: 'user', timestamp: promptAt, promptSource: 'typed', message: { role: 'user', content: '이거 해 줘' } }),
+        JSON.stringify({ type: 'api-request', timestamp: '2026-12-04T00:22:16.966Z' }),
+      ].join('\n'),
+    ).turn
+    const activity = (state: ClaudeActivity['status'], at: string): ClaudeActivity => ({ status: state, statusUpdatedAt: Date.parse(at) })
+    const withActivity = (h: HookState | undefined, a: ClaudeActivity | null) => sessionStatus(h, 'present', facts(), stuck, a)
+
+    it('reads the stuck transcript as in progress since the prompt', () => {
+      expect(stuck).toEqual({ kind: 'in-progress', text: null, inputAt: promptAt })
+    })
+
+    it('shows my-turn instead of working when Claude Code went idle (or idle with a shell) after the prompt', () => {
+      expect(withActivity(undefined, activity('idle', '2026-12-04T00:22:19.717Z'))).toBe('my-turn')
+      expect(withActivity(hook('unknown'), activity('idle', '2026-12-04T00:22:19.717Z'))).toBe('my-turn')
+      expect(withActivity(undefined, activity('shell', '2026-12-04T00:22:19.717Z'))).toBe('my-turn')
+      expect(isBusy({ attendance: 'present', status: withActivity(undefined, activity('idle', '2026-12-04T00:22:19.717Z')) })).toBe(false)
+    })
+
+    it('keeps working when the record has no status (older Claude Code), is busy or waiting, or went idle before the prompt', () => {
+      expect(withActivity(undefined, null)).toBe('working')
+      expect(withActivity(undefined, activity('busy', '2026-12-04T00:22:17.000Z'))).toBe('working')
+      expect(withActivity(undefined, activity('waiting', '2026-12-04T00:22:30.000Z'))).toBe('working')
+      expect(withActivity(undefined, activity('idle', '2026-12-04T00:22:10.000Z'))).toBe('working')
+      expect(withActivity(undefined, activity('idle', promptAt))).toBe('working')
+      // 입력 시각을 모르면 (줄에 timestamp 없음) 지금대로
+      expect(sessionStatus(undefined, 'present', facts(), turn('in-progress'), activity('idle', '2026-12-04T00:22:19.717Z'))).toBe('working')
+    })
+
+    it('does not change the hook-state paths', () => {
+      const idle = activity('idle', '2026-12-04T00:22:19.717Z')
+      expect(withActivity(hook('working'), idle)).toBe('working')
+      expect(withActivity(hook('needs-approval'), idle)).toBe('needs-approval')
+      expect(withActivity(hook('ended', 'working'), idle)).toBe('my-turn')
+      expect(sessionStatus(undefined, 'break', facts(), stuck, idle)).toBe('unknown')
+    })
+  })
+
   it('makes a session whose transcript says it is working busy', () => {
     expect(isBusy({ attendance: 'present', status: status(undefined, turn('in-progress')) })).toBe(true)
     expect(isBusy({ attendance: 'present', status: status(hook('ended'), turn('in-progress')) })).toBe(false)
+  })
+})
+
+describe('activityOf', () => {
+  it('reads status and statusUpdatedAt from a Claude Code pid record, ignoring unknown values and older records', () => {
+    expect(activityOf({ status: 'idle', statusUpdatedAt: 1796343739717 })).toEqual({ status: 'idle', statusUpdatedAt: 1796343739717 })
+    for (const status of ['busy', 'shell', 'waiting']) expect(activityOf({ status, statusUpdatedAt: 1 })?.status).toBe(status)
+    expect(activityOf({ pid: 1, sessionId: 'x' })).toBeNull()
+    expect(activityOf({ status: 'sleeping', statusUpdatedAt: 1 })).toBeNull()
+    expect(activityOf({ status: 'idle' })).toBeNull()
+    expect(activityOf({ status: 'idle', statusUpdatedAt: '1' })).toBeNull()
   })
 })
 

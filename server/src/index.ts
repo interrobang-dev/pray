@@ -2720,6 +2720,7 @@ app.post('/api/accounts/:id/switch', async (req, res) => {
     // 전환을 마친 뒤 다시 센다. 근무 중인 웹 세션 = 호스트 목록 (hq.json 을 읽지 않아 전환 뒤에 실패하지 않는다)
     // 목록과 같은 표시 상태로 센다: 백그라운드 작업을 기다리는(waiting) 세션과 jsonl 로 일하는 중이라 본 세션(훅을 모를 때)도 바쁘다.
     // done·my-turn 의 구분은 여기서 필요 없어 팀원 task 는 보지 않는다
+    const live = await listLiveSessions()
     const webSessions = await Promise.all(
       host.sessions.map(async (s) => {
         const hook = hookStates.get(s.sessionId)
@@ -2733,6 +2734,7 @@ app.post('/api/accounts/:id/switch', async (req, res) => {
             lastAssistantText: hook?.lastAssistantText ?? analysis?.summary.lastAssistantText ?? null,
           }),
           analysis?.summary.turn ?? null,
+          live.find((l) => l.sessionId === s.sessionId)?.activity ?? null,
         )
         return { kind: 'web' as const, attendance: 'present' as const, status }
       }),
