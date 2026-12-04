@@ -108,6 +108,8 @@ export interface AssistantRecord {
   sessionId: string
   token: string
   createdAt: string
+  /** 설정 창에서 고른 비서 인물 (amy·pray. 없으면 amy). readAssistant 는 싣지 않는다 — readAssistantCharacter */
+  character?: string
 }
 
 /** 지운 것으로 표시한 Artifact 하나. url 은 서버가 꼴을 본 `https://claude.ai/(code/)artifact/<id>` */
@@ -473,11 +475,30 @@ export function readAssistant(): AssistantRecord | null {
   return { sessionId, token, createdAt }
 }
 
-/** 비서 기록을 바꾼다 (null 이면 지운다). 다른 키는 그대로 */
+/** 비서 기록을 바꾼다 (null 이면 지운다). 다른 키와 assistant 안의 다른 칸(고른 인물 character 등)은 그대로 */
 export function setAssistant(record: AssistantRecord | null): void {
   const hq = readHq()
-  if (record) hq.assistant = { sessionId: record.sessionId, token: record.token, createdAt: record.createdAt }
+  const kept = hq.assistant && typeof hq.assistant === 'object' ? hq.assistant : {}
+  if (record) hq.assistant = { ...kept, sessionId: record.sessionId, token: record.token, createdAt: record.createdAt }
   else delete hq.assistant
+  writeHq(hq)
+}
+
+/**
+ * 비서가 고른 전용 인물 (hq.json assistant.character 그대로. 해석은 @pray/host/dotCharacter 의 assistantCharacterOf — 없거나 모르면 amy).
+ * 비서 기록이 아직 없어도 저장할 수 있게 sessionId 와 따로 읽는다
+ */
+export function readAssistantCharacter(): unknown {
+  const record = readHq().assistant as { character?: unknown } | null | undefined
+  return record && typeof record === 'object' ? record.character : undefined
+}
+
+/** 비서 인물을 바꾼다. 비서 기록이 없으면 { character } 만 둔다 (readAssistant 는 sessionId 가 없어 null 이다). 같으면 쓰지 않는다 */
+export function setAssistantCharacter(character: string): void {
+  const hq = readHq()
+  const kept = hq.assistant && typeof hq.assistant === 'object' ? hq.assistant : {}
+  if ((kept as { character?: unknown }).character === character) return
+  hq.assistant = { ...kept, character } as AssistantRecord
   writeHq(hq)
 }
 

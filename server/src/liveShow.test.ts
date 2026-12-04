@@ -64,7 +64,7 @@ describe('showTiming', () => {
 describe('sendNowWithShow', () => {
   it('따라가는 화면이 없으면 기다리지 않고 지금 시각으로 바로 보낸다', async () => {
     const h = harness()
-    const result = await sendNowWithShow('npm test 돌려 주세요', 's1', 'Andrew', h.deps)
+    const result = await sendNowWithShow('npm test 돌려 주세요', 's1', 'Andrew', 'Amy', h.deps)
     expect(result).toEqual({ outcome: 'sent', isQueued: false })
     expect(h.sleeps).toEqual([])
     expect(h.messages.get('m1')!.at).toBe(h.start)
@@ -76,7 +76,7 @@ describe('sendNowWithShow', () => {
     const screen = follower()
     h.hub.add(screen.writer)
     const text = 'npm test 돌려 주세요'
-    const result = await sendNowWithShow(text, 's1', 'Andrew', h.deps)
+    const result = await sendNowWithShow(text, 's1', 'Andrew', 'Amy', h.deps)
     const timing = showTiming(text)
     expect(result.outcome).toBe('sent')
     expect(h.now() - h.start).toBe(timing.totalMs)
@@ -84,7 +84,7 @@ describe('sendNowWithShow', () => {
     expect(h.sent).toEqual(['m1'])
     expect(screen.chunks[0]).toMatch(/^event: show\n/)
     const show = JSON.parse(screen.chunks[0].split('data: ')[1])
-    expect(show).toEqual({ id: 'm1', sessionId: 's1', targetName: 'Andrew', text, openMs: timing.openMs, typingMs: timing.typingMs, holdMs: timing.holdMs })
+    expect(show).toEqual({ id: 'm1', sessionId: 's1', targetName: 'Andrew', fromName: 'Amy', text, openMs: timing.openMs, typingMs: timing.typingMs, holdMs: timing.holdMs })
     expect(screen.chunks[1]).toBe('event: show-end\ndata: {"id":"m1","outcome":"sent"}\n\n')
   })
 
@@ -97,7 +97,7 @@ describe('sendNowWithShow', () => {
       remove()
       await sleep(ms)
     }
-    const result = await sendNowWithShow('보내', 's1', 'Andrew', h.deps)
+    const result = await sendNowWithShow('보내', 's1', 'Andrew', 'Amy', h.deps)
     expect(result.outcome).toBe('sent')
     expect(h.sent).toEqual(['m1'])
     expect(screen.chunks).toHaveLength(1)
@@ -113,7 +113,7 @@ describe('sendNowWithShow', () => {
       h.advance(isFirst ? ms - 1 : ms)
       isFirst = false
     }
-    const result = await sendNowWithShow('보내', 's1', 'Andrew', h.deps)
+    const result = await sendNowWithShow('보내', 's1', 'Andrew', 'Amy', h.deps)
     expect(result.outcome).toBe('sent')
     expect(h.sleeps.length).toBe(2)
   })
@@ -122,7 +122,7 @@ describe('sendNowWithShow', () => {
     const h = harness({ decision: { kind: 'defer', reason: 'needs-approval' } })
     const screen = follower()
     h.hub.add(screen.writer)
-    const result = await sendNowWithShow('보내', 's1', 'Andrew', h.deps)
+    const result = await sendNowWithShow('보내', 's1', 'Andrew', 'Amy', h.deps)
     expect(result).toEqual({ outcome: 'deferred', reason: 'needs-approval' })
     expect(screen.chunks).toEqual([])
     expect(h.sleeps).toEqual([])
@@ -130,7 +130,7 @@ describe('sendNowWithShow', () => {
 
   it('받는 세션이 차례 중이면 isQueued', async () => {
     const h = harness({ isWorking: true })
-    expect(await sendNowWithShow('보내', 's1', 'Andrew', h.deps)).toEqual({ outcome: 'sent', isQueued: true })
+    expect(await sendNowWithShow('보내', 's1', 'Andrew', 'Amy', h.deps)).toEqual({ outcome: 'sent', isQueued: true })
   })
 })
 
@@ -144,12 +144,12 @@ describe('LiveShowHub', () => {
       },
     })
     hub.add(good.writer)
-    expect(hub.announce({ id: 'a', sessionId: 's', targetName: 'A', text: 't', openMs: 1, typingMs: 1, holdMs: 1 })).toBe(true)
+    expect(hub.announce({ id: 'a', sessionId: 's', targetName: 'A', fromName: 'Amy', text: 't', openMs: 1, typingMs: 1, holdMs: 1 })).toBe(true)
     expect(hub.followerCount).toBe(1)
     expect(good.chunks).toHaveLength(1)
   })
 
   it('따라가는 화면이 없으면 알리지 않는다', () => {
-    expect(new LiveShowHub().announce({ id: 'a', sessionId: 's', targetName: 'A', text: 't', openMs: 1, typingMs: 1, holdMs: 1 })).toBe(false)
+    expect(new LiveShowHub().announce({ id: 'a', sessionId: 's', targetName: 'A', fromName: 'Amy', text: 't', openMs: 1, typingMs: 1, holdMs: 1 })).toBe(false)
   })
 })

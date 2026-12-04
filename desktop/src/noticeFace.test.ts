@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as web from '../../web/src/headRect'
 import { dotLookOf } from './dotCharacter'
-import { buildFaceArt, cutRgba, faceFileKey, facePixels, headRectOf, rgbaFromBgra, withAssistantFaces, type FaceArt, type FaceRecolorJson, type FaceSheetJson, type RgbaImage } from './noticeFace'
+import { assistantFaceSheetOf, buildFaceArt, cutRgba, faceFileKey, facePixels, headRectOf, rgbaFromBgra, withAssistantFaces, type FaceArt, type FaceRecolorJson, type FaceSheetJson, type RgbaImage } from './noticeFace'
 import { parseHex, recolorPixels } from './recolor'
 
 function image(width: number, height: number, pixelAt: (x: number, y: number) => number[]): RgbaImage {
@@ -127,18 +127,31 @@ describe('faceFileKey', () => {
 describe('withAssistantFaces', () => {
   const head = (value: number) => ({ size: 1, pixels: new Uint8Array([value, 0, 0, 255]), mask: new Uint8Array(4), bases: { hair: '#000000', top: '#000000' } })
   const main: FaceArt = { characters: [{ id: 'lead-suit', pool: 'lead' }], heads: new Map([['lead-suit', head(1)]]) }
-  const pray: FaceArt = {
-    characters: [{ id: 'pray', pool: 'member' }, { id: 'stray', pool: 'member' }],
-    heads: new Map([['pray', head(2)], ['stray', head(3)]]),
+  const amy: FaceArt = {
+    characters: [{ id: 'amy', pool: 'member' }, { id: 'stray', pool: 'member' }],
+    heads: new Map([['amy', head(2)], ['stray', head(3)]]),
   }
 
-  it('비서는 전용 판이 있으면 pray 얼굴, 없으면 대체 인물 얼굴', () => {
-    const merged = withAssistantFaces(main, pray)
-    expect(merged.characters.map(({ id }) => id)).toEqual(['lead-suit', 'pray'])
-    expect([...merged.heads.keys()]).toEqual(['lead-suit', 'pray'])
+  const pray: FaceArt = { characters: [{ id: 'pray', pool: 'member' }], heads: new Map([['pray', head(4)]]) }
+
+  it('비서는 고른 인물의 전용 판이 있으면 그 얼굴, 없으면 대체 인물 얼굴', () => {
+    const merged = withAssistantFaces(main, amy, undefined)
+    expect(merged.characters.map(({ id }) => id)).toEqual(['lead-suit', 'amy'])
+    expect([...merged.heads.keys()]).toEqual(['lead-suit', 'amy'])
     const assistant = { id: 'a', role: null, isAssistant: true }
     expect(facePixels(merged, dotLookOf(assistant, merged.characters)!)?.pixels[0]).toBe(2)
-    expect(withAssistantFaces(main, null)).toBe(main)
+    expect(withAssistantFaces(main, null, 'amy')).toBe(main)
     expect(dotLookOf(assistant, main.characters)?.id).toBe('lead-suit')
+    const prayAssistant = { ...assistant, assistantCharacter: 'pray' }
+    const withPray = withAssistantFaces(main, pray, 'pray')
+    expect(facePixels(withPray, dotLookOf(prayAssistant, withPray.characters)!)?.pixels[0]).toBe(4)
+    // 고른 인물이 아닌 판은 더하지 않는다 (amy 를 골랐는데 pray 판만 있으면 대체 인물)
+    expect(withAssistantFaces(main, pray, 'amy')).toBe(main)
+  })
+
+  it('고른 인물의 정면 판 이름 (모르는 값은 amy)', () => {
+    expect(assistantFaceSheetOf('pray')).toBe('office-pray-down')
+    expect(assistantFaceSheetOf(undefined)).toBe('office-amy-down')
+    expect(assistantFaceSheetOf('evil/../x')).toBe('office-amy-down')
   })
 })

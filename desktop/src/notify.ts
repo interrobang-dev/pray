@@ -25,6 +25,8 @@ export interface NotifySession {
   gender?: 'male' | 'female' | null
   /** 비서 세션 (인물이 늘 비서 전용 인물이다). 옛 서버 응답엔 없다 */
   isAssistant?: true
+  /** 비서가 고른 전용 인물 amy·pray (비서 세션만). 옛 서버 응답엔 없다 — 그러면 amy */
+  assistantCharacter?: string
 }
 
 export type NotifyKind = 'done' | 'my-turn' | 'needs-approval' | 'hand-over'

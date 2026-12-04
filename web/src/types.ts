@@ -55,6 +55,8 @@ export interface Session {
   handover?: { fromName: string } | null
   /** Pray 가 만든 비서 세션 (서버가 붙인다. 아니면 없음) */
   isAssistant?: true
+  /** 비서가 고른 전용 인물 amy·pray (비서 세션만. 옛 서버 응답엔 없다 — 그러면 amy) */
+  assistantCharacter?: 'amy' | 'pray'
   /** 사람이 쉬게 해서(Rest) 쉬는 중. status 는 idle 이고 바로 라운지에 간다. 새 차례가 생기면 저절로 false. 옛 서버 응답에는 빠져 있다 (쉬게 하기를 못 한다) */
   isResting?: boolean
   /** claude 가 백그라운드로 띄워 아직 실행 중인 Bash 명령. 근무 중이 아니면 [], 옛 서버 응답에는 빠져 있다 (없는 것으로 본다) */

@@ -70,7 +70,7 @@ describe('buildVoicePrompt', () => {
   it('세션 이름·역할·팀·파트 다음에 고정 낱말', () => {
     const prompt = buildVoicePrompt({ sessionName: 'Andrew', position: 'FE', teamName: 'pray', partName: 'Android' })
     // 팀 이름 'pray' 는 고정 낱말 'Pray' 와 같아(대소문자 무시) 한 번만
-    expect(prompt.startsWith('Andrew, FE, pray, Android, 팀원')).toBe(true)
+    expect(prompt.startsWith('Andrew, FE, pray, Android, Amy, 팀원')).toBe(true)
     expect(prompt).not.toContain(', Pray,')
   })
   it('빈 칸은 빼고 고정 낱말만', () => {
@@ -103,7 +103,7 @@ describe('onDutyVoiceWords', () => {
         { name: 'Mina', position: 'Dev', teamName: 'pray' },
       ]),
     })
-    expect(prompt.startsWith('Assistant, Asst, Andrew, Mina, pray, Dev, 팀원')).toBe(true)
+    expect(prompt.startsWith('Assistant, Asst, Andrew, Mina, pray, Dev, Amy, 팀원')).toBe(true)
   })
   it('많으면 400자에서 잘려 고정 낱말이 빠질 수 있다', () => {
     const many = Array.from({ length: 80 }, (_, index) => ({ name: `Member${index}`, position: null, teamName: null }))

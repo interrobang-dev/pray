@@ -81,6 +81,8 @@ export interface Session {
   handover: { fromName: string } | null
   /** Pray 가 만든 비서 세션이면 true (index.ts 가 목록을 낼 때 붙인다. 아니면 없음) */
   isAssistant?: true
+  /** 비서가 고른 전용 인물 amy·pray (비서 세션만. index.ts 가 붙인다) */
+  assistantCharacter?: 'amy' | 'pray'
   /** 사람이 쉬게 해서 쉬는 중 (rest.ts). 이때 status 는 idle. 새 차례가 생기면 저절로 false, 근무 중이 아니면 늘 false. 바꾸기는 PUT /api/sessions/:id/rest */
   isResting: boolean
   /** claude 가 백그라운드로 돌리고 있는 shell (시작 순). 근무 중이 아니면 []. 출력은 GET /api/sessions/:id/shells/:shellId/output */

@@ -8,6 +8,8 @@ export interface LiveShow {
   id: string
   sessionId: string
   targetName: string
+  /** 보내는 비서의 이름 (Amy·Pray. 옛 서버는 보내지 않는다 — 그러면 Amy) */
+  fromName: string
   text: string
   openMs: number
   typingMs: number
@@ -40,6 +42,7 @@ export function parseLiveShow(data: string, receivedAt: number): LiveShow | null
     id: v.id,
     sessionId: v.sessionId,
     targetName: typeof v.targetName === 'string' && v.targetName ? v.targetName : v.sessionId.slice(0, 8),
+    fromName: typeof v.fromName === 'string' && v.fromName ? v.fromName : 'Amy',
     text: v.text,
     openMs,
     typingMs,

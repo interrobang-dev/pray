@@ -124,7 +124,7 @@ function HangUpIcon() {
 }
 
 /** 통화 카드. Live 가 꺼져 있고 남은 알림(꺼진 이유)도 없으면 그리지 않는다 */
-export function LiveCall({ live, faceUrl }: { live: AssistantLive; faceUrl: string | null }) {
+export function LiveCall({ live, faceUrl, name }: { live: AssistantLive; faceUrl: string | null; name: string }) {
   const showStage = useShowStage(live)
   const { phase, detail, show } = live
   if (!live.isOn) {
@@ -148,7 +148,7 @@ export function LiveCall({ live, faceUrl }: { live: AssistantLive; faceUrl: stri
           {faceUrl ? <span className="live-call-head-art" style={{ backgroundImage: `url(${faceUrl})` }} /> : <img src="/logo.svg" alt="" />}
         </span>
         <div className="live-call-who">
-          <strong>Pray</strong>
+          <strong>{name}</strong>
           <span className="live-call-stage" role="status" aria-live="polite">
             {stage.label}
           </span>
@@ -157,8 +157,8 @@ export function LiveCall({ live, faceUrl }: { live: AssistantLive; faceUrl: stri
       </div>
       {isShowing && show && (
         <div className="live-call-instruct">
-          <span className="live-call-instruct-who" aria-label={`Pray is instructing ${show.targetName}`}>
-            Pray <span aria-hidden="true">→</span> <b>{show.targetName}</b> · Instructing
+          <span className="live-call-instruct-who" aria-label={`${name} is instructing ${show.targetName}`}>
+            {name} <span aria-hidden="true">→</span> <b>{show.targetName}</b> · Instructing
           </span>
           <span className="live-call-instruct-text">{show.text}</span>
         </div>
@@ -167,7 +167,7 @@ export function LiveCall({ live, faceUrl }: { live: AssistantLive; faceUrl: stri
         <ol className="live-call-captions" aria-label="Captions">
           {live.captions.map((line) => (
             <li key={line.id} className={line.who}>
-              <span className="live-call-speaker">{line.who === 'you' ? 'You' : 'Pray'}</span>
+              <span className="live-call-speaker">{line.who === 'you' ? 'You' : name}</span>
               <span className="live-call-caption-text">{line.text}</span>
             </li>
           ))}

@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { parseLiveShow, parseShowEnd, SHOW_SEND_GRACE_MS, showDoneAt, showEndText, showStageAt, type LiveShow } from './liveShow'
 
-const show: LiveShow = { id: 'm1', sessionId: 's1', targetName: 'Andrew', text: '테스트 돌려', openMs: 900, typingMs: 600, holdMs: 500, receivedAt: 10_000 }
+const show: LiveShow = { id: 'm1', sessionId: 's1', targetName: 'Andrew', fromName: 'Pray', text: '테스트 돌려', openMs: 900, typingMs: 600, holdMs: 500, receivedAt: 10_000 }
 
 describe('parseLiveShow', () => {
   it('서버 show 꼴을 읽고 받은 시각을 붙인다', () => {
-    const data = JSON.stringify({ id: 'm1', sessionId: 's1', targetName: 'Andrew', text: '테스트 돌려', openMs: 900, typingMs: 600, holdMs: 500 })
+    const data = JSON.stringify({ id: 'm1', sessionId: 's1', targetName: 'Andrew', fromName: 'Pray', text: '테스트 돌려', openMs: 900, typingMs: 600, holdMs: 500 })
     expect(parseLiveShow(data, 10_000)).toEqual(show)
   })
 
-  it('꼴이 틀리면 null, 이름이 없으면 ID 앞 8자리', () => {
+  it('꼴이 틀리면 null, 이름이 없으면 ID 앞 8자리, 보내는 이름이 없으면(옛 서버) Amy', () => {
+    expect(parseLiveShow(JSON.stringify({ id: 'a', sessionId: 's', text: 't', openMs: 1, typingMs: 1, holdMs: 1 }), 0)?.fromName).toBe('Amy')
     expect(parseLiveShow('{', 0)).toBeNull()
     expect(parseLiveShow(JSON.stringify({ id: 'a', sessionId: 's', text: 't', openMs: -1, typingMs: 1, holdMs: 1 }), 0)).toBeNull()
     expect(parseLiveShow(JSON.stringify({ id: 'a', sessionId: 'abcdefghij', text: 't', openMs: 1, typingMs: 1, holdMs: 1 }), 0)?.targetName).toBe('abcdefgh')

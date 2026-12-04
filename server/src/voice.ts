@@ -59,7 +59,7 @@ export function wavPcmBytes(wav: Buffer): number | null {
 }
 
 /** 요청마다 넣는 고정 낱말 (Pray 대화에 자주 나오는 영어 낱말·명령 이름). 힌트가 있으면 영어 낱말·경로 표기가 크게 좋아진다 (CER 36%→15%) */
-export const VOICE_FIXED_WORDS = ['Pray', '팀원', '팀장', '파트장', '커밋', '푸시', '빌드', '릴리즈', 'npm', 'npm test', 'GitHub', 'PR', '승인', '취소', '중지', 'Lead', 'Opus', 'Sonnet']
+export const VOICE_FIXED_WORDS = ['Pray', 'Amy', '팀원', '팀장', '파트장', '커밋', '푸시', '빌드', '릴리즈', 'npm', 'npm test', 'GitHub', 'PR', '승인', '취소', '중지', 'Lead', 'Opus', 'Sonnet']
 
 /** 힌트 글 상한 (whisper 는 prompt 를 앞 224토큰 정도만 쓴다) */
 const MAX_PROMPT_CHARS = 400

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import * as host from '../../host/src/dotCharacter'
-import { candidatesOf, dotLookOf, hashOf, pickDotCharacter, type DotCharacter } from './dotCharacter'
+import { assistantCharacterOf, candidatesOf, dotLookOf, hashOf, pickDotCharacter, type DotCharacter } from './dotCharacter'
 
 /** 실제 정면 아틀라스의 인물 목록 (화면·서버와 같은 판) */
 const sheet = JSON.parse(readFileSync(join(__dirname, '..', '..', 'web', 'public', 'office', `${host.CHARACTER_SHEET}.json`), 'utf8')) as {
@@ -45,16 +45,22 @@ describe('dotCharacter (host/src/dotCharacter.ts 사본)', () => {
     expect(dotLookOf({ id: 'x', role: null }, [])).toBeNull()
   })
 
-  it('비서·비서 전용 인물 규칙이 같다 (pray 가 있는 아틀라스·없는 아틀라스)', () => {
-    const withPray = [...characters, { id: 'pray', pool: 'member' as const, gender: 'female' as const }]
-    for (const list of [characters, withPray]) {
+  it('비서·비서 전용 인물 규칙이 같다 (amy·pray 가 있는 아틀라스·없는 아틀라스, 고른 인물마다)', () => {
+    const amy = { id: 'amy', pool: 'member' as const, gender: 'female' as const }
+    const pray = { id: 'pray', pool: 'member' as const, gender: 'female' as const }
+    for (const list of [characters, [...characters, amy], [...characters, pray], [...characters, amy, pray]]) {
       for (const gender of genders) expect(candidatesOf(list, gender)).toEqual(host.candidatesOf(list, gender))
       for (const id of ids.slice(0, 40)) {
-        const assistant = { id, role: null, isAssistant: true, character: { id: characters[2].id, hair: '#e3b860', top: null } }
-        expect(dotLookOf(assistant, list)).toEqual(host.dotLookOf(assistant, list))
-        const chosePray = { id, role: null, character: { id: 'pray', hair: null, top: null } }
-        expect(dotLookOf(chosePray, list)).toEqual(host.dotLookOf(chosePray, list))
+        for (const assistantCharacter of [undefined, 'amy', 'pray', 'nobody']) {
+          const assistant = { id, role: null, isAssistant: true, assistantCharacter, character: { id: characters[2].id, hair: '#e3b860', top: null } }
+          expect(dotLookOf(assistant, list)).toEqual(host.dotLookOf(assistant, list))
+        }
+        for (const chosen of ['amy', 'pray']) {
+          const session = { id, role: null, character: { id: chosen, hair: null, top: null } }
+          expect(dotLookOf(session, list)).toEqual(host.dotLookOf(session, list))
+        }
       }
     }
+    for (const value of ['amy', 'pray', 'x', null, undefined]) expect(assistantCharacterOf(value)).toBe(host.assistantCharacterOf(value))
   })
 })

@@ -34,10 +34,10 @@ import {
 import { parseHex, recolorPixel } from './recolor'
 import { subscribeTheme } from './theme'
 import { DEFAULT_VARS } from './palettes'
-import { ASSISTANT_CHARACTER, dotLookOf, withAssistantCharacters, type DotCharacter, type DotLook } from '@pray/host/dotCharacter'
+import { assistantCharacterOf, dotLookOf, isAssistantCharacter, withAssistantCharacters, type AssistantCharacterId, type DotCharacter, type DotLook } from '@pray/host/dotCharacter'
 import { dotStateOf, loungeLabel, seatPlaceKey, seatPlaceOf, turnEndedAtOf, type DotState } from './dotState'
 import { overflowNames, planLounge, type LoungeDirection, type LoungeMeta, type LoungePerson, type LoungePlan } from './lounge'
-import { ASSISTANT_ATLAS, CHARACTER_ATLAS, loadRecolorArt, withAssistantByState, paintCharacter, type CharacterDirection, type RecolorArt } from './characterArt'
+import { assistantAtlasOf, CHARACTER_ATLAS, loadRecolorArt, withAssistantByState, paintCharacter, type CharacterDirection, type RecolorArt } from './characterArt'
 import {
   GROUP_LABEL_H,
   dropGroup,
@@ -320,13 +320,13 @@ interface PropsSheetMeta extends DotSheetMeta {
 interface DotArt {
   /** 방향별 인물 (office-v5-down·up·right). left 는 right 를 뒤집어 그린다 */
   people: Record<CharacterDirection, Spritesheet>
-  /** 인물 프리셋 (정면 아틀라스의 목록. 세 방향 모두 같은 인물). 비서 전용 판을 읽었으면 pray 를 더한 것은 charactersOf */
+  /** 인물 프리셋 (정면 아틀라스의 목록. 세 방향 모두 같은 인물). 읽은 비서 전용 판의 인물(amy·pray)을 더한 것은 charactersOf */
   characters: DotCharacter[]
   /**
-   * 비서 전용 인물 판 (office-pray-down·up·right, 인물은 pray 하나). 비서가 있는 장면을 처음 그릴 때 읽기 시작한다 (null = 아직 안 읽음).
-   * 읽는 중·실패면 비서는 대체 인물(lead-suit)로 그리고, 다 읽으면 onRecolorLoaded 로 다시 그린다
+   * 비서 인물마다 전용 판 (office-<amy|pray>-down·up·right, 인물은 그 하나). 고른 인물의 것만 읽는다 — 처음엔 loadDotArt 가 같이, 인물을 바꾸면
+   * 그 장면을 그릴 때 (없음 = 아직 안 읽음). 읽는 중이면 그리지 않고(redraw), 실패면 비서는 대체 인물(lead-suit)로 그리고, 다 읽으면 onRecolorLoaded 로 다시 그린다
    */
-  assistantPeople: Record<CharacterDirection, Spritesheet> | 'loading' | 'failed' | null
+  assistantPeople: Map<AssistantCharacterId, AssistantPeople>
   /** 책상·의자·칸막이·부스·아이콘·화분 (office-v5-props) */
   props: Spritesheet
   propsMeta: PropsSheetMeta
@@ -360,7 +360,23 @@ interface DotArt {
   fronts: Map<string, Texture>
 }
 
+type AssistantPeople = Record<CharacterDirection, Spritesheet> | 'loading' | 'failed'
+
 const DIRECTIONS: CharacterDirection[] = ['down', 'up', 'right']
+
+/** 비서 인물의 세 방향 전용 판 (nearest 로) */
+async function loadAssistantSheets(character: AssistantCharacterId): Promise<Record<CharacterDirection, Spritesheet>> {
+  const atlas = assistantAtlasOf(character)
+  const [down, up, right] = await Promise.all(DIRECTIONS.map((direction) => Assets.load<Spritesheet>(`/office/${atlas[direction]}.json`)))
+  for (const sheet of [down, up, right]) sheet.textureSource.scaleMode = 'nearest'
+  return { down, up, right }
+}
+
+/** 지금 장면의 비서가 고른 인물 (비서가 없으면 null) */
+function assistantCharacterIn(sessions: Session[]): AssistantCharacterId | null {
+  const assistant = sessions.find((session) => session.isAssistant)
+  return assistant ? assistantCharacterOf(assistant.assistantCharacter) : null
+}
 /** office-v2 에서 쓰는 반복 타일: 벽·창밖 4시간대 */
 const ENV_TILES = /^(wall|view-.+)$/
 
@@ -379,7 +395,7 @@ async function loadSheetUncached(url: string): Promise<Spritesheet> {
 }
 
 /** 아틀라스들과 반복 타일을 읽고 확대를 nearest 로 (전역 기본값을 바꾸면 글자까지 바뀌어 텍스처마다) */
-async function loadDotArt(): Promise<DotArt> {
+async function loadDotArt(assistantCharacter: AssistantCharacterId | null): Promise<DotArt> {
   const [[down, up, right], props, env, wall, street, recolor, assistantPeople] = await Promise.all([
     Promise.all(DIRECTIONS.map((direction) => Assets.load<Spritesheet>(`/office/${CHARACTER_ATLAS[direction]}.json`))),
     loadSheetUncached(DOT_PROPS_URL),
@@ -390,14 +406,16 @@ async function loadDotArt(): Promise<DotArt> {
       console.error('도트 인물 색 바꾸기를 읽지 못해 기본색으로 그린다', error)
       return null
     }),
-    // 비서 전용 판도 같이 받는다 — 첫 그림부터 pray 로 그린다 (못 읽으면 failed: 대체 인물, 다음 마운트 때 loadAssistantPeople 이 다시)
-    Promise.all(DIRECTIONS.map((direction) => Assets.load<Spritesheet>(`/office/${ASSISTANT_ATLAS[direction]}.json`))).then(
-      ([assistantDown, assistantUp, assistantRight]): DotArt['assistantPeople'] => ({ down: assistantDown, up: assistantUp, right: assistantRight }),
-      (error: unknown): DotArt['assistantPeople'] => {
-        console.warn('비서 전용 인물 판을 읽지 못해 대체 인물로 그린다', error)
-        return 'failed'
-      },
-    ),
+    // 고른 비서 인물의 전용 판도 같이 받는다 — 첫 그림부터 그 인물로 그린다 (못 읽으면 failed: 대체 인물, 다음 마운트 때 loadAssistantPeople 이 다시)
+    assistantCharacter
+      ? loadAssistantSheets(assistantCharacter).then(
+          (sheets): DotArt['assistantPeople'] => new Map([[assistantCharacter, sheets]]),
+          (error: unknown): DotArt['assistantPeople'] => {
+            console.warn('비서 전용 인물 판을 읽지 못해 대체 인물로 그린다', error)
+            return new Map([[assistantCharacter, 'failed']])
+          },
+        )
+      : Promise.resolve<DotArt['assistantPeople']>(new Map()),
   ])
   const metaOf = <T = DotSheetMeta,>(sheet: Spritesheet) => (sheet.data.meta as unknown as { jkCorp: T }).jkCorp
   // office-v2 의 바닥·그룹·섬·Focus Zone·보도 타일은 office-v5-props·v6 타일로 바뀌어 읽지 않는다
@@ -412,8 +430,7 @@ async function loadDotArt(): Promise<DotArt> {
     ),
   )
   const people = { down, up, right }
-  const assistantSheets = assistantPeople && typeof assistantPeople === 'object' ? [assistantPeople.down, assistantPeople.up, assistantPeople.right] : []
-  for (const source of [...[down, up, right, props, env, wall, street, ...assistantSheets].map((sheet) => sheet.textureSource), ...tileEntries.map(([, tile]) => tile.texture.source)]) {
+  for (const source of [...[down, up, right, props, env, wall, street].map((sheet) => sheet.textureSource), ...tileEntries.map(([, tile]) => tile.texture.source)]) {
     source.scaleMode = 'nearest'
   }
   const propsMeta = metaOf<PropsSheetMeta>(props)
@@ -452,8 +469,9 @@ async function loadDotArt(): Promise<DotArt> {
  */
 let dotArtPromise: Promise<DotArt> | null = null
 
-function dotArtOnce(): Promise<DotArt> {
-  dotArtPromise ??= loadDotArt().catch((error: unknown) => {
+/** assistantCharacter = 처음 읽을 때 같이 받을 비서 전용 판 (그 뒤 마운트·인물 바꾸기는 loadAssistantPeople) */
+function dotArtOnce(assistantCharacter: AssistantCharacterId | null): Promise<DotArt> {
+  dotArtPromise ??= loadDotArt(assistantCharacter).catch((error: unknown) => {
     dotArtPromise = null
     throw error
   })
@@ -480,36 +498,40 @@ function recolorOf(art: DotArt, direction: CharacterDirection): RecolorArt | nul
   return state === 'loading' || state === 'failed' ? null : state
 }
 
-/** 비서 전용 판을 다시 읽는다 (처음엔 loadDotArt 가 같이 받는다. 못 읽은 뒤 다음 마운트에서 비서가 있는 장면일 때만). 다 읽거나 못 읽으면 onRecolorLoaded 로 다시 그린다 */
-function loadAssistantPeople(art: DotArt): void {
-  if (art.assistantPeople !== null) return
-  art.assistantPeople = 'loading'
-  Promise.all(DIRECTIONS.map((direction) => Assets.load<Spritesheet>(`/office/${ASSISTANT_ATLAS[direction]}.json`))).then(
-    ([down, up, right]) => {
-      for (const sheet of [down, up, right]) sheet.textureSource.scaleMode = 'nearest'
-      art.assistantPeople = { down, up, right }
+/** 비서 인물의 전용 판을 읽는다 (아직 안 읽었을 때만 — 처음 고른 인물은 loadDotArt 가 같이 받는다). 다 읽거나 못 읽으면 onRecolorLoaded 로 다시 그린다 */
+function loadAssistantPeople(art: DotArt, character: AssistantCharacterId): void {
+  if (art.assistantPeople.has(character)) return
+  art.assistantPeople.set(character, 'loading')
+  loadAssistantSheets(character).then(
+    (sheets) => {
+      art.assistantPeople.set(character, sheets)
       art.onRecolorLoaded()
     },
     (error: unknown) => {
       console.warn('비서 전용 인물 판을 읽지 못해 대체 인물로 그린다', error)
-      art.assistantPeople = 'failed'
+      art.assistantPeople.set(character, 'failed')
       art.onRecolorLoaded()
     },
   )
 }
 
-/** 인물 목록: 기존 판 + 비서 전용 판을 읽었으면 그 pray (읽기 전·실패면 비서는 dotLookOf 가 대체 인물로 고른다) */
-function charactersOf(art: DotArt): DotCharacter[] {
-  const people = art.assistantPeople
-  if (people === null || people === 'loading' || people === 'failed') return art.characters
-  return withAssistantCharacters(art.characters, (people.down.data.meta as unknown as { jkCorp: DotSheetMeta }).jkCorp.characters ?? [])
+/** 읽은 비서 전용 판들 (인물 → 세 방향 판) */
+function loadedAssistantPeople(art: DotArt): [AssistantCharacterId, Record<CharacterDirection, Spritesheet>][] {
+  return [...art.assistantPeople].flatMap(([character, people]) => (typeof people === 'object' ? [[character, people] as [AssistantCharacterId, Record<CharacterDirection, Spritesheet>]] : []))
 }
 
-/** 비서 전용 판의 meta.jkCorp (읽기 전·실패면 null). pray 의 라운지·퇴근 거리 자리 메타가 v5-props·v6 와 같은 키 경로로 있다 */
-function assistantMetaOf(art: DotArt, direction: CharacterDirection): AssistantSheetMeta | null {
-  const people = art.assistantPeople
-  if (people === null || people === 'loading' || people === 'failed') return null
-  return (people[direction].data.meta as unknown as { jkCorp?: AssistantSheetMeta }).jkCorp ?? null
+/** 인물 목록: 기존 판 + 읽은 비서 전용 판의 인물 (읽기 전·실패면 비서는 dotLookOf 가 대체 인물로 고른다) */
+function charactersOf(art: DotArt): DotCharacter[] {
+  const extra = loadedAssistantPeople(art).flatMap(([, people]) => (people.down.data.meta as unknown as { jkCorp: DotSheetMeta }).jkCorp.characters ?? [])
+  return extra.length > 0 ? withAssistantCharacters(art.characters, extra) : art.characters
+}
+
+/** 읽은 비서 전용 판마다 meta.jkCorp. 그 인물의 라운지·퇴근 거리 자리 메타가 v5-props·v6 와 같은 키 경로로 있다 */
+function assistantMetasOf(art: DotArt, direction: CharacterDirection): [AssistantCharacterId, AssistantSheetMeta][] {
+  return loadedAssistantPeople(art).flatMap(([character, people]) => {
+    const meta = (people[direction].data.meta as unknown as { jkCorp?: AssistantSheetMeta }).jkCorp
+    return meta ? [[character, meta] as [AssistantCharacterId, AssistantSheetMeta]] : []
+  })
 }
 
 interface AssistantSheetMeta {
@@ -517,31 +539,34 @@ interface AssistantSheetMeta {
   street?: Partial<Pick<StreetMeta, 'sideSeatLift' | 'headBox'>>
 }
 
-/** 라운지 자리 메타 + 전용 판의 pray 옆모습 높이 */
+/** 라운지 자리 메타 + 전용 판의 비서 인물 옆모습 높이 */
 function loungeMetaOf(art: DotArt): LoungeMeta | null {
   const base = art.propsMeta.lounge ?? null
-  const extra = assistantMetaOf(art, 'right')?.lounge?.sideOffsetY
-  if (!base || !extra) return base
-  return { ...base, sideOffsetY: withAssistantByState(base.sideOffsetY, extra) }
+  if (!base) return base
+  let sideOffsetY = base.sideOffsetY
+  for (const [character, meta] of assistantMetasOf(art, 'right')) sideOffsetY = withAssistantByState(sideOffsetY, meta.lounge?.sideOffsetY, character)
+  return sideOffsetY === base.sideOffsetY ? base : { ...base, sideOffsetY }
 }
 
-/** 퇴근 거리 메타 + 전용 판의 pray 카페 의자 높이(옆모습)·창 얼굴 머리 상자(정면) */
+/** 퇴근 거리 메타 + 전용 판의 비서 인물 카페 의자 높이(옆모습)·창 얼굴 머리 상자(정면) */
 function streetMetaOf(art: DotArt): StreetMeta {
   const base = art.streetMeta
-  const lift = assistantMetaOf(art, 'right')?.street?.sideSeatLift
-  const head = assistantMetaOf(art, 'down')?.street?.headBox?.[ASSISTANT_CHARACTER]
-  if (!lift && !head) return base
-  return {
-    ...base,
-    sideSeatLift: (withAssistantByState(base.sideSeatLift, lift) ?? {}) as StreetMeta['sideSeatLift'],
-    headBox: head ? { ...base.headBox, [ASSISTANT_CHARACTER]: head } : base.headBox,
+  let result = base
+  for (const [character, meta] of assistantMetasOf(art, 'right')) {
+    const lift = meta.street?.sideSeatLift
+    if (lift) result = { ...result, sideSeatLift: (withAssistantByState(result.sideSeatLift, lift, character) ?? {}) as StreetMeta['sideSeatLift'] }
   }
+  for (const [character, meta] of assistantMetasOf(art, 'down')) {
+    const head = meta.street?.headBox?.[character]
+    if (head) result = { ...result, headBox: { ...result.headBox, [character]: head } }
+  }
+  return result
 }
 
-/** 그 인물·방향 그림이 든 판 (pray 는 전용 판 — charactersOf 에 pray 가 있을 때만 그 인물로 그리므로 읽혀 있다) */
+/** 그 인물·방향 그림이 든 판 (비서 인물은 전용 판 — charactersOf 에 그 인물이 있을 때만 그 인물로 그리므로 읽혀 있다) */
 function peopleSheetOf(art: DotArt, direction: CharacterDirection, character: string): Spritesheet {
-  const people = art.assistantPeople
-  if (character === ASSISTANT_CHARACTER && people !== null && people !== 'loading' && people !== 'failed') return people[direction]
+  const people = isAssistantCharacter(character) ? art.assistantPeople.get(character) : undefined
+  if (people && typeof people === 'object') return people[direction]
   return art.people[direction]
 }
 
@@ -2090,7 +2115,7 @@ export function Office(props: Props) {
     const animations = new Set<AnimatedSprite>()
 
     // 아틀라스 읽기(렌더러가 필요 없다)를 app.init 과 같이 시작한다. 첫 그리기 전에 둘 다 끝나야 한다
-    const artLoad = dotArtOnce().then(
+    const artLoad = dotArtOnce(assistantCharacterIn(latest.current.sessions)).then(
       (loaded) => loaded,
       (error: unknown) => {
         console.error('사무실 그림(도트 에셋)을 읽지 못함', error)
@@ -2187,7 +2212,9 @@ export function Office(props: Props) {
           if (state === 'failed') art.recolor.delete(direction)
         }
         // 비서 전용 판도 못 읽었으면 마운트마다 다시 읽어 본다
-        if (art.assistantPeople === 'failed') art.assistantPeople = null
+        for (const [character, state] of art.assistantPeople) {
+          if (state === 'failed') art.assistantPeople.delete(character)
+        }
         const onRecolorLoaded = () => {
           if (!isDisposed) requestRedraw(true)
         }
@@ -2603,10 +2630,12 @@ export function Office(props: Props) {
           const { office, sessions, selectedId } = latest.current
           const now = Date.now()
           drawnSceneKey = sceneKeyAt(now)
-          // 비서가 있을 때만 전용 판을 받는다. 읽는 동안은 그리지 않는다 — 대체 인물이 잠깐 보였다 pray 로 바뀌지 않게 (다 읽거나 못 읽으면 onRecolorLoaded 가 다시 그린다. 못 읽으면 대체 인물)
-          if (sessions.some((session) => session.isAssistant)) {
-            loadAssistantPeople(art)
-            if (art.assistantPeople === 'loading') {
+          // 비서가 있을 때만 고른 인물의 전용 판을 받는다. 읽는 동안은 그리지 않는다 — 대체 인물이 잠깐 보였다 고른 인물로 바뀌지 않게, 인물을 바꿀 때도 앞 그림을 둔다
+          // (다 읽거나 못 읽으면 onRecolorLoaded 가 다시 그린다. 못 읽으면 대체 인물)
+          const assistantCharacter = assistantCharacterIn(sessions)
+          if (assistantCharacter) {
+            loadAssistantPeople(art, assistantCharacter)
+            if (art.assistantPeople.get(assistantCharacter) === 'loading') {
               drawnSceneKey = null
               return
             }

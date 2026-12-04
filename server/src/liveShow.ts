@@ -35,6 +35,8 @@ export interface LiveShowEvent {
   id: string
   sessionId: string
   targetName: string
+  /** 보내는 비서의 이름 (고른 인물을 따른다: Amy·Pray) */
+  fromName: string
   text: string
   openMs: number
   typingMs: number
@@ -125,7 +127,7 @@ export interface SendNowDeps {
  *   기다리는 사이 서버가 꺼지면 메시지는 pending 으로 남아 다음 시작 때 보내진다 (빠지지 않는다). 화면이 닫혀도 서버는 그대로 보낸다 (두 번 가지 않는다)
  * - 아니면(따라가는 화면 없음·미룰 때) 지연 없이 지금 시각으로 만들고 바로 회차를 돌린다 (전과 같다)
  */
-export async function sendNowWithShow(text: string, targetId: string, targetName: string, deps: SendNowDeps): Promise<SendNowResult> {
+export async function sendNowWithShow(text: string, targetId: string, targetName: string, fromName: string, deps: SendNowDeps): Promise<SendNowResult> {
   const startedAt = deps.now()
   const decision = deps.decide()
   const timing = decision.kind === 'send' && deps.hub.followerCount > 0 ? showTiming(text) : null
@@ -133,7 +135,7 @@ export async function sendNowWithShow(text: string, targetId: string, targetName
   const id = deps.add(new Date(dueAt).toISOString())
   const isShown =
     timing !== null &&
-    deps.hub.announce({ id, sessionId: targetId, targetName, text, openMs: timing.openMs, typingMs: timing.typingMs, holdMs: timing.holdMs })
+    deps.hub.announce({ id, sessionId: targetId, targetName, fromName, text, openMs: timing.openMs, typingMs: timing.typingMs, holdMs: timing.holdMs })
   // 예약 시각 전에 회차를 돌리면 "아직 때가 아님" 으로 남는다 — 타이머가 조금 일찍 깨도 그때까지 기다린다
   while (deps.now() < dueAt) await deps.sleep(dueAt - deps.now())
   const deferral = isShown ? deps.decide() : decision

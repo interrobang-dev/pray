@@ -626,6 +626,9 @@ header h1 {
   color: var(--accent-text);
   font-weight: 600;
 }
+.appearance-group-title:first-child {
+  margin-top: 0;
+}
 .needs-you-count {
   min-width: 16px;
   padding: 0 4px;
@@ -2684,6 +2687,38 @@ li.group.drop-after::after {
 .palette-chip.is-selected {
   border-color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent);
+}
+/* 설정 창 Assistant 탭: 비서 인물 칩 (머리 그림 + 이름). 칩 모양은 팔레트 견본 칩과 같다 */
+.assistant-characters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.assistant-character {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+.assistant-character-head {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-sm);
+  background: var(--avatar-bg) center / contain no-repeat;
+  image-rendering: pixelated;
+}
+.assistant-character-name {
+  min-width: 0;
+  font-size: calc(13px * var(--font-scale));
+}
+.assistant-character-note {
+  color: var(--muted);
+}
+/* Assistant 탭 안의 구역 제목 (Voice): 위 Character 와 띄운다 */
+.appearance-group-title {
+  margin: 8px 0 0;
+  font-size: calc(13px * var(--font-scale));
+  font-weight: 600;
 }
 /* 견본: 바탕 위 패널(글자 두 줄)과 강조색 점 */
 .palette-swatch {

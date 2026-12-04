@@ -1,5 +1,5 @@
 import { readFileSync, statSync } from 'node:fs'
-import { ASSISTANT_CHARACTER, withAssistantCharacters, type DotCharacter } from '@pray/host/dotCharacter'
+import { isAssistantCharacter, withAssistantCharacters, type DotCharacter } from '@pray/host/dotCharacter'
 import type { SessionCharacter } from '@pray/host/hq'
 
 /** 인물 프리셋 id 꼴 (아틀라스 meta.jkCorp.characters 의 id). 서버는 아틀라스를 읽지 않아 꼴만 본다 */
@@ -16,8 +16,8 @@ export function parseCharacter(body: unknown): SessionCharacter | null | undefin
   const { id, hair, top, isAuto } = body as { id?: unknown; hair?: unknown; top?: unknown; isAuto?: unknown }
   if (id === null) return null
   if (typeof id !== 'string' || !CHARACTER_ID.test(id)) return undefined
-  // 비서 전용 인물은 다른 세션이 고를 수 없다
-  if (id === ASSISTANT_CHARACTER) return undefined
+  // 비서 전용 인물(amy·pray)은 다른 세션이 고를 수 없다
+  if (isAssistantCharacter(id)) return undefined
   const color = (value: unknown): string | null | undefined =>
     value === null || value === undefined ? null : typeof value === 'string' && COLOR.test(value) ? value.toLowerCase() : undefined
   const hairColor = color(hair)
@@ -71,14 +71,15 @@ export function charactersOfSheet(sheet: unknown): DotCharacter[] | null {
 }
 
 /**
- * 화면과 같은 인물 목록: 정면 아틀라스(mainPath)의 인물 + 비서 전용 판(assistantPath)의 'pray' (withAssistantCharacters).
+ * 화면과 같은 인물 목록: 정면 아틀라스(mainPath)의 인물 + 비서 전용 판들(assistantPaths: office-amy-down·office-pray-down)의 그 인물 (withAssistantCharacters).
+ * 어느 인물을 비서로 그릴지는 dotLookOf 가 세션의 assistantCharacter 로 고른다.
  * 정면 아틀라스를 못 읽으면 null, 전용 판은 없거나 못 읽어도 조용히 빼고 준다 (그러면 비서는 대체 인물로 보이고 그 인물이 "쓰는 중" 으로 세어진다)
  */
-export function makeCharacterListReader(mainPath: string, assistantPath: string): () => DotCharacter[] | null {
+export function makeCharacterListReader(mainPath: string, assistantPaths: string[]): () => DotCharacter[] | null {
   const readMain = makeCharacterSheetReader(mainPath)
-  const readAssistant = makeCharacterSheetReader(assistantPath, { isQuiet: true })
+  const readAssistants = assistantPaths.map((path) => makeCharacterSheetReader(path, { isQuiet: true }))
   return () => {
     const characters = readMain()
-    return characters ? withAssistantCharacters(characters, readAssistant() ?? []) : null
+    return characters ? withAssistantCharacters(characters, readAssistants.flatMap((read) => read() ?? [])) : null
   }
 }

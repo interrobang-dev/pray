@@ -33,7 +33,7 @@ function pcVoiceLabel(voice: PcVoice): string {
 }
 
 /**
- * 설정 창 Voice 탭: 앱 전체 Live 가 비서 답을 읽을 엔진(PC voice·Device voice)·목소리·속도 (이 기기 localStorage, speechSettings.ts).
+ * 설정 창 Assistant 탭의 Voice 구역 (AssistantTab.tsx 의 .appearance-scroll 안에 그대로 놓인다): 앱 전체 Live 가 비서 답을 읽을 엔진(PC voice·Device voice)·목소리·속도 (이 기기 localStorage, speechSettings.ts).
  * PC voice = 이 PC 서버가 만든 소리 (모델을 [Download] 로 받아야 고를 수 있다 → .claude/rules/voice-pc.md).
  * Device voice 로 고를 수 있는 음성은 기기 내장 한국어 음성뿐이다 (클라우드 음성은 답 글이 밖으로 나간다). 규칙 → .claude/rules/voice.md
  * Live 가 켜져 있으면 [Test] 를 막는다 — 같은 읽기 엔진이라 Live 의 읽기를 끊고, 듣는 중이면 시험 소리를 받아 적는다
@@ -142,7 +142,7 @@ export function VoiceTab({ isLiveOn }: { isLiveOn: boolean }) {
   const canTest = isPc ? isPcReady : !!list && list.kind !== null && !(list.canChooseVoice && !hasVoice)
 
   return (
-    <div className="appearance-scroll">
+    <>
       {pc !== null && (
         <section className="appearance-section">
           <span className="appearance-label">Engine</span>
@@ -267,6 +267,6 @@ export function VoiceTab({ isLiveOn }: { isLiveOn: boolean }) {
           ? "Live reads the assistant's replies with a voice made on this PC. Saved on this device."
           : "Live reads the assistant's replies with an on-device voice. Saved on this device."}
       </span>
-    </div>
+    </>
   )
 }

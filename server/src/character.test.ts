@@ -6,8 +6,9 @@ import { charactersOfSheet, makeCharacterListReader, makeCharacterSheetReader, p
 
 describe('parseCharacter', () => {
   it("rejects the assistant's own character", () => {
+    expect(parseCharacter({ id: 'amy' })).toBeUndefined()
     expect(parseCharacter({ id: 'pray' })).toBeUndefined()
-    expect(parseCharacter({ id: 'pray-2' })).toEqual({ id: 'pray-2', hair: null, top: null })
+    expect(parseCharacter({ id: 'amy-2' })).toEqual({ id: 'amy-2', hair: null, top: null })
   })
 
   it('accepts a preset id with default colors', () => {
@@ -67,18 +68,22 @@ describe('makeCharacterSheetReader', () => {
 })
 
 describe('makeCharacterListReader', () => {
-  it('adds pray from the dedicated sheet only when that sheet reads, and needs the main sheet', () => {
+  it('adds each assistant character from its dedicated sheet only when that sheet reads, and needs the main sheet', () => {
     const dir = mkdtempSync(join(tmpdir(), 'jk-sheet-'))
     try {
       const main = join(dir, 'main.json')
+      const amy = join(dir, 'amy.json')
       const pray = join(dir, 'pray.json')
-      const read = makeCharacterListReader(main, pray)
-      writeFileSync(pray, JSON.stringify({ meta: { jkCorp: { characters: [{ id: 'pray', pool: 'member', gender: 'female' }] } } }))
+      const read = makeCharacterListReader(main, [amy, pray])
+      writeFileSync(amy, JSON.stringify({ meta: { jkCorp: { characters: [{ id: 'amy', pool: 'member', gender: 'female' }] } } }))
       expect(read()).toBeNull()
       writeFileSync(main, JSON.stringify({ meta: { jkCorp: { characters: [{ id: 'lead-suit', pool: 'lead' }] } } }))
+      expect(read()?.map((c) => c.id)).toEqual(['lead-suit', 'amy'])
+      writeFileSync(pray, JSON.stringify({ meta: { jkCorp: { characters: [{ id: 'pray', pool: 'member', gender: 'female' }] } } }))
+      expect(read()?.map((c) => c.id)).toEqual(['lead-suit', 'amy', 'pray'])
+      writeFileSync(amy, '{ broken')
       expect(read()?.map((c) => c.id)).toEqual(['lead-suit', 'pray'])
-      writeFileSync(pray, '{ broken')
-      expect(read()?.map((c) => c.id)).toEqual(['lead-suit'])
+      rmSync(amy)
       rmSync(pray)
       expect(read()?.map((c) => c.id)).toEqual(['lead-suit'])
     } finally {

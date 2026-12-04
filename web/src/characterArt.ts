@@ -1,4 +1,4 @@
-import { ASSISTANT_CHARACTER, ASSISTANT_SHEET, CHARACTER_SHEET, type DotCharacter, type DotLook } from '@pray/host/dotCharacter'
+import { assistantSheetOf, CHARACTER_SHEET, isAssistantCharacter, type AssistantCharacterId, type DotCharacter, type DotLook } from '@pray/host/dotCharacter'
 import { parseHex, recolorPixels, type RecolorSlot } from './recolor'
 
 /** 인물을 그리는 방향. left 는 right 를 좌우로 뒤집어 그려 아틀라스가 없다 */
@@ -6,23 +6,27 @@ export type CharacterDirection = 'down' | 'up' | 'right'
 
 /** 방향별 인물 아틀라스 판 이름 (office-v5). 색 바꾸기 마스크는 `<판>-recolor` (tools/sprites/mask.py) */
 export const CHARACTER_ATLAS: Record<CharacterDirection, string> = { down: CHARACTER_SHEET, up: 'office-v5-up', right: 'office-v5-right' }
-/** 비서 전용 인물(pray) 판. 꼴은 office-v5 의 같은 방향 판과 같고 인물은 pray 하나 (-recolor·-head 도 같은 꼴) */
-export const ASSISTANT_ATLAS: Record<CharacterDirection, string> = { down: ASSISTANT_SHEET, up: 'office-pray-up', right: 'office-pray-right' }
+/** 비서 전용 인물(amy·pray) 판 office-<인물>-<방향>. 꼴은 office-v5 의 같은 방향 판과 같고 인물은 그 하나 (-recolor·-head 도 같은 꼴) */
+export function assistantAtlasOf(character: AssistantCharacterId): Record<CharacterDirection, string> {
+  const down = assistantSheetOf(character)
+  return { down, up: down.replace(/-down$/, '-up'), right: down.replace(/-down$/, '-right') }
+}
 /** 그 인물·방향 그림이 든 판 이름 */
 export function atlasOf(direction: CharacterDirection, character: string): string {
-  return character === ASSISTANT_CHARACTER ? ASSISTANT_ATLAS[direction] : CHARACTER_ATLAS[direction]
+  return isAssistantCharacter(character) ? assistantAtlasOf(character)[direction] : CHARACTER_ATLAS[direction]
 }
 
-/** 인물별 자리 메타(상태 → 인물 → 값)에 전용 판 메타의 pray 값만 더한다 (라운지 sideOffsetY·거리 sideSeatLift. 전용 판에 없으면 그대로) */
+/** 인물별 자리 메타(상태 → 인물 → 값)에 전용 판 메타의 그 비서 인물 값만 더한다 (라운지 sideOffsetY·거리 sideSeatLift. 전용 판에 없으면 그대로) */
 export function withAssistantByState<T>(
   base: Partial<Record<string, Record<string, T>>> | undefined,
   extra: Partial<Record<string, Record<string, T>>> | undefined,
+  character: AssistantCharacterId,
 ): Partial<Record<string, Record<string, T>>> | undefined {
   if (!extra) return base
   const merged = { ...base }
   for (const [state, values] of Object.entries(extra)) {
-    if (values?.[ASSISTANT_CHARACTER] === undefined) continue
-    merged[state] = { ...merged[state], [ASSISTANT_CHARACTER]: values[ASSISTANT_CHARACTER] }
+    if (values?.[character] === undefined) continue
+    merged[state] = { ...merged[state], [character]: values[character] }
   }
   return merged
 }
@@ -159,7 +163,7 @@ const headPromises = new Map<string, Promise<HeadArt>>()
 
 /**
  * 머리 아틀라스·마스크를 판마다 한 번만 읽는다 (실패하면 다음에 다시). 목록 머리·인물 목록은 정면 아틀라스에서 머리만 모은 작은 판
- * `<판>-head` (tools/sprites/heads.mts) — 폰은 전신을 받지 않는다. 비서 전용 판은 ASSISTANT_ATLAS.down 을 준다
+ * `<판>-head` (tools/sprites/heads.mts) — 폰은 전신을 받지 않는다. 비서 전용 판은 assistantAtlasOf(인물).down 을 준다
  */
 export function loadHeadArt(sheet: string = CHARACTER_ATLAS.down): Promise<HeadArt> {
   const cached = headPromises.get(sheet)

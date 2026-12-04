@@ -5,7 +5,8 @@ import { DEFAULT_APPEARANCE, FONT_SIZE_OPTIONS, accentBase, accentSurface, accen
 import { appearance, setAppearance, setThemeChoice, subscribeTheme, themeChoice, themeMode } from './theme'
 import { ChatStyleTab } from './ChatStyleTab'
 import { NotificationsTab } from './NotificationsTab'
-import { VoiceTab } from './VoiceTab'
+import { AssistantTab } from './AssistantTab'
+import type { AssistantCharacterId } from '@pray/host/dotCharacter'
 import { fetchVoiceAvailable } from './voiceInput'
 import { liveKind } from './voiceLiveInput'
 
@@ -39,17 +40,17 @@ const MODE_OPTIONS: { value: ThemeChoice; label: string }[] = [
   { value: 'system', label: 'System' },
 ]
 
-type Tab = 'app' | 'chat' | 'voice' | 'notifications'
+type Tab = 'app' | 'chat' | 'assistant' | 'notifications'
 
-const TAB_LABEL: Record<Tab, string> = { app: 'App', chat: 'Chat', voice: 'Voice', notifications: 'Notifications' }
+const TAB_LABEL: Record<Tab, string> = { app: 'App', chat: 'Chat', assistant: 'Assistant', notifications: 'Notifications' }
 
 /**
- * 설정 창 "Settings" (목록 헤더 톱니 버튼). 탭 App(앱 전체) · Chat(대화 모양, ChatStyleTab.tsx) · Voice(Live 답 읽기 목소리·속도, VoiceTab.tsx) · Notifications(이 PC 트레이 알림, NotificationsTab.tsx).
- * App·Chat 은 바꾸면 바로 걸리고 이 브라우저에 저장된다 (theme.ts). Voice 는 이 기기 (speechSettings.ts), Notifications 는 서버에 저장된다.
- * Voice 탭은 헤더 Live 버튼이 보이는 때(GET /api/voice true + Live 마이크 경로)만 있다.
+ * 설정 창 "Settings" (목록 헤더 톱니 버튼). 탭 App(앱 전체) · Chat(대화 모양, ChatStyleTab.tsx) · Assistant(비서 인물 + Live 답 읽기 목소리·속도, AssistantTab.tsx) · Notifications(이 PC 트레이 알림, NotificationsTab.tsx).
+ * App·Chat 은 바꾸면 바로 걸리고 이 브라우저에 저장된다 (theme.ts). 비서 인물·Notifications 는 서버, 목소리는 이 기기 (speechSettings.ts) 에 저장된다.
+ * Assistant 탭은 늘 있고, 그 안 Voice 구역만 헤더 Live 버튼이 보이는 때(GET /api/voice true + Live 마이크 경로)만 있다.
  * 열 때는 늘 App 탭이다
  */
-export function AppearanceModal({ onClose, isLiveOn }: { onClose: () => void; isLiveOn: boolean }) {
+export function AppearanceModal({ onClose, isLiveOn, assistantCharacter }: { onClose: () => void; isLiveOn: boolean; assistantCharacter: AssistantCharacterId | null }) {
   const [tab, setTab] = useState<Tab>('app')
   const [hasVoice, setHasVoice] = useState(false)
   useEffect(() => {
@@ -61,7 +62,7 @@ export function AppearanceModal({ onClose, isLiveOn }: { onClose: () => void; is
       isCurrent = false
     }
   }, [])
-  const tabs: Tab[] = hasVoice ? ['app', 'chat', 'voice', 'notifications'] : ['app', 'chat', 'notifications']
+  const tabs: Tab[] = ['app', 'chat', 'assistant', 'notifications']
   // Chat 탭은 미리보기를 왼쪽에 다 보이게 창을 넓힌다 (.is-chat)
   return (
     <Modal title="Settings" onClose={onClose} className={tab === 'chat' ? 'appearance-modal is-chat' : 'appearance-modal'} hasCloseButton>
@@ -72,7 +73,7 @@ export function AppearanceModal({ onClose, isLiveOn }: { onClose: () => void; is
           </button>
         ))}
       </div>
-      {tab === 'app' ? <AppTab /> : tab === 'chat' ? <ChatStyleTab /> : tab === 'voice' ? <VoiceTab isLiveOn={isLiveOn} /> : <NotificationsTab />}
+      {tab === 'app' ? <AppTab /> : tab === 'chat' ? <ChatStyleTab /> : tab === 'assistant' ? <AssistantTab assistantCharacter={assistantCharacter} hasVoice={hasVoice} isLiveOn={isLiveOn} /> : <NotificationsTab />}
     </Modal>
   )
 }

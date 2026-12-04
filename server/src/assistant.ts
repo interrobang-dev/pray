@@ -9,9 +9,8 @@ import type { Session } from './types.js'
  * 비서 = Pray 가 전용 폴더에 만든 웹 세션 하나. 사람과 대화하며 비서 MCP 도구로 다른 세션을 보고, 사람이 확인한 지시만 보낸다
  */
 
-/** 비서 세션의 역할 칩·이름 (hq positions·sessionNames 에 넣는다. 사람이 바꿀 수 있다) */
+/** 비서 세션의 역할 칩 (hq positions 에 넣는다). 이름은 고른 인물을 따른다 — @pray/host/dotCharacter 의 assistantNameOf */
 export const ASSISTANT_POSITION = 'Assistant'
-export const ASSISTANT_NAME = 'Pray'
 
 /** prepare 뒤 이 시간이 지나면 확인 ID 는 쓸 수 없다 */
 export const CONFIRM_TTL_MS = 5 * 60_000

@@ -51,8 +51,19 @@ import { LEAD_POSITION, MEMBER_POSITION, editableNameOf, modalName, modalPositio
 import { PositionChip } from './PositionChip'
 import { CharacterPicker, type CharacterChoice } from './CharacterPicker'
 import { seatPlaceOf } from './dotState'
-import { ASSISTANT_ATLAS, headImageUrl, loadHeadArt, type HeadArt } from './characterArt'
-import { ASSISTANT_CHARACTER, assignCharacter, charactersInUse, dotLookOf, withAssistantCharacters, type DotCharacter, type DotLook } from '@pray/host/dotCharacter'
+import { assistantAtlasOf, headImageUrl, loadHeadArt, type HeadArt } from './characterArt'
+import {
+  assignCharacter,
+  assistantCharacterOf,
+  assistantNameOf,
+  charactersInUse,
+  dotLookOf,
+  isAssistantCharacter,
+  withAssistantCharacters,
+  type AssistantCharacterId,
+  type DotCharacter,
+  type DotLook,
+} from '@pray/host/dotCharacter'
 import {
   attendanceOf,
   currentSessionId,
@@ -91,7 +102,12 @@ import { bannerOf, nextOutage, presentWebIds, type Outage, type RestartTarget } 
 interface Snapshot {
   isHostReachable: boolean
   sessions: Session[]
+  /** 설정 창 Assistant 탭에서 고른 비서 인물 (옛 서버 응답엔 없다 — 그러면 amy) */
+  assistantCharacter?: AssistantCharacterId
 }
+
+/** 첫 목록을 받기 전의 빈 목록 (받았는지는 이것과 같은지로 본다) */
+const INITIAL_SNAPSHOT: Snapshot = { isHostReachable: false, sessions: [] }
 
 const EMPTY_OFFICE: OfficeData = { groups: [], teams: [] }
 /** 옛 서버 응답(scheduledMessages 없음)에 대화 탭에 넘기는 빈 목록 (렌더마다 새 배열을 만들지 않게) */
@@ -285,7 +301,7 @@ function moveTo(ids: string[], id: string, dropIndex: number): string[] {
  * 그 헤더 버튼(Appearance·Search·사무실)을 이 자리에 portal 로 그린다 (자리가 아직 없으면 잠깐 안 보인다)
  */
 export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; titleBarActions?: HTMLElement | null }) {
-  const [snapshot, setSnapshot] = useState<Snapshot>({ isHostReachable: false, sessions: [] })
+  const [snapshot, setSnapshot] = useState<Snapshot>(INITIAL_SNAPSHOT)
   const [office, setOffice] = useState<OfficeData>(EMPTY_OFFICE)
   const [isConnected, setIsConnected] = useState(false)
   /** 서버·호스트가 끊겼다 다시 붙기까지 (위쪽 띠, reconnect.ts). 끊기지 않았으면 null */
@@ -403,8 +419,8 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   const [isOfficeHidden, setIsOfficeHidden] = useState(readIsOfficeHidden)
   /** 목록 아바타를 도트 인물 머리로 그릴 아틀라스. 읽기 전·못 읽으면 빈 칩 */
   const [dotHeadArt, setDotHeadArt] = useState<HeadArt | null>(null)
-  /** 비서 전용 판(pray)의 머리 아틀라스. 본 판과 같이 받아 같이 넣는다. 못 읽으면 비서는 대체 인물(lead-suit) 머리 */
-  const [assistantHeadArt, setAssistantHeadArt] = useState<HeadArt | null>(null)
+  /** 비서 인물(amy·pray)마다 전용 판의 머리 아틀라스. 고른 인물 것만 받는다. null = 못 읽음 — 비서는 대체 인물(lead-suit) 머리 */
+  const [assistantHeadArts, setAssistantHeadArts] = useState<ReadonlyMap<AssistantCharacterId, HeadArt | null>>(() => new Map())
   /** 데스크톱에서 사무실을 숨긴 화면: 패널이 목록 오른쪽 폭을 다 쓰고, 세션을 안 골랐으면 그 자리에 안내 */
   const isOfficeHiddenLayout = !isNarrow && isOfficeHidden
   /** 사무실이 보일 때 오른쪽 패널 폭. 패널 왼쪽 가장자리를 끌어 바꾼다 (CSS 가 창 폭에 맞춰 다시 줄인다) */
@@ -443,18 +459,11 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   const nextListScrollIdRef = useRef(1)
   const tasksTeam = tasksTeamId ? office.teams.find((t) => t.id === tasksTeamId) : undefined
 
-  // 비서 전용 머리 판(약 3KB)도 본 판과 같이 받아 같이 넣는다 — 목록이 온 뒤 따로 받으면 그동안 대체 인물·빈 칩이 잠깐 보였다
   useEffect(() => {
     let isCurrent = true
-    const assistantLoad = loadHeadArt(ASSISTANT_ATLAS.down).catch((error: unknown) => {
-      console.warn('비서 전용 인물 판을 읽지 못해 대체 인물로 그린다', error)
-      return null
-    })
-    Promise.all([loadHeadArt(), assistantLoad]).then(
-      ([art, assistantArt]) => {
-        if (!isCurrent) return
-        setDotHeadArt(art)
-        setAssistantHeadArt(assistantArt)
+    loadHeadArt().then(
+      (art) => {
+        if (isCurrent) setDotHeadArt(art)
       },
       (error: unknown) => console.error('목록 아바타용 도트 인물을 읽지 못해 빈 칩으로 둔다', error),
     )
@@ -463,16 +472,47 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
     }
   }, [])
 
-  /** 목록 아바타·자동 인물이 보는 인물 목록 (기존 + 비서 전용 판을 읽었으면 pray). 머리 판을 읽기 전이면 null */
-  const dotCharacters = useMemo(
-    () => (dotHeadArt ? withAssistantCharacters(dotHeadArt.sheet.characters, assistantHeadArt?.sheet.characters ?? []) : null),
-    [dotHeadArt, assistantHeadArt],
-  )
+  /** 고른 비서 인물. 첫 목록을 받기 전에는 모른다(null) */
+  const assistantCharacter = snapshot === INITIAL_SNAPSHOT ? null : assistantCharacterOf(snapshot.assistantCharacter)
+  // 고른 비서 인물의 전용 머리 판(약 3KB)만 받는다. 인물을 바꾸면 새 인물 것을 받는다 (판 이름마다 캐시라 설정 창 칩이 이미 받았으면 바로 온다)
+  useEffect(() => {
+    if (!assistantCharacter || assistantHeadArts.has(assistantCharacter)) return
+    let isCurrent = true
+    loadHeadArt(assistantAtlasOf(assistantCharacter).down)
+      .catch((error: unknown) => {
+        console.warn('비서 전용 인물 판을 읽지 못해 대체 인물로 그린다', error)
+        return null
+      })
+      .then((art) => {
+        if (isCurrent) setAssistantHeadArts((previous) => new Map(previous).set(assistantCharacter, art))
+      })
+    return () => {
+      isCurrent = false
+    }
+  }, [assistantCharacter, assistantHeadArts])
 
-  /** 통화 카드의 Pray 얼굴 (비서 세션의 머리 그림. 판을 못 읽었으면 null — 카드는 로고로 그린다) */
+  // 첫 화면은 본 판과 고른 비서 인물 판이 다 와야 머리를 그린다 — 목록이 온 뒤 따로 넣으면 그동안 대체 인물·빈 칩이 잠깐 보였다. 한 번 그린 뒤(인물 바꾸기)는 기다리지 않는다
+  const wasHeadArtReadyRef = useRef(false)
+  const isHeadArtReady =
+    dotHeadArt !== null && assistantCharacter !== null && (wasHeadArtReadyRef.current || assistantHeadArts.has(assistantCharacter))
+  if (isHeadArtReady) wasHeadArtReadyRef.current = true
+
+  /** 목록 아바타·자동 인물이 보는 인물 목록 (기존 + 읽은 비서 전용 판의 인물). 머리 판을 읽기 전이면 null */
+  const dotCharacters = useMemo(
+    () =>
+      dotHeadArt && isHeadArtReady
+        ? withAssistantCharacters(dotHeadArt.sheet.characters, [...assistantHeadArts.values()].flatMap((art) => art?.sheet.characters ?? []))
+        : null,
+    [dotHeadArt, assistantHeadArts, isHeadArtReady],
+  )
+  /** 그 인물의 머리가 든 판 (비서 인물은 전용 판) */
+  const headArtOf = (look: DotLook | null): HeadArt | null =>
+    look && isAssistantCharacter(look.id) ? (assistantHeadArts.get(look.id) ?? null) : dotHeadArt
+
+  /** 통화 카드의 비서 얼굴 (비서 세션의 머리 그림. 판을 못 읽었으면 null — 카드는 로고로 그린다) */
   const liveAssistant = snapshot.sessions.find((session) => session.isAssistant && attendanceOf(session) !== 'off')
   const liveAssistantLook = liveAssistant && dotCharacters ? dotLookOf(liveAssistant, dotCharacters) : null
-  const liveHeadArt = liveAssistantLook?.id === ASSISTANT_CHARACTER ? assistantHeadArt : dotHeadArt
+  const liveHeadArt = headArtOf(liveAssistantLook)
   const assistantFaceUrl = liveAssistantLook && liveHeadArt ? headImageUrl(liveHeadArt, liveAssistantLook) : null
 
   // 첫 목록이 그려진 뒤 한가할 때 나머지 조각을 미리 받는다 (탭을 처음 여는 기다림과 웹 업데이트 뒤 못 받는 일을 줄인다). 사무실은 보일 때만 받는다
@@ -2051,7 +2091,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   /** 세션 아바타: 도트 인물 머리 그림 + 상태 테두리 클래스 (목록 세션 줄·첫 화면 최근 세션) */
   function renderAvatar(session: Session) {
     const look = dotCharacters ? dotLookOf(session, dotCharacters) : null
-    const headArt = look?.id === ASSISTANT_CHARACTER ? assistantHeadArt : dotHeadArt
+    const headArt = headArtOf(look)
     const headUrl = look && headArt ? headImageUrl(headArt, look) : null
     const attendance = attendanceOf(session)
     const ring = attendance === 'present' ? (seatPlaceOf(session, now) === 'desk' ? session.status : 'lounge') : attendance
@@ -2244,7 +2284,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
         </div>
       )}
       {hasTitleBar && <UpdateBand />}
-      <LiveCall live={assistantLive} faceUrl={assistantFaceUrl} />
+      <LiveCall live={assistantLive} faceUrl={assistantFaceUrl} name={assistantNameOf(assistantCharacter ?? 'amy')} />
       <main
         ref={layoutRef}
         className={`layout${hasPanel ? ' with-panel' : ''}${isOfficeHiddenLayout ? ' office-hidden' : ''}${isPanelResizing ? ' panel-resizing' : ''}${isSidebarResizing ? ' sidebar-resizing' : ''}`}
@@ -2695,7 +2735,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
             )}
           </section>
         )}
-        {isAppearanceOpen && <AppearanceModal onClose={() => setIsAppearanceOpen(false)} isLiveOn={assistantLive.isOn} />}
+        {isAppearanceOpen && <AppearanceModal onClose={() => setIsAppearanceOpen(false)} isLiveOn={assistantLive.isOn} assistantCharacter={assistantCharacter} />}
         {isCommandPaletteOpen && (
           <CommandPalette
             sessions={snapshot.sessions}

@@ -34,7 +34,7 @@ import {
   type NotificationSettings,
 } from './notificationSettings'
 import {
-  ASSISTANT_FACE_SHEET,
+  assistantFaceSheetOf,
   buildFaceArt,
   FACE_SHEET,
   faceFileKey,
@@ -446,13 +446,13 @@ async function sessionFace(session: NotifySession | undefined): Promise<{ key: s
     console.warn(`알림 인물 그림을 못 받아 Pray 마크로 띄운다: ${String(error)}`)
     return null
   }
-  // 비서는 전용 판(pray)을 더 받는다. 못 받으면 대체 인물(lead-suit) 얼굴
+  // 비서는 고른 인물(amy·pray)의 전용 판을 더 받는다. 못 받으면 대체 인물(lead-suit) 얼굴
   if (session.isAssistant) {
-    const assistant = await loadFaceArt(ASSISTANT_FACE_SHEET).catch((error: unknown) => {
+    const assistant = await loadFaceArt(assistantFaceSheetOf(session.assistantCharacter)).catch((error: unknown) => {
       console.warn(`비서 전용 인물 판을 못 받아 대체 인물로 띄운다: ${String(error)}`)
       return null
     })
-    art = withAssistantFaces(art, assistant)
+    art = withAssistantFaces(art, assistant, session.assistantCharacter)
   }
   const look = dotLookOf(session, art.characters)
   const face = look ? facePixels(art, look) : null

@@ -18,8 +18,8 @@ export function LiveTyping({ show }: { show: LiveShow }) {
   const { stage, typed } = showStageAt(show, now)
   if (stage === 'done' || stage === 'opening') return null
   return (
-    <div className={`live-typing ${stage}`} role="status" aria-label={`Pray is typing to ${show.targetName}`}>
-      <span className="live-typing-label">{stage === 'sending' ? 'Pray · Sending…' : 'Pray is typing'}</span>
+    <div className={`live-typing ${stage}`} role="status" aria-label={`${show.fromName} is typing to ${show.targetName}`}>
+      <span className="live-typing-label">{stage === 'sending' ? `${show.fromName} · Sending…` : `${show.fromName} is typing`}</span>
       <span className="live-typing-text">
         {typed}
         {stage === 'typing' && <span className="live-typing-caret" aria-hidden="true" />}

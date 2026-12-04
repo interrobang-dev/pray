@@ -90,6 +90,8 @@ import {
   type TeamPatch,
   readAssistant,
   setAssistant,
+  readAssistantCharacter,
+  setAssistantCharacter,
 } from '@pray/host/hq'
 import { normalizeCwd, partOfSession, teamOf } from '@pray/host/team'
 import { parseReminderAt } from '@pray/host/reminder'
@@ -100,7 +102,6 @@ import { NOTICE_PING, NOTICE_PING_MS, NoticeStream } from './noticeStream.js'
 import { LiveShowHub, sendNowWithShow } from './liveShow.js'
 import { ScheduledSender, sendDecision, type SendContext, type SessionActivity, type SubmitOutcome } from './scheduledSend.js'
 import {
-  ASSISTANT_NAME,
   ASSISTANT_POSITION,
   ASSISTANT_TOKEN_HEADER,
   CONFIRM_REJECTION_MESSAGES,
@@ -233,7 +234,18 @@ import type { AskQuestion } from './types.js'
 import { serialRunner } from './serialRunner.js'
 import { applySuggestion } from './suggestion.js'
 import { makeCharacterListReader, parseCharacter } from './character.js'
-import { ASSISTANT_SHEET, assignCharacter, CHARACTER_SHEET, charactersInUse, type CharacterInUse } from '@pray/host/dotCharacter'
+import {
+  ASSISTANT_CHARACTERS,
+  assignCharacter,
+  assistantCharacterOf,
+  assistantNameOf,
+  assistantSheetOf,
+  CHARACTER_SHEET,
+  charactersInUse,
+  isAssistantCharacter,
+  type AssistantCharacterId,
+  type CharacterInUse,
+} from '@pray/host/dotCharacter'
 import { answerBox, decideOutcome, judgeQueue, type QueueJudgement, type UnqueueProgress } from './unqueue.js'
 import { hasBusyWebSessions, switchImpact } from './switchImpact.js'
 import { BTW_TIMEOUT_MESSAGE, BTW_TIMEOUT_MS, BtwStore, parseBtwQuestion, parseBtwResult } from './btw.js'
@@ -549,6 +561,8 @@ async function snapshotPayload() {
   const names = listSessionNames()
   const questions = new Map([...heldQuestions].map(([id, held]) => [id, held.questions]))
   const assistantId = readAssistant()?.sessionId ?? null
+  const assistantCharacter = assistantCharacterOf(readAssistantCharacter())
+  const assistantName = assistantNameOf(assistantCharacter)
   const sessions = await listSessions(
       hookStates,
       webSessions,
@@ -570,10 +584,17 @@ async function snapshotPayload() {
     )
   return {
     isHostReachable: host.isReachable,
+    // 설정 창 Assistant 탭에서 고른 비서 인물 (amy·pray, 기본 amy). 화면이 고른 칩·미리 받을 전용 판을 정한다 (비서가 목록에 없어도 있다)
+    assistantCharacter,
     // 비서 세션 표시 (화면이 목록·헤더 버튼에 쓴다)
-    // 비서는 이름·역할이 고정이라 저장값(예전에 바꾼 것)과 상관없이 Pray · Assistant 로 내보낸다
+    // 비서는 이름이 고른 인물을 따르고(Amy·Pray) 역할은 Assistant 고정이라 저장값(예전에 바꾼 것)과 상관없이 이 값으로 내보낸다.
+    // assistantCharacter 는 dotLookOf(화면·트레이 알림 얼굴)가 비서 인물을 고르는 값이다
     sessions: assistantId
-      ? sessions.map((session) => (session.id === assistantId ? { ...session, isAssistant: true as const, name: ASSISTANT_NAME, position: ASSISTANT_POSITION } : session))
+      ? sessions.map((session) =>
+          session.id === assistantId
+            ? { ...session, isAssistant: true as const, assistantCharacter, name: assistantName, position: ASSISTANT_POSITION }
+            : session,
+        )
       : sessions,
   }
 }
@@ -695,8 +716,11 @@ app.get('/api/sessions', async (_req, res) => {
 /** 설치판 트레이는 앱 리소스의 빌드 결과를 PRAY_APP_WEB_DIST 로 준다 (없으면 저장소 web/dist·web/public) */
 const appWebDist = process.env.PRAY_APP_WEB_DIST
 const officeArtDir = appWebDist ? join(appWebDist, 'office') : join(import.meta.dirname, '..', '..', 'web', 'public', 'office')
-/** 기존 인물 + 비서 전용 판의 pray (전용 판이 없으면 빼고 — 비서는 대체 인물) */
-const readCharacterSheet = makeCharacterListReader(join(officeArtDir, `${CHARACTER_SHEET}.json`), join(officeArtDir, `${ASSISTANT_SHEET}.json`))
+/** 기존 인물 + 비서 전용 판들의 amy·pray (전용 판이 없으면 빼고 — 비서는 대체 인물) */
+const readCharacterSheet = makeCharacterListReader(
+  join(officeArtDir, `${CHARACTER_SHEET}.json`),
+  ASSISTANT_CHARACTERS.map((character) => join(officeArtDir, `${assistantSheetOf(character)}.json`)),
+)
 /** 방금 배정한 인물. 호스트가 띄워 세션 목록에 들기 전에 다음 배정이 오면(팀장이 팀원을 연달아 띄움) 같은 인물을 주지 않게 */
 const recentCharacters = new Map<string, CharacterInUse>()
 const RECENT_CHARACTER_MS = 60_000
@@ -1828,7 +1852,7 @@ app.patch('/api/sessions/:id', (req, res) => {
     res.status(400).json({ message: POSITION_FORMAT_MESSAGE })
     return
   }
-  // 비서는 이름·역할이 늘 Pray · Assistant 다 (목록도 저장값 대신 이 값을 보인다)
+  // 비서는 이름·역할이 늘 Amy · Assistant 다 (목록도 저장값 대신 이 값을 보인다)
   if (sessionId === readAssistant()?.sessionId) {
     res.status(409).json({ message: "The assistant's name and role can't be changed" })
     return
@@ -4063,6 +4087,11 @@ const liveShows = new LiveShowHub()
 
 type AssistantOpenResult = { sessionId: string; state: 'present' | 'break' | 'resumed' | 'created' } | { error: 'host-unreachable' }
 
+/** 지금 고른 비서 인물의 이름 (Amy·Pray). hq.json 을 못 읽으면 던진다 */
+function currentAssistantName(): string {
+  return assistantNameOf(assistantCharacterOf(readAssistantCharacter()))
+}
+
 /** 비서 전용 폴더 (설정 폴더 안. 팀 폴더가 아니라 Focus Zone 에 보인다) */
 function assistantDir(): string {
   return join(dataDir(), 'assistant')
@@ -4121,7 +4150,7 @@ async function startAssistant(): Promise<AssistantOpenResult> {
     return { sessionId: record.sessionId, state: 'resumed' }
   }
   if (!host.isReachable) return { error: 'host-unreachable' }
-  const next = prepareAssistant(ASSISTANT_NAME, ASSISTANT_POSITION)
+  const next = prepareAssistant(currentAssistantName(), ASSISTANT_POSITION)
   if (!sendAssistantSpawn(next)) return { error: 'host-unreachable' }
   const { sessionId } = next
   console.log(`비서 새로 만듦 (${sessionId.slice(0, 8)}${record ? `, 이전 ${record.sessionId.slice(0, 8)}` : ''})`)
@@ -4156,7 +4185,7 @@ type AssistantHandOverResult = { sessionId: string; previousSessionId: string } 
 
 /**
  * 비서 Hand over: 지금 비서를 끝내고(화면 종료와 같은 kill, dismissed 퇴근) 새 세션을 비서로 띄운 뒤 옛 비서 히스토리를 첫 메시지로 보낸다 (지시자 인계와 같은 handOverHistory).
- * 이름·역할은 늘 Pray · Assistant(고정), 인물·비서실·도구는 hq.json assistant 를 따라 새 세션으로 간다. 옛 비서는 토큰이 바뀌어 도구를 못 쓰고 다시 출근도 막힌다
+ * 이름은 고른 인물(Amy·Pray), 역할은 늘 Assistant, 인물·비서실·도구는 hq.json assistant 를 따라 새 세션으로 간다. 옛 비서는 토큰이 바뀌어 도구를 못 쓰고 다시 출근도 막힌다
  */
 async function handOverAssistant(): Promise<AssistantHandOverResult> {
   const record = readAssistant()
@@ -4167,7 +4196,8 @@ async function handOverAssistant(): Promise<AssistantHandOverResult> {
   const isRunning = host.sessions.some((s) => s.sessionId === oldId)
   // 휴식 중인 비서는 kill 이 닿지 않고 호스트가 나중에 되살려 비서 아닌 옛 세션이 다시 뜬다
   if (!isRunning && listWebSessions().some((s) => s.sessionId === oldId)) return { error: 'on-break' }
-  const next = prepareAssistant(ASSISTANT_NAME, ASSISTANT_POSITION)
+  const name = currentAssistantName()
+  const next = prepareAssistant(name, ASSISTANT_POSITION)
   // 옛 비서를 먼저 끝낸다 (같은 폴더의 두 claude 가 겹치는 때를 줄인다). 못 보냈으면 옛 비서를 되돌린다
   if (isRunning && !endWebSession(oldId)) {
     setAssistant(record)
@@ -4176,7 +4206,7 @@ async function handOverAssistant(): Promise<AssistantHandOverResult> {
   if (!sendAssistantSpawn(next)) return { error: 'host-unreachable' }
   const { sessionId } = next
   console.log(`비서 Hand over (${oldId.slice(0, 8)} → ${sessionId.slice(0, 8)})`)
-  handovers.set(sessionId, startHandover(oldId, ASSISTANT_NAME, Date.now()))
+  handovers.set(sessionId, startHandover(oldId, name, Date.now()))
   void handOverHistory(sessionId, oldId, 'assistant')
   return { sessionId, previousSessionId: oldId }
 }
@@ -4217,6 +4247,21 @@ async function keepAssistantAlive(): Promise<void> {
     isAssistantKeepFailing = true
   }
 }
+
+/**
+ * 설정 창 Assistant 탭의 비서 인물 고르기: { character: 'amy' | 'pray' } → { character }. hq.json assistant.character 에 둔다 (모든 기기의 목록·사무실·트레이 얼굴이 같게).
+ * 이름도 이 인물을 따른다(목록이 내보낼 때). 떠 있는 비서의 jsonl·지침은 바꾸지 않는다
+ */
+app.put('/api/assistant/character', (req, res) => {
+  const character = (req.body as { character?: unknown } | undefined)?.character
+  if (!isAssistantCharacter(character)) {
+    res.status(400).json({ message: 'Character must be amy or pray' })
+    return
+  }
+  setAssistantCharacter(character satisfies AssistantCharacterId)
+  res.json({ character })
+  void broadcast()
+})
 
 /** Live 가 비서를 잡을 때 (목록에 근무·휴식 비서가 없으면): 비서를 띄워 두고 그 세션 ID 를 준다 (없으면 만든다) */
 app.post('/api/assistant', async (_req, res) => {
@@ -4422,7 +4467,7 @@ app.post('/api/assistant/tools/sends/:confirmId/confirm', async (req, res) => {
   console.log(`비서 보내기 확인 → ${send.targetId.slice(0, 8)} (지금${liveShows.followerCount > 0 ? `, Live 따라가는 화면 ${liveShows.followerCount}개` : ''})`)
   // 지금 보내기: Live 로 따라가는 화면이 있으면 연출(그 세션 열기·입력칸에 치기)을 먼저 알리고 그 시간만큼 뒤에 보낸다 (liveShow.ts)
   // 카드·입력칸에 보이는 이름은 역할 없이 (화면이 역할 칩을 따로 둔다)
-  const result = await sendNowWithShow(send.text, send.targetId, target?.name ?? target?.title ?? send.targetId.slice(0, 8), {
+  const result = await sendNowWithShow(send.text, send.targetId, target?.name ?? target?.title ?? send.targetId.slice(0, 8), currentAssistantName(), {
     now: () => Date.now(),
     sleep,
     hub: liveShows,

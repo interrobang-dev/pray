@@ -32,6 +32,8 @@ import {
   unmarkArtifactDeleted,
   readAssistant,
   setAssistant,
+  readAssistantCharacter,
+  setAssistantCharacter,
   listGenders,
   listOffDuty,
   listPositions,
@@ -1181,6 +1183,20 @@ describe('assistant record', () => {
     setAssistant(RECORD)
     addWebSession({ sessionId: 's1', cwd: 'C:/x', createdAt: '2026-12-03T01:00:00.000Z' })
     expect(readAssistant()).toEqual(RECORD)
+  })
+
+  it('keeps the chosen character apart from the record: before it exists, across new records, and readAssistant leaves it out', () => {
+    expect(readAssistantCharacter()).toBeUndefined()
+    setAssistantCharacter('pray')
+    expect(readAssistant()).toBeNull()
+    expect(readAssistantCharacter()).toBe('pray')
+    setAssistant(RECORD)
+    expect(readAssistant()).toEqual(RECORD)
+    expect(readAssistantCharacter()).toBe('pray')
+    setAssistant({ ...RECORD, sessionId: 'next' })
+    setAssistantCharacter('amy')
+    expect(readAssistant()?.sessionId).toBe('next')
+    expect(readAssistantCharacter()).toBe('amy')
   })
 
   it('treats a malformed record as missing', () => {
