@@ -205,6 +205,9 @@ function writeStored(key: string, value: string) {
   }
 }
 
+/** Focus Zone 세션 추가 창의 폴더 자리 안내 (서버가 이 아래 새 폴더를 만든다. 끝내면 퇴근 기록 없이 목록에서 빠진다) */
+const FOCUS_FOLDER_NOTE = 'New folder under ~/.claude/pray/focus · Removed when ended'
+
 /** 세션 API 가 그 폴더를 ~/.claude.json 에 신뢰로 기록하지 못했을 때 (isTrustFailed) */
 const SESSION_TRUST_FAILED_MESSAGE =
   `Couldn't mark the folder as trusted. If this is the first session in this folder, allow trust yourself in the Terminal tab (leaving the default "No, exit" ends the session).`
@@ -1057,7 +1060,8 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
     try {
       response = await postJson('/api/sessions', 'POST', {
         character,
-        cwd: sessionForm.teamId ? undefined : form.get('cwd'),
+        // Focus Zone 은 서버가 ~/.claude/pray/focus 아래 새 폴더를 만들어 띄운다 (폴더를 보내지 않는다)
+        focus: sessionForm.teamId ? undefined : true,
         teamId: sessionForm.teamId ?? undefined,
         partId: sessionForm.partId ?? undefined,
         name: form.get('name'),
@@ -1865,7 +1869,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
         title={
           part ? `New session — Team "${team?.name}" · Part "${part.name}"` : team ? `New session — Team "${team.name}"` : 'New session — Focus Zone (no team)'
         }
-        subtitle={part?.worktree?.cwd ?? team?.cwd}
+        subtitle={part?.worktree?.cwd ?? team?.cwd ?? FOCUS_FOLDER_NOTE}
         onClose={() => setSessionForm(null)}
         className="character-modal"
       >
@@ -1897,7 +1901,6 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
               Starting ends {displayName(liveLeadToEnd)} first. A {part ? 'part' : 'team'} has one {leadLabel.toLowerCase()} at a time.
             </p>
           )}
-          {!team && <input name="cwd" placeholder="Folder path (e.g. D:\workspace\foo)" required autoFocus />}
           {/* 프로필 카드: 미리보기 | Role·Name · Auto(이름·인물 같이) · 색, 그 아래 인물 격자 */}
           <CharacterPicker
             currentAutoLook={(characters) => newSessionAutoLook(teamId, characters)}
@@ -1925,7 +1928,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
                     placeholder="Optional; empty = auto title"
                     value={sessionName}
                     onChange={(event) => setTypedSessionName(event.target.value)}
-                    autoFocus={Boolean(team)}
+                    autoFocus
                   />
                 </label>
               </div>

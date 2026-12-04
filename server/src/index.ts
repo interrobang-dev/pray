@@ -90,6 +90,8 @@ import {
   type TeamPatch,
   readAssistant,
   setAssistant,
+  addAssistantFocusSession,
+  listAssistantFocusSessions,
   readAssistantCharacter,
   setAssistantCharacter,
 } from '@pray/host/hq'
@@ -105,6 +107,9 @@ import {
   ASSISTANT_POSITION,
   ASSISTANT_TOKEN_HEADER,
   CONFIRM_REJECTION_MESSAGES,
+  focusEndProblem,
+  focusReadBackOf,
+  focusSessionPlanOf,
   CONFIRM_TTL_MS,
   ConfirmGate,
   dailySummaryOf,
@@ -131,6 +136,7 @@ import { assistantExtraArgs } from './assistantPrompt.js'
 import { layoutOffice, spotForNewTeam } from '../../web/src/officeLayout.js'
 import { setupFileLog } from '@pray/host/runtime'
 import { dataDir } from '@pray/host/dataDir'
+import { createFocusFolder, focusDirOf, isInFocusDir } from '@pray/host/focusZone'
 import { readConfig } from './config.js'
 import { buildVoicePrompt, cleanTranscript, MAX_PROMPT_CHARS, MAX_VOICE_BYTES, onDutyVoiceWords, MAX_VOICE_SECONDS, wavPcmBytes, type VoiceContext } from './voice.js'
 import { makeWhisperServer, VoiceError } from './whisperServer.js'
@@ -783,6 +789,8 @@ app.post('/api/sessions', async (req, res) => {
 
 interface StartSessionInput {
   cwd?: string
+  /** true 면 Focus Zone 새 세션: 서버가 `~/.claude/pray/focus/<시각-꼬리>` 를 새로 만들어 그 폴더로 띄운다 (cwd·teamId 와 같이 못 쓴다) */
+  focus?: unknown
   teamId?: string
   partId?: string
   prompt?: string
@@ -801,8 +809,19 @@ interface StartSessionInput {
  * POST /api/sessions 의 본체 (비서 팀 만들기의 팀장 띄우기도 이것을 쓴다). 거절은 { status, message }(화면용 영어),
  * 띄우면 { sessionId, isTrustFailed }. 호스트에 spawn 을 보낸 뒤의 office 알림·인계 시작까지 여기서 한다
  */
-async function startWebSession(input: StartSessionInput): Promise<{ sessionId: string; isTrustFailed: boolean } | { status: number; message: string }> {
-  const { cwd: rawCwd, teamId, partId, prompt, isLead, name, gender, position, carryOverHistory, replacesLead, character: rawCharacter } = input
+async function startWebSession(
+  input: StartSessionInput,
+  /** 서버 안에서만 (요청 본문으로 못 준다): 호스트에 spawn 을 보내기 직전에 새 세션 ID·폴더로 부른다 (비서 Focus Zone 세션 기록). 던지면 띄우지 않고 던진다 */
+  beforeSpawn?: (sessionId: string, cwd: string) => void,
+): Promise<{ sessionId: string; isTrustFailed: boolean } | { status: number; message: string }> {
+  const { cwd: rawCwd, teamId, partId, prompt, isLead, name, gender, position, carryOverHistory, replacesLead, character: rawCharacter, focus } = input
+  if (focus !== undefined && typeof focus !== 'boolean') {
+    return { status: 400, message: 'focus must be true or false' }
+  }
+  const isFocus = focus === true
+  if (isFocus && (rawCwd || teamId || partId)) {
+    return { status: 400, message: "A Focus Zone session can't take a folder or a team" }
+  }
   if (carryOverHistory !== undefined && typeof carryOverHistory !== 'boolean') {
     return { status: 400, message: 'carryOverHistory must be true or false' }
   }
@@ -817,8 +836,8 @@ async function startWebSession(input: StartSessionInput): Promise<{ sessionId: s
   if (part === undefined || (partId && !team)) {
     return { status: 404, message: 'Part not found' }
   }
-  const cwd = part?.worktree?.cwd ?? team?.cwd ?? rawCwd
-  if (!cwd) {
+  let cwd = part?.worktree?.cwd ?? team?.cwd ?? rawCwd
+  if (!cwd && !isFocus) {
     return { status: 400, message: 'cwd or teamId required' }
   }
   const parsedPosition = parsePositionInput(position)
@@ -867,6 +886,18 @@ async function startWebSession(input: StartSessionInput): Promise<{ sessionId: s
       }
     }
   }
+  // Focus Zone 은 거절할 이유를 다 본 뒤에 폴더를 만든다 (거절된 요청이 빈 폴더를 남기지 않게)
+  if (isFocus) {
+    try {
+      cwd = createFocusFolder(focusDirOf(dataDir()))
+    } catch (error) {
+      console.error('Focus Zone 폴더 만들기 실패', error)
+      return { status: 500, message: "Couldn't create the Focus Zone folder" }
+    }
+  }
+  if (!cwd) {
+    return { status: 400, message: 'cwd or teamId required' }
+  }
   const sessionId = randomUUID()
   if (isLead && team) {
     if (part) updatePart(team.id, part.id, { leadSessionId: sessionId })
@@ -893,6 +924,7 @@ async function startWebSession(input: StartSessionInput): Promise<{ sessionId: s
   if (character) setCharacter(sessionId, character)
   // 신뢰 확인 창(기본 "No, exit")에 막혀 세션이 꺼지지 않게 띄우기 전에 폴더를 신뢰로 기록한다. 실패해도 띄우고 화면이 경고한다
   const isTrustFailed = markFolderTrusted(cwd) === false
+  beforeSpawn?.(sessionId, cwd)
   const isSpawnSent = host.send({ type: 'spawn', sessionId, cwd, prompt: prompt || undefined, extraArgs })
   if (isLead || part) broadcastOffice()
   if (isSpawnSent && carryOverHistory === true && previousLeadId) {
@@ -2977,6 +3009,11 @@ app.post('/api/team', async (req, res) => {
     res.status(400).json({ message: 'name, cwd and groupId required' })
     return
   }
+  // Focus Zone 전용 폴더는 쓰고 버리는 세션 자리라 팀을 두지 않는다 (git init 보다 먼저)
+  if (isInFocusDir(cwd.trim(), focusDirOf(dataDir()))) {
+    res.status(400).json({ message: "Teams can't use the Focus Zone folder" })
+    return
+  }
   if (gitInit) {
     const isLocal = isThisPcRequest(req)
     const folder = isLocal ? normalizeFolderPath(cwd.trim()) : null
@@ -4398,7 +4435,7 @@ app.use('/api/assistant/tools', (req, res, next) => {
 
 app.get('/api/assistant/tools/overview', async (_req, res) => {
   const { sessions, isHostReachable } = await snapshotPayload()
-  res.json({ isHostReachable, ...overviewOf(sessions, listTeams(), readAssistant()?.sessionId ?? null) })
+  res.json({ isHostReachable, ...overviewOf(sessions, listTeams(), readAssistant()?.sessionId ?? null, listAssistantFocusSessions()) })
 })
 
 app.get('/api/assistant/tools/sessions/:id/conversation', async (req, res) => {
@@ -4578,7 +4615,7 @@ async function teamFolderFactsOf(folder: string): Promise<TeamFolderFacts> {
 
 /** 팀 만들기 판정: 입력·그룹·같은 폴더 팀·폴더 상태 (prepare 와 confirm 이 같이 쓴다) */
 async function assistantTeamCheck(plan: TeamPlan): Promise<{ steps: TeamSteps } | { problem: { status: number; message: string } }> {
-  const problem = teamPlanProblem(plan, readOffice())
+  const problem = teamPlanProblem(plan, readOffice(), focusDirOf(dataDir()))
   if (problem) return { problem }
   const steps = teamStepsOf(plan, await teamFolderFactsOf(plan.folder))
   return 'problem' in steps ? steps : { steps }
@@ -4726,6 +4763,117 @@ app.post('/api/assistant/tools/teams/:confirmId/confirm', async (req, res) => {
     lead: lead ?? { outcome: 'off' },
     note: teamLeadNote(lead),
   })
+})
+
+/**
+ * Focus Zone 임시 세션 1단계: 첫 지시·이름·역할을 보고 사람에게 읽어 줄 글을 준다. 아무것도 만들지 않는다.
+ * 첫 지시는 보내기와 같은 꼴 검사(parseScheduledText) + `-` 로 시작 거절 (claude 실행 인자로 넘기므로)
+ */
+app.post('/api/assistant/tools/focus-sessions', (req, res) => {
+  const { prompt: rawPrompt, name, role } = (req.body ?? {}) as { prompt?: unknown; name?: unknown; role?: unknown }
+  const text = parseScheduledText(rawPrompt)
+  if ('error' in text) {
+    res.status(400).json({ message: text.error === 'length' ? '첫 지시는 1~10,000자' : text.error === 'slash' ? '/ 로 시작하는 글(슬래시 명령)은 첫 지시로 쓰지 않는다' : '글이 \\ 로 끝나면 안 된다' })
+    return
+  }
+  const parsed = focusSessionPlanOf(text.text, name, parsePositionInput(role))
+  if ('problem' in parsed) {
+    res.status(parsed.problem.status).json({ message: parsed.problem.message })
+    return
+  }
+  if (!host.isReachable) {
+    res.status(503).json({ message: '세션 호스트에 연결되어 있지 않아 지금은 만들 수 없다. 잠시 뒤 다시 해라' })
+    return
+  }
+  const now = Date.now()
+  const pending = assistantGate.prepare({ kind: 'focus-session', id: randomUUID().slice(0, 8), ...parsed.plan }, now)
+  assistantGateSessionId ??= readAssistant()?.sessionId ?? null
+  res.json({
+    confirmId: pending.id,
+    name: parsed.plan.name,
+    role: parsed.plan.position,
+    expiresAt: new Date(now + CONFIRM_TTL_MS).toISOString(),
+    readBack: focusReadBackOf(parsed.plan),
+    next: '이 readBack 을 사람에게 읽어 주고 만들지 물은 뒤 차례를 끝내라. 사람이 승낙하면 그 다음 차례에 assistant_confirm_focus_session 을 불러라.',
+  })
+})
+
+/**
+ * Focus Zone 임시 세션 2단계 (ConfirmGate, 확인 한 번으로 만들기 + 첫 지시). 화면 Focus Zone 새 세션과 같은 startWebSession({ focus: true })
+ * — focus 폴더·신뢰·인물 자동 배정·이름·역할이 모두 그 안이다. 첫 지시는 그 함수의 prompt(claude 실행 인자)로 넘겨 claude 가 뜨면서 바로 받는다
+ * (pty 에 치지 않으므로 뜨기를 기다리거나 붙여넣기·Enter 시점을 맞출 일이 없고, extraArgs 가 아니라 resume 때 다시 보내지 않는다).
+ * spawn 직전에 hq assistantFocusSessions 에 적고(끝내기 도구의 허락) 지시 말풍선 기록을 남긴다
+ */
+app.post('/api/assistant/tools/focus-sessions/:confirmId/confirm', async (req, res) => {
+  const outcome = assistantGate.confirm('focus-session', req.params.confirmId, Date.now())
+  if ('rejection' in outcome) {
+    console.log(`비서 Focus Zone 세션 확인 거절 (${req.params.confirmId}): ${outcome.rejection}`)
+    res.status(409).json({ message: CONFIRM_REJECTION_MESSAGES[outcome.rejection], code: outcome.rejection })
+    return
+  }
+  const plan = outcome.confirmed
+  const assistantId = readAssistant()?.sessionId ?? null
+  let folder = ''
+  let result: Awaited<ReturnType<typeof startWebSession>>
+  try {
+    result = await startWebSession({ focus: true, name: plan.name ?? undefined, position: plan.position ?? undefined, prompt: plan.prompt }, (sessionId, cwd) => {
+      folder = cwd
+      addAssistantFocusSession(sessionId)
+      // 받는 세션 대화에 "비서가 보낸 지시" 말풍선으로 보이게 (보내기와 같은 기록)
+      recordInstruction(sessionId, assistantId, plan.prompt)
+    })
+  } catch (error) {
+    console.error(`비서 Focus Zone 세션 만들기 실패: ${error}`)
+    res.status(500).json({ message: `확인은 됐지만 세션을 만들지 못했다: ${String(error)}` })
+    return
+  }
+  if ('message' in result) {
+    res.status(result.status).json({ message: `확인은 됐지만 세션을 만들지 못했다: ${result.message} (${result.status})` })
+    return
+  }
+  console.log(`비서 Focus Zone 세션 → ${result.sessionId.slice(0, 8)} (${folder})`)
+  const trust = result.isTrustFailed ? ' 폴더 신뢰 기록에 실패해 터미널 탭에서 신뢰를 허용해야 할 수 있다.' : ''
+  res.json({
+    outcome: 'created',
+    sessionId: result.sessionId,
+    name: plan.name,
+    role: plan.position,
+    folder,
+    isTrustFailed: result.isTrustFailed,
+    note: `세션을 띄우고 첫 지시를 넘겼다 (뜨는 데 몇 초 걸린다). 이름을 주지 않았으면 첫 대화 뒤 자동 제목이 붙는다. 진행은 assistant_overview·assistant_read_session 으로 보고, 결과를 사람에게 전한 뒤 assistant_end_focus_session 으로 끝내라.${trust}`,
+  })
+})
+
+/**
+ * 비서가 만든 Focus Zone 임시 세션 끝내기 (확인 없음). 비서가 만든 기록이 있고 cwd 가 focus 폴더 아래이고 차례 중이 아닐 때만 (focusEndProblem).
+ * 화면 End 와 같은 endWebSession(kill) — focus 폴더 세션이라 호스트가 퇴근 기록 없이 지우고(폴더는 남는다) 비서 기록도 같이 뺀다
+ */
+app.delete('/api/assistant/tools/focus-sessions/:sessionId', async (req, res) => {
+  const { sessionId } = req.params
+  if (!isSessionId(sessionId)) {
+    res.status(400).json({ message: 'sessionId 꼴이 틀렸다' })
+    return
+  }
+  const { sessions } = await snapshotPayload()
+  const session = sessions.find((s) => s.id === sessionId)
+  const cwd = session?.cwd ?? null
+  const problem = focusEndProblem({
+    isCreatedByAssistant: listAssistantFocusSessions().includes(sessionId),
+    isListed: Boolean(session),
+    attendance: session?.attendance ?? null,
+    isInFocusDir: cwd !== null && isInFocusDir(cwd, focusDirOf(dataDir())),
+    hookStatus: hookStates.get(sessionId)?.status ?? null,
+  })
+  if (problem || !session) {
+    res.status(problem?.status ?? 404).json({ message: problem?.message ?? '그 세션이 목록에 없다' })
+    return
+  }
+  if (!endWebSession(sessionId)) {
+    res.status(503).json({ message: '세션 호스트에 연결되어 있지 않아 끝내지 못했다. 잠시 뒤 다시 해라' })
+    return
+  }
+  console.log(`비서 Focus Zone 세션 끝내기 → ${sessionId.slice(0, 8)}`)
+  res.json({ outcome: 'ended', name: spokenNameOf(session), note: '세션을 끝냈다. 기록 없이 목록에서 빠진다 (폴더는 남는다)' })
 })
 
 /**

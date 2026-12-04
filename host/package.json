@@ -7,6 +7,7 @@
     "./hq": "./src/hq.ts",
     "./runtime": "./src/runtime.ts",
     "./dataDir": "./src/dataDir.ts",
+    "./focusZone": "./src/focusZone.ts",
     "./team": "./src/team.ts",
     "./dotCharacter": "./src/dotCharacter.ts",
     "./reminder": "./src/reminder.ts",

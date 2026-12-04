@@ -5,9 +5,11 @@ import { join } from 'node:path'
 import * as pty from 'node-pty'
 import { RingBuffer } from './ringBuffer.js'
 import type { HostSession } from './protocol.js'
-import { addWebSession, discardWebSession, moveToOffDuty, pruneOffDuty, renameSessionId, setWebSessionArgs, type OffDutyReason } from './hq.js'
+import { addWebSession, discardWebSession, listWebSessions, moveToOffDuty, pruneOffDuty, renameSessionId, setWebSessionArgs, type OffDutyReason } from './hq.js'
 import { pidRecordSessionId } from './sessionSwitch.js'
 import { getArg } from './runtime.js'
+import { dataDir } from './dataDir.js'
+import { focusDirOf, isInFocusDir } from './focusZone.js'
 
 const RING_LIMIT = 200_000
 /** 작업 스케줄러 환경에는 사용자 PATH 가 없을 수 있어 설치 스크립트가 `--claude=<exe>` 로 넘긴다 */
@@ -50,13 +52,32 @@ function transcriptExists(sessionId: string): boolean {
 export type KillReason = 'dismissed' | 'released'
 
 /**
- * 끝난 웹 세션의 퇴근 이유. null 이면 다시 출근(resume)할 수 없어 기록 없이 지운다.
- * kill 은 종료 코드 1 로 끝나서(실측) 코드가 아니라 kill 요청 여부로 정리됨을 가린다. /exit 는 0
+ * 끝난 웹 세션의 퇴근 이유. null 이면 기록 없이 지운다 — 다시 출근(resume)할 수 없거나(jsonl 없음),
+ * Focus Zone 전용 폴더(`isFocus`, 쓰고 버리는 세션)라서. kill 은 종료 코드 1 로 끝나서(실측) 코드가 아니라 kill 요청 여부로 정리됨을 가린다. /exit 는 0
  */
-export function offDutyReason(end: { killReason: KillReason | null; exitCode: number | null; hasTranscript: boolean }): OffDutyReason | null {
-  if (!end.hasTranscript) return null
+export function offDutyReason(end: {
+  killReason: KillReason | null
+  exitCode: number | null
+  hasTranscript: boolean
+  isFocus?: boolean
+}): OffDutyReason | null {
+  if (!end.hasTranscript || end.isFocus) return null
   if (end.killReason) return end.killReason
   return end.exitCode === 0 ? 'exit' : 'error'
+}
+
+/** cwd 가 Focus Zone 전용 폴더(`~/.claude/pray/focus`) 자신이거나 그 아래인지 */
+function isFocusCwd(cwd: string | null): boolean {
+  return cwd !== null && isInFocusDir(cwd, focusDirOf(dataDir()))
+}
+
+/** webSessions 기록의 cwd (프로세스 없이 기록만 남은 세션의 kill 용). 없거나 hq.json 을 못 읽으면 null */
+function recordedCwd(sessionId: string): string | null {
+  try {
+    return listWebSessions().find((s) => s.sessionId === sessionId)?.cwd ?? null
+  } catch {
+    return null
+  }
 }
 
 /** hq.json 이 깨져 있으면 hq 함수가 던진다. 호스트가 죽으면 웹 세션이 전부 끊기므로 로그만 남기고 넘어간다 (기록은 그대로) */
@@ -156,7 +177,8 @@ export class PtyPool extends EventEmitter {
       } else {
         // 호스트 자체가 죽을 때는 여기가 돌지 않아 기록이 webSessions 에 남는다 (휴식 → 다음 호스트가 resume)
         const hasTranscript = this.hasTranscript(id)
-        this.recordEnd(id, offDutyReason({ killReason: entry.killReason, exitCode, hasTranscript }), exitCode)
+        const isFocus = isFocusCwd(entry.cwd)
+        this.recordEnd(id, offDutyReason({ killReason: entry.killReason, exitCode, hasTranscript, isFocus }), exitCode)
       }
       this.emit('exit', id, exitCode)
       this.emit('change')
@@ -186,7 +208,8 @@ export class PtyPool extends EventEmitter {
     const entry = this.entries.get(sessionId)
     if (!entry) {
       const hasTranscript = this.hasTranscript(sessionId)
-      this.recordEnd(sessionId, offDutyReason({ killReason: reason, exitCode: null, hasTranscript }), null)
+      const isFocus = isFocusCwd(recordedCwd(sessionId))
+      this.recordEnd(sessionId, offDutyReason({ killReason: reason, exitCode: null, hasTranscript, isFocus }), null)
       return
     }
     entry.killReason = reason
@@ -249,7 +272,8 @@ export class PtyPool extends EventEmitter {
     } catch (error) {
       console.error(`restart 뒤 resume 실패 ${sessionId}`, error)
       const hasTranscript = this.hasTranscript(sessionId)
-      this.recordEnd(sessionId, offDutyReason({ killReason: null, exitCode: null, hasTranscript }), null)
+      const isFocus = isFocusCwd(entry.cwd)
+      this.recordEnd(sessionId, offDutyReason({ killReason: null, exitCode: null, hasTranscript, isFocus }), null)
     }
   }
 

@@ -6,6 +6,9 @@ import {
   AssistantRetry,
   CONFIRM_TTL_MS,
   ConfirmGate,
+  focusEndProblem,
+  focusReadBackOf,
+  focusSessionPlanOf,
   isAssistantToken,
   newAssistantToken,
   overviewOf,
@@ -13,6 +16,7 @@ import {
   recentConversationOf,
   spokenNameOf,
   teamPlanOf,
+  teamPlanProblem,
   teamReadBackOf,
   teamStepsOf,
   type TeamPlan,
@@ -115,6 +119,50 @@ describe('ConfirmGate 팀 만들기', () => {
   })
 })
 
+describe('Focus Zone 세션 (비서)', () => {
+  const PLAN = { prompt: '로그 정리해 줘', name: null, position: null }
+
+  it('게이트: 사람 답 한 번 뒤에만, 다른 confirm 으로는 wrong-tool', () => {
+    const gate = new ConfirmGate()
+    gate.prepare({ kind: 'focus-session', id: 'f1', ...PLAN }, 0)
+    expect(gate.confirm('focus-session', 'f1', 1)).toEqual({ rejection: 'no-reply' })
+    gate.notePrompt('네 만들어 주세요')
+    expect(gate.confirm('send', 'f1', 2)).toEqual({ rejection: 'wrong-tool' })
+    expect(gate.confirm('focus-session', 'f1', 3)).toEqual({ confirmed: expect.objectContaining({ kind: 'focus-session', prompt: '로그 정리해 줘' }) })
+    expect(gate.confirm('focus-session', 'f1', 4)).toEqual({ rejection: 'unknown' })
+  })
+
+  it('입력 해석: 이름·역할은 없으면 null, - 로 시작·여러 줄 이름·틀린 역할은 400', () => {
+    expect(focusSessionPlanOf('로그 정리해 줘', undefined, null)).toEqual({ plan: PLAN })
+    expect(focusSessionPlanOf('x', '  Temp  ', 'QA')).toEqual({ plan: { prompt: 'x', name: 'Temp', position: 'QA' } })
+    expect(focusSessionPlanOf('x', '', null)).toEqual({ plan: { prompt: 'x', name: null, position: null } })
+    expect(focusSessionPlanOf('--help', undefined, null)).toMatchObject({ problem: { status: 400 } })
+    expect(focusSessionPlanOf('x', 'a' + String.fromCharCode(10) + 'b', null)).toMatchObject({ problem: { status: 400 } })
+    expect(focusSessionPlanOf('x', 'a'.repeat(101), null)).toMatchObject({ problem: { status: 400 } })
+    expect(focusSessionPlanOf('x', 3, null)).toMatchObject({ problem: { status: 400 } })
+    expect(focusSessionPlanOf('x', undefined, undefined)).toMatchObject({ problem: { status: 400 } })
+  })
+
+  it('readBack 에 역할·이름·지시가 든다', () => {
+    expect(focusReadBackOf(PLAN)).toBe('Focus Zone 에 임시 세션을 새로 만들어 이렇게 시킬게요: 로그 정리해 줘')
+    expect(focusReadBackOf({ prompt: 'x', name: 'Temp', position: 'QA' })).toContain('임시 세션([QA] Temp)을')
+  })
+
+  it('끝내기: 비서가 만든 focus 세션이고 차례 중이 아닐 때만', () => {
+    const ok = { isCreatedByAssistant: true, isListed: true, attendance: 'present' as const, isInFocusDir: true, hookStatus: 'my-turn' }
+    expect(focusEndProblem(ok)).toBeNull()
+    expect(focusEndProblem({ ...ok, hookStatus: null })).toBeNull()
+    expect(focusEndProblem({ ...ok, attendance: 'break' })).toBeNull()
+    expect(focusEndProblem({ ...ok, isCreatedByAssistant: false })?.status).toBe(403)
+    expect(focusEndProblem({ ...ok, isCreatedByAssistant: false, isListed: false })?.status).toBe(403)
+    expect(focusEndProblem({ ...ok, isListed: false, attendance: null })?.status).toBe(404)
+    expect(focusEndProblem({ ...ok, attendance: 'off' })?.status).toBe(404)
+    expect(focusEndProblem({ ...ok, isInFocusDir: false })?.status).toBe(403)
+    expect(focusEndProblem({ ...ok, hookStatus: 'working' })).toMatchObject({ status: 409, message: expect.stringContaining('작업 중') })
+    expect(focusEndProblem({ ...ok, hookStatus: 'needs-approval' })?.status).toBe(409)
+  })
+})
+
 describe('teamPlanOf', () => {
   const office = {
     groups: [
@@ -162,6 +210,14 @@ describe('teamPlanOf', () => {
     expect(teamPlanOf({ name: 'x', folder: 'relative' }, office)).toMatchObject({ problem: { status: 400 } })
     expect(teamPlanOf({ name: 'x', gitInit: 'yes' }, office)).toMatchObject({ problem: { status: 400 } })
     expect(teamPlanOf({ name: 'x', startLead: 'no' }, office)).toMatchObject({ problem: { status: 400 } })
+  })
+
+  it('Focus Zone 전용 폴더(자신·아래)에는 팀을 만들지 않는다', () => {
+    const focusDir = String.raw`C:\Users\me\.claude\pray\focus`
+    const plan = (folder: string) => ({ name: 'x', folder, groupId: 'g0', groupName: 'Main', gitInit: true, startLead: true })
+    expect(teamPlanProblem(plan(focusDir), office, focusDir)).toMatchObject({ status: 400 })
+    expect(teamPlanProblem(plan(String.raw`C:\Users\me\.claude\pray\focus\2026-12-04-1530-a3f9`), office, focusDir)).toMatchObject({ status: 400 })
+    expect(teamPlanProblem(plan(String.raw`C:\Users\me\.claude\pray\focus-old`), office, focusDir)).toBeNull()
   })
 
   it('startLead 는 기본 true, false 면 팀장을 띄우지 않는다', () => {
@@ -246,6 +302,14 @@ describe('overviewOf', () => {
     expect(overview.focusZone.map((s) => s.sessionId)).toEqual(['ext'])
     expect(overview.focusZone[0].canSend).toBe(false)
     expect(overview.focusZone[0].lastText).toHaveLength(161)
+  })
+
+  it('비서가 만든 Focus Zone 세션 표시', () => {
+    const overview = overviewOf([session({ id: 'f1' }), session({ id: 'f2' })], [], null, ['f2'])
+    expect(overview.focusZone.map((s) => [s.sessionId, s.createdByAssistant])).toEqual([
+      ['f1', false],
+      ['f2', true],
+    ])
   })
 
   it('말할 이름은 역할 + 이름 → 자동 제목 → ID 앞 8자리', () => {

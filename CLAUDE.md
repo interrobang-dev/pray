@@ -115,7 +115,7 @@ npm run package           # 설치 파일 release/dist/Pray-Setup-<버전>.exe (
 
 - **세션 목록 순서는 생성순이고 활동으로 바뀌지 않는다.** 왼쪽 목록·사무실 책상이 같은 순서다. 상태는 색 점·배지·아이콘으로 본다 (라운지·퇴근 거리·Shells 만 자기 순서)
 - **세션 생존 판정**은 `~/.claude/sessions/*.json`의 pid 로 한다. jsonl 수정 시각은 쓰지 않는다
-- **근무·휴식·퇴근** (`Session.attendance`): 근무(present) = pid 기록이나 호스트 목록에 있음, 휴식(break) = `hq.json.webSessions` 에 있는데 프로세스 없음(저절로 `--resume`), 퇴근(off) = 끝난 웹 세션(`hq.json.offDuty`, 다시 출근할 수 있다). 끝난 외부 세션과 대화가 없던 웹 세션은 목록에서 빠진다
+- **근무·휴식·퇴근** (`Session.attendance`): 근무(present) = pid 기록이나 호스트 목록에 있음, 휴식(break) = `hq.json.webSessions` 에 있는데 프로세스 없음(저절로 `--resume`), 퇴근(off) = 끝난 웹 세션(`hq.json.offDuty`, 다시 출근할 수 있다. Focus Zone 에서 만든 세션은 `~/.claude/pray/focus/` 아래 새 폴더에서 뜨는 임시 세션이라 끝나면 기록 없이 빠진다 → office.md 로비). 끝난 외부 세션과 대화가 없던 웹 세션은 목록에서 빠진다
 - **상태**(훅 상태 `HookState.status`)는 훅 이벤트로만 바뀌고 서버 메모리에만 있다 — 서버를 재시작하면 `unknown` 에서 다시 시작하고, 서버가 꺼진 사이 이벤트는 유실된다. 목록에 넣는 기준이 아니다. 예외: 웹 중지는 훅이 오지 않아 서버가 jsonl 로 확인하고 my-turn 으로 돌린다
 - **표시 상태**(`Session.status`, 화면에 보이는 것)는 목록이 내보낼 때만 계산한다: 훅 상태에 waiting(안 끝난 백그라운드 MCP·에이전트. shell 은 아님)·done(물음 없이 끝남·팀원 task 끝)을 더하고, 훅으로 차례를 알 수 없으면 jsonl 의 마지막 차례 `turn` 으로 다시 만들고, 사람이 쉬게 했으면(Rest, `isResting`) idle 이다. **대기 취소·중지·모델 변경 409 같은 서버 판정은 훅 상태를 본다** (jsonl 판정을 쓰지 않는다). 바쁨 `isBusy`(계정 전환)는 표시 상태를 따른다
 - **차례 시작 `workingSince`** 는 `UserPromptSubmit` 때만 정하고 모르면 지어내지 않고 null 이다 (`updatedAt` 은 도구를 쓸 때마다 바뀌어 못 쓴다)

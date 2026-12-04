@@ -1,6 +1,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { win32 } from 'node:path'
 import { normalizeCwd } from '@pray/host/team'
+import { isInFocusDir } from '@pray/host/focusZone'
 import type { DailyTask, DailyTodo, DailyTokens } from './dailyReport.js'
 import type { DayCommits } from './dayCommits.js'
 import { folderNameError, normalizeFolderPath, parentFolderOf } from './folderPicker.js'
@@ -49,7 +50,15 @@ export interface CreateTeamAction {
   plan: TeamPlan
 }
 
-export type AssistantAction = SendAction | CreateTeamAction
+/** Focus Zone 임시 세션 만들기 + 첫 지시 (확인 한 번으로 둘 다). 세션 이름·역할은 없으면 null (화면 Focus Zone 새 세션과 같이 이름 없이 = 자동 제목) */
+export interface FocusSessionAction {
+  kind: 'focus-session'
+  prompt: string
+  name: string | null
+  position: string | null
+}
+
+export type AssistantAction = SendAction | CreateTeamAction | FocusSessionAction
 
 /** 사람이 확인하기 전까지 서버 메모리에만 있는 일 */
 export type PendingConfirm = AssistantAction & {
@@ -119,12 +128,13 @@ export class ConfirmGate {
 
 /** confirm 거절 문구 — 비서 claude 가 읽는다 (화면 글자가 아니다) */
 export const CONFIRM_REJECTION_MESSAGES: Record<ConfirmRejection, string> = {
-  unknown: '확인 ID 가 없거나 이미 쓰였다. 준비 도구(assistant_prepare_send·assistant_prepare_create_team)부터 다시 하고 사람에게 다시 물어라.',
-  expired: '확인 ID 의 시간(5분)이 지났다. 준비 도구(assistant_prepare_send·assistant_prepare_create_team)부터 다시 하고 사람에게 다시 물어라.',
+  unknown: '확인 ID 가 없거나 이미 쓰였다. 준비 도구(assistant_prepare_send·assistant_prepare_create_team·assistant_prepare_focus_session)부터 다시 하고 사람에게 다시 물어라.',
+  expired: '확인 ID 의 시간(5분)이 지났다. 준비 도구(assistant_prepare_send·assistant_prepare_create_team·assistant_prepare_focus_session)부터 다시 하고 사람에게 다시 물어라.',
   'no-reply':
     '아직 사람이 답하지 않았다. 할 일(readBack)을 사람에게 소리 내어 읽어 주고 "할까요?" 라고 물은 뒤, 사람이 답하면 그때 다시 불러라. 묻지 않고 하는 것은 서버가 막는다.',
   stale: '확인을 물은 뒤 사람이 두 번 이상 말해서 이 확인은 버렸다. 할 일이 아직 맞으면 준비 도구부터 다시 하고 다시 물어라.',
-  'wrong-tool': '이 확인 ID 는 다른 일의 것이다. 보내기면 assistant_confirm_send, 팀 만들기면 assistant_confirm_create_team 으로 불러라 (확인은 그대로 남아 있다).',
+  'wrong-tool':
+    '이 확인 ID 는 다른 일의 것이다. 보내기면 assistant_confirm_send, 팀 만들기면 assistant_confirm_create_team, Focus Zone 세션이면 assistant_confirm_focus_session 으로 불러라 (확인은 그대로 남아 있다).',
 }
 
 /** 비서 팀 만들기에서 폴더를 주지 않았을 때의 부모 폴더. 이 PC 사용자의 프로젝트는 모두 C:\workspace 아래에 있다 (pray 도 C:\workspace\pray) */
@@ -144,10 +154,15 @@ export interface TeamPlan {
   startLead: boolean
 }
 
-export type Problem = { status: 400 | 404 | 409; message: string }
+export type Problem = { status: 400 | 403 | 404 | 409; message: string }
 
 /** 같은 그룹·같은 폴더 팀 검사 (prepare 와 confirm 이 같이 쓴다). 문구는 비서 claude 가 읽는다 */
-export function teamPlanProblem(plan: TeamPlan, office: { groups: { id: string }[]; teams: { name: string; cwd: string }[] }): Problem | null {
+export function teamPlanProblem(
+  plan: TeamPlan,
+  office: { groups: { id: string }[]; teams: { name: string; cwd: string }[] },
+  focusDir: string | null = null,
+): Problem | null {
+  if (focusDir && isInFocusDir(plan.folder, focusDir)) return { status: 400, message: `Focus Zone 전용 폴더(${focusDir}) 아래에는 팀을 만들지 않는다. 다른 폴더를 줘라` }
   if (!office.groups.some((group) => group.id === plan.groupId)) return { status: 404, message: `${plan.groupName} 그룹이 이제 없다. 준비부터 다시 해라` }
   const same = office.teams.find((team) => normalizeCwd(team.cwd) === normalizeCwd(plan.folder))
   if (same) return { status: 409, message: `이 폴더(${plan.folder})의 팀이 이미 있다: ${same.name}. 같은 폴더 팀은 만들지 않는다` }
@@ -261,6 +276,63 @@ export function clip(text: string | null, limit: number): string | null {
 
 const OVERVIEW_TEXT_LIMIT = 160
 
+/** Focus Zone 세션 이름 상한 (팀 이름과 같다) */
+export const MAX_FOCUS_SESSION_NAME = MAX_TEAM_NAME
+
+/**
+ * 비서 Focus Zone 세션 준비의 입력 해석 (문구는 비서 claude 가 읽는다). prompt 는 예약 보내기와 같은 꼴 검사를 먼저 거친 글(text)이다.
+ * 첫 지시는 claude 실행 인자(spawn prompt)로 넘기므로 `-` 로 시작하면 옵션으로 읽힌다 — 거절한다.
+ * position 은 parsePositionInput 결과 (undefined = 꼴이 틀림)
+ */
+export function focusSessionPlanOf(
+  text: string,
+  name: unknown,
+  position: string | null | undefined,
+): { plan: Omit<FocusSessionAction, 'kind'> } | { problem: Problem } {
+  if (text.startsWith('-')) return { problem: { status: 400, message: '첫 지시는 - 로 시작하면 안 된다 (앞에 말을 붙여라)' } }
+  if (name !== undefined && name !== null && typeof name !== 'string') return { problem: { status: 400, message: 'name 은 글이어야 한다' } }
+  const trimmedName = typeof name === 'string' ? name.trim() : ''
+  if (trimmedName.length > MAX_FOCUS_SESSION_NAME || /[\r\n]/.test(trimmedName)) {
+    return { problem: { status: 400, message: `세션 이름은 ${MAX_FOCUS_SESSION_NAME}자 이하 한 줄` } }
+  }
+  if (position === undefined) return { problem: { status: 400, message: '역할(role)은 1~12자 한 줄, [ ] 없이 (예: FE, BE, QA)' } }
+  return { plan: { prompt: text, name: trimmedName || null, position } }
+}
+
+/** 사람에게 읽어 줄 Focus Zone 세션 만들기 글 */
+export function focusReadBackOf(plan: Omit<FocusSessionAction, 'kind'>): string {
+  const label = [plan.position ? `[${plan.position}]` : null, plan.name].filter(Boolean).join(' ')
+  return `Focus Zone 에 임시 세션${label ? `(${label})` : ''}을 새로 만들어 이렇게 시킬게요: ${plan.prompt}`
+}
+
+/** 비서 Focus Zone 세션 끝내기 판정에 쓰는 세션 사실 */
+export interface FocusEndFacts {
+  /** hq assistantFocusSessions 에 있는지 */
+  isCreatedByAssistant: boolean
+  /** 세션 목록에 있는지 (근무·휴식) */
+  isListed: boolean
+  attendance: 'present' | 'break' | 'off' | null
+  /** cwd 가 focus 폴더 아래인지 */
+  isInFocusDir: boolean
+  /** 서버 훅 상태 (서버 판정은 훅 상태를 본다) */
+  hookStatus: string | null
+}
+
+/**
+ * 비서 Focus Zone 세션 끝내기 거절 이유 (없으면 null). 확인 없이 끝내므로 비서가 만든 Focus Zone 세션만, 차례 중이면 거절한다 —
+ * 끝내면 하던 일이 잘리고 기록도 없이 사라져 되돌릴 수 없다. 비서는 기다렸다 다시 부르면 된다
+ */
+export function focusEndProblem(facts: FocusEndFacts): Problem | null {
+  if (!facts.isCreatedByAssistant) return { status: 403, message: '비서가 만든 Focus Zone 임시 세션만 끝낼 수 있다. 다른 세션은 사람이 화면에서 끝낸다' }
+  if (!facts.isListed || facts.attendance === 'off') return { status: 404, message: '그 세션은 이미 끝났다 (목록에 없다)' }
+  if (!facts.isInFocusDir) return { status: 403, message: 'Focus Zone 폴더의 세션이 아니라 끝낼 수 없다' }
+  if (facts.hookStatus === 'working') return { status: 409, message: '아직 작업 중이다. 끝날 때까지 기다렸다가(assistant_overview 로 확인) 다시 불러라' }
+  if (facts.hookStatus === 'needs-approval') {
+    return { status: 409, message: '승인·질문을 기다리는 중이다. 사람에게 알리고, 사람이 화면에서 답하거나 끝내게 한다' }
+  }
+  return null
+}
+
 export interface OverviewSession {
   sessionId: string
   name: string
@@ -271,6 +343,8 @@ export interface OverviewSession {
   status: string
   /** 비서가 지시를 보낼 수 있는지 (근무 중인 웹 세션, 비서 자신 제외) */
   canSend: boolean
+  /** 비서가 만든 Focus Zone 임시 세션인지 (assistant_end_focus_session 으로 끝낼 수 있다) */
+  createdByAssistant: boolean
   lastText: string | null
 }
 
@@ -286,6 +360,7 @@ export function overviewOf(
   sessions: readonly Session[],
   teams: readonly { id: string; name: string; parts: readonly { id: string; name: string }[] }[],
   assistantId: string | null,
+  assistantFocusIds: readonly string[] = [],
 ): Overview {
   const others = sessions.filter((s) => s.id !== assistantId)
   const shown = others.filter((s) => s.attendance !== 'off')
@@ -297,6 +372,7 @@ export function overviewOf(
     attendance: s.attendance === 'break' ? 'break' : 'present',
     status: s.attendance === 'break' ? '휴식 (호스트 재시작 중)' : s.isResting ? '쉬게 함' : (STATUS_WORDS[s.status] ?? s.status),
     canSend: s.kind === 'web' && s.attendance === 'present',
+    createdByAssistant: assistantFocusIds.includes(s.id),
     lastText: clip(s.lastAssistantText, OVERVIEW_TEXT_LIMIT),
   })
   const teamIds = new Set(teams.map((t) => t.id))

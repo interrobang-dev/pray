@@ -23,7 +23,7 @@ export function sendAtOf(at: string | undefined, inMinutes: number | undefined, 
   return reminderAtOf(at, inMinutes, now)
 }
 
-/** 비서 도구 8개. 설명은 비서 claude 가 읽는다 (한국어) */
+/** 비서 도구 11개. 설명은 비서 claude 가 읽는다 (한국어) */
 export function createAssistantServer(api: AssistantApi): McpServer {
   const server = new McpServer({ name: 'pray', version: '0.1.0' })
   const run = async (work: () => Promise<unknown>) => {
@@ -38,7 +38,7 @@ export function createAssistantServer(api: AssistantApi): McpServer {
     'assistant_overview',
     {
       description:
-        'Pray 의 모든 팀·파트·Focus Zone 세션 상태를 본다 (근무·휴식 세션만, 퇴근은 수만). 세션마다 sessionId·name(역할 + 이름, 사람에게 말할 때 이것으로 부른다)·role(lead 팀장·파트장, member 팀원)·status·canSend(지시를 보낼 수 있는지)·lastText(마지막 말 앞부분). 상태는 계속 바뀌니 답하기 전에 다시 불러라.',
+        'Pray 의 모든 팀·파트·Focus Zone 세션 상태를 본다 (근무·휴식 세션만, 퇴근은 수만). 세션마다 sessionId·name(역할 + 이름, 사람에게 말할 때 이것으로 부른다)·role(lead 팀장·파트장, member 팀원)·status·canSend(지시를 보낼 수 있는지)·createdByAssistant(비서가 만든 Focus Zone 임시 세션 — assistant_end_focus_session 으로 끝낼 수 있다)·lastText(마지막 말 앞부분). 상태는 계속 바뀌니 답하기 전에 다시 불러라.',
       inputSchema: {},
     },
     () => run(() => api.overview()),
@@ -140,6 +140,40 @@ export function createAssistantServer(api: AssistantApi): McpServer {
       inputSchema: { confirmId: z.string().describe('assistant_prepare_create_team 결과의 confirmId') },
     },
     ({ confirmId }) => run(() => api.confirmCreateTeam(confirmId)),
+  )
+
+  server.registerTool(
+    'assistant_prepare_focus_session',
+    {
+      description:
+        'Focus Zone 에 임시 세션을 새로 만들어 일을 시키기 위한 1단계 (아직 아무것도 만들지 않는다). 팀과 상관없는 간단하거나 일회성인 일에 쓴다. 세션은 전용 새 폴더(~/.claude/pray/focus/ 아래)에서 뜨고, 끝나면 기록 없이 사라진다. 결과의 readBack 을 사람에게 그대로 읽어 주고 만들지 물은 뒤 차례를 끝내라. 같은 차례에 assistant_confirm_focus_session 을 부르면 서버가 거절한다.',
+      inputSchema: {
+        prompt: z.string().describe('새 세션에 줄 첫 지시 (1~10,000자, / 나 - 로 시작하면 안 된다). 사람의 뜻을 정리하되 말하지 않은 지시를 보태지 않는다'),
+        name: z.string().optional().describe('세션 이름 (100자 이하). 사람이 말하지 않았으면 뺀다 (첫 대화 뒤 자동 제목)'),
+        role: z.string().optional().describe('역할 칩 (1~12자, 예: QA). 사람이 말하지 않았으면 뺀다'),
+      },
+    },
+    ({ prompt, name, role }) => run(() => api.prepareFocusSession({ prompt, name, role })),
+  )
+
+  server.registerTool(
+    'assistant_confirm_focus_session',
+    {
+      description:
+        'Focus Zone 세션 만들기 2단계: 사람이 readBack 을 듣고 바로 다음 말로 분명히 승낙했을 때만 부른다. 보내기와 같은 규칙으로 서버가 막는다 (prepare 뒤 사람이 정확히 한 번 말했을 때만, 5분 안). 확인 한 번으로 세션을 띄우고 첫 지시까지 넘긴다. 결과: sessionId·name·role·folder·note. 그 뒤 진행은 assistant_overview·assistant_read_session 으로 본다.',
+      inputSchema: { confirmId: z.string().describe('assistant_prepare_focus_session 결과의 confirmId') },
+    },
+    ({ confirmId }) => run(() => api.confirmFocusSession(confirmId)),
+  )
+
+  server.registerTool(
+    'assistant_end_focus_session',
+    {
+      description:
+        '비서가 만든 Focus Zone 임시 세션을 끝낸다 (확인 없이). 결과를 사람에게 전한 뒤에 부른다. assistant_overview 에서 createdByAssistant 가 true 인 세션만 되고, 다른 세션은 거절된다 (사람이 화면에서 끝낸다). 작업 중·승인 기다림이면 거절되니 끝날 때까지 기다렸다 다시 부른다. 끝낸 세션은 기록 없이 목록에서 빠진다.',
+      inputSchema: { sessionId: z.string().describe('끝낼 세션 (assistant_confirm_focus_session 결과나 assistant_overview 의 sessionId)') },
+    },
+    ({ sessionId }) => run(() => api.endFocusSession(sessionId)),
   )
 
   return server

@@ -60,4 +60,16 @@ export class AssistantApi {
   confirmCreateTeam(confirmId: string): Promise<unknown> {
     return this.call(`/teams/${encodeURIComponent(confirmId)}/confirm`, { method: 'POST', body: '{}' })
   }
+
+  prepareFocusSession(input: { prompt: string; name?: string; role?: string }): Promise<unknown> {
+    return this.call('/focus-sessions', { method: 'POST', body: JSON.stringify(input) })
+  }
+
+  confirmFocusSession(confirmId: string): Promise<unknown> {
+    return this.call(`/focus-sessions/${encodeURIComponent(confirmId)}/confirm`, { method: 'POST', body: '{}' })
+  }
+
+  endFocusSession(sessionId: string): Promise<unknown> {
+    return this.call(`/focus-sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' })
+  }
 }

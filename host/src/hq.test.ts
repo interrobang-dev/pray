@@ -32,6 +32,9 @@ import {
   unmarkArtifactDeleted,
   readAssistant,
   setAssistant,
+  addAssistantFocusSession,
+  listAssistantFocusSessions,
+  removeAssistantFocusSession,
   readAssistantCharacter,
   setAssistantCharacter,
   listGenders,
@@ -1203,6 +1206,61 @@ describe('assistant record', () => {
     mkdirSync(hqDir, { recursive: true })
     writeFileSync(hqPath, JSON.stringify({ assistant: { sessionId: 's', token: 7 } }))
     expect(readAssistant()).toBeNull()
+  })
+})
+
+describe('assistant focus sessions', () => {
+  beforeEach(() => rmSync(hqDir, { recursive: true, force: true }))
+
+  const record = (sessionId: string) => ({ sessionId, cwd: 'C:/home/.claude/pray/focus/x', createdAt: '2026-12-04T00:00:00.000Z' })
+
+  it('adds once, keeps order, and keeps other keys', () => {
+    addGroup('개발')
+    addAssistantFocusSession('a')
+    addAssistantFocusSession('b')
+    addAssistantFocusSession('a')
+    expect(listAssistantFocusSessions()).toEqual(['a', 'b'])
+    expect(JSON.parse(readFileSync(hqPath, 'utf8')).groups).toHaveLength(1)
+  })
+
+  it('drops the mark when the record is discarded, removed or pruned, and deletes the empty key', () => {
+    addWebSession(record('a'))
+    addWebSession(record('b'))
+    addAssistantFocusSession('a')
+    addAssistantFocusSession('b')
+    expect(discardWebSession('a')).toBe(true)
+    expect(listAssistantFocusSessions()).toEqual(['b'])
+    expect(moveToOffDuty('b', { endedAt: '2026-01-01T00:00:00.000Z', reason: 'exit', exitCode: 0 })).toBe(true)
+    expect(pruneOffDuty(Date.parse('2026-12-04T00:00:00.000Z'))).toEqual(['b'])
+    expect(listAssistantFocusSessions()).toEqual([])
+    expect('assistantFocusSessions' in JSON.parse(readFileSync(hqPath, 'utf8'))).toBe(false)
+    addWebSession(record('c'))
+    addAssistantFocusSession('c')
+    expect(moveToOffDuty('c', { endedAt: '2026-12-04T00:00:00.000Z', reason: 'exit', exitCode: 0 })).toBe(true)
+    expect(removeOffDuty('c')).toBe(true)
+    expect(listAssistantFocusSessions()).toEqual([])
+  })
+
+  it('removes a mark without touching the file when it is not there', () => {
+    addAssistantFocusSession('a')
+    removeAssistantFocusSession('a')
+    expect(listAssistantFocusSessions()).toEqual([])
+    const before = readFileSync(hqPath, 'utf8')
+    removeAssistantFocusSession('a')
+    expect(readFileSync(hqPath, 'utf8')).toBe(before)
+  })
+
+  it('follows /clear to the new session ID', () => {
+    addWebSession(record('old'))
+    addAssistantFocusSession('old')
+    expect(renameSessionId('old', 'new')).toBe(true)
+    expect(listAssistantFocusSessions()).toEqual(['new'])
+  })
+
+  it('ignores a malformed value', () => {
+    mkdirSync(hqDir, { recursive: true })
+    writeFileSync(hqPath, JSON.stringify({ assistantFocusSessions: ['a', 3, null, ''] }))
+    expect(listAssistantFocusSessions()).toEqual(['a'])
   })
 })
 

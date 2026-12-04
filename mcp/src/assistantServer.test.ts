@@ -42,15 +42,18 @@ describe('sendAtOf', () => {
 })
 
 describe('createAssistantServer', () => {
-  it('비서 도구 여덟 개만 있고 팀장 도구는 없다', async () => {
+  it('비서 도구 열한 개만 있고 팀장 도구는 없다', async () => {
     const client = await connect(new AssistantApi('http://x', 't'))
     const { tools } = await client.listTools()
     expect(tools.map((t) => t.name).sort()).toEqual([
       'assistant_confirm_create_team',
+      'assistant_confirm_focus_session',
       'assistant_confirm_send',
       'assistant_daily',
+      'assistant_end_focus_session',
       'assistant_overview',
       'assistant_prepare_create_team',
+      'assistant_prepare_focus_session',
       'assistant_prepare_send',
       'assistant_read_session',
       'assistant_remind',
@@ -90,6 +93,25 @@ describe('createAssistantServer', () => {
     for (const call of calls) expect((call.init.headers as Record<string, string>)['X-Pray-Assistant-Token']).toBe('secret')
     expect(JSON.parse(calls[0].init.body as string)).toEqual({ name: 'snack-pop' })
     expect(JSON.parse(calls[1].init.body as string)).toEqual({ name: 'x', folder: 'D:/x', group: 'project', gitInit: false, startLead: false })
+    await client.close()
+  })
+
+  it('Focus Zone 세션 만들기·끝내기의 경로·본문 (빠진 이름·역할은 보내지 않는다)', async () => {
+    const { calls, impl } = fakeFetch(() => ({ status: 200, body: { ok: true } }))
+    const client = await connect(new AssistantApi('http://x', 'secret', impl))
+    await client.callTool({ name: 'assistant_prepare_focus_session', arguments: { prompt: '로그 정리해 줘' } })
+    await client.callTool({ name: 'assistant_prepare_focus_session', arguments: { prompt: 'x', name: 'Temp', role: 'QA' } })
+    await client.callTool({ name: 'assistant_confirm_focus_session', arguments: { confirmId: 'abc' } })
+    await client.callTool({ name: 'assistant_end_focus_session', arguments: { sessionId: 's/1' } })
+    expect(calls.map((c) => [c.init.method, c.url])).toEqual([
+      ['POST', 'http://x/api/assistant/tools/focus-sessions'],
+      ['POST', 'http://x/api/assistant/tools/focus-sessions'],
+      ['POST', 'http://x/api/assistant/tools/focus-sessions/abc/confirm'],
+      ['DELETE', 'http://x/api/assistant/tools/focus-sessions/s%2F1'],
+    ])
+    for (const call of calls) expect((call.init.headers as Record<string, string>)['X-Pray-Assistant-Token']).toBe('secret')
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({ prompt: '로그 정리해 줘' })
+    expect(JSON.parse(calls[1].init.body as string)).toEqual({ prompt: 'x', name: 'Temp', role: 'QA' })
     await client.close()
   })
 

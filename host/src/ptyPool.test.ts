@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import * as pty from 'node-pty'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { addWebSession, discardWebSession, moveToOffDuty, pruneOffDuty, renameSessionId, setWebSessionArgs } from './hq.js'
+import { addWebSession, discardWebSession, listWebSessions, moveToOffDuty, pruneOffDuty, renameSessionId, setWebSessionArgs } from './hq.js'
 import { offDutyReason, PtyPool, type SpawnOptions } from './ptyPool.js'
 
 // 실제 claude 를 띄우지 않고 넘어간 인자만 본다
@@ -14,11 +14,15 @@ vi.mock('node-pty', () => ({
 vi.mock('./hq.js', () => ({
   addWebSession: vi.fn(),
   discardWebSession: vi.fn(),
+  listWebSessions: vi.fn(() => []),
   moveToOffDuty: vi.fn(),
   pruneOffDuty: vi.fn(() => []),
   setWebSessionArgs: vi.fn(() => true),
   renameSessionId: vi.fn(() => true),
 }))
+
+// Focus Zone 판정이 설정 폴더를 본다. 실제 ~/.claude 를 찾거나 옮기지 않게 가짜 폴더로
+vi.mock('./dataDir.js', () => ({ dataDir: () => 'C:/fake/.claude/pray' }))
 
 // 모킹이 안 먹었으면 실제 기록을 건드리게 되므로 시작하지 않는다
 if (!vi.isMockFunction(addWebSession)) throw new Error('hq.js 가 모킹되지 않음')
@@ -115,6 +119,14 @@ describe('offDutyReason', () => {
     expect(offDutyReason({ killReason: null, exitCode: 1, hasTranscript: true })).toBe('error')
     expect(offDutyReason({ killReason: null, exitCode: null, hasTranscript: true })).toBe('error')
   })
+
+  it('drops a Focus Zone folder session however it ends (throwaway)', () => {
+    expect(offDutyReason({ killReason: 'dismissed', exitCode: 1, hasTranscript: true, isFocus: true })).toBeNull()
+    expect(offDutyReason({ killReason: 'released', exitCode: 1, hasTranscript: true, isFocus: true })).toBeNull()
+    expect(offDutyReason({ killReason: null, exitCode: 0, hasTranscript: true, isFocus: true })).toBeNull()
+    expect(offDutyReason({ killReason: null, exitCode: 1, hasTranscript: true, isFocus: true })).toBeNull()
+    expect(offDutyReason({ killReason: 'dismissed', exitCode: 1, hasTranscript: true, isFocus: false })).toBe('dismissed')
+  })
 })
 
 describe('PtyPool exit records', () => {
@@ -172,6 +184,29 @@ describe('PtyPool exit records', () => {
   it('moves a record without a process straight to released off duty on a kill by the lead', () => {
     new PtyPool(() => true).kill(SESSION_ID, 'released')
     expect(moveToOffDuty).toHaveBeenCalledWith(SESSION_ID, expect.objectContaining({ reason: 'released', exitCode: null }))
+  })
+
+  it('discards a Focus Zone folder session instead of moving it to off duty', () => {
+    const pool = new PtyPool(() => true)
+    pool.spawn({ sessionId: SESSION_ID, cwd: String.raw`C:\fake\.claude\pray\focus\2026-12-04-1530-a3f9` })
+    pool.kill(SESSION_ID)
+    exitLast(1)
+    expect(discardWebSession).toHaveBeenCalledWith(SESSION_ID)
+    expect(moveToOffDuty).not.toHaveBeenCalled()
+  })
+
+  it('discards a Focus Zone record without a process on kill (cwd from the record)', () => {
+    vi.mocked(listWebSessions).mockReturnValueOnce([{ sessionId: SESSION_ID, cwd: 'C:/fake/.claude/pray/focus/x', createdAt: '' }])
+    new PtyPool(() => true).kill(SESSION_ID, 'released')
+    expect(discardWebSession).toHaveBeenCalledWith(SESSION_ID)
+    expect(moveToOffDuty).not.toHaveBeenCalled()
+  })
+
+  it('still moves a session in a sibling folder like focus-old to off duty', () => {
+    const pool = new PtyPool(() => true)
+    pool.spawn({ sessionId: SESSION_ID, cwd: 'C:/fake/.claude/pray/focus-old' })
+    exitLast(0)
+    expect(moveToOffDuty).toHaveBeenCalledWith(SESSION_ID, expect.objectContaining({ reason: 'exit' }))
   })
 })
 

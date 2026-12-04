@@ -98,6 +98,11 @@ interface HqFile extends Office {
   restedAt: Record<string, string>
   /** 비서 세션 (서버만 쓴다. 옛 호스트는 모르는 키로 보존한다). 없으면 아직 만들지 않았다 */
   assistant?: AssistantRecord | null
+  /**
+   * 비서가 만든 Focus Zone 임시 세션 ID (만든 순서). 비서 "누구" 가 아니라 "비서가 만든" 표시라 Hand over 뒤 새 비서도 끝낼 수 있다.
+   * 서버가 넣고, 그 세션 기록이 지워질 때(discardWebSession·퇴근 기록 지우기) 호스트·서버가 뺀다. 옛 코드는 모르는 키로 보존한다
+   */
+  assistantFocusSessions?: string[]
 }
 
 /**
@@ -246,6 +251,7 @@ export function discardWebSession(sessionId: string): boolean {
   delete hq.positions[sessionId]
   delete hq.chatMarks[sessionId]
   delete hq.restedAt[sessionId]
+  dropAssistantFocusSessions(hq, [sessionId])
   writeHq(hq)
   return true
 }
@@ -272,6 +278,9 @@ export function renameSessionId(from: string, to: string): boolean {
     delete map[from]
   }
   if (hq.assistant && typeof hq.assistant === 'object' && hq.assistant.sessionId === from) hq.assistant = { ...hq.assistant, sessionId: to }
+  if (Array.isArray(hq.assistantFocusSessions) && hq.assistantFocusSessions.includes(from)) {
+    hq.assistantFocusSessions = [...new Set(hq.assistantFocusSessions.map((id) => (id === from ? to : id)))]
+  }
   for (const team of hq.teams) {
     if (team.leadSessionId === from) team.leadSessionId = to
     for (const part of team.parts) if (part.leadSessionId === from) part.leadSessionId = to
@@ -329,6 +338,7 @@ export function removeOffDuty(sessionId: string): boolean {
   delete hq.positions[sessionId]
   delete hq.chatMarks[sessionId]
   delete hq.restedAt[sessionId]
+  dropAssistantFocusSessions(hq, [sessionId])
   writeHq(hq)
   return true
 }
@@ -347,6 +357,7 @@ export function pruneOffDuty(now = Date.now()): string[] {
   delete hq.chatMarks[sessionId]
     delete hq.restedAt[sessionId]
   }
+  dropAssistantFocusSessions(hq, expired)
   writeHq(hq)
   return expired
 }
@@ -465,6 +476,41 @@ export function unmarkArtifactDeleted(url: string): DeletedArtifactMark[] {
 }
 
 // ---------- 비서 ----------
+
+/** 비서가 만든 Focus Zone 세션 ID 목록 (꼴이 틀린 값은 뺀다) */
+function assistantFocusSessionsOf(hq: HqFile): string[] {
+  return Array.isArray(hq.assistantFocusSessions) ? hq.assistantFocusSessions.filter((id): id is string => typeof id === 'string' && id !== '') : []
+}
+
+/** 그 ID 들을 비서가 만든 목록에서 뺀다 (쓰기는 부른 쪽이). 목록이 비면 키를 지운다 */
+function dropAssistantFocusSessions(hq: HqFile, sessionIds: readonly string[]): void {
+  if (!Array.isArray(hq.assistantFocusSessions)) return
+  const kept = assistantFocusSessionsOf(hq).filter((id) => !sessionIds.includes(id))
+  if (kept.length) hq.assistantFocusSessions = kept
+  else delete hq.assistantFocusSessions
+}
+
+/** 비서가 만든 Focus Zone 임시 세션 ID 들 (만든 순서) */
+export function listAssistantFocusSessions(): string[] {
+  return assistantFocusSessionsOf(readHq())
+}
+
+/** 비서가 만든 Focus Zone 세션으로 적는다 (호스트에 spawn 을 보내기 전에 부른다). 이미 있으면 쓰지 않는다 */
+export function addAssistantFocusSession(sessionId: string): void {
+  const hq = readHq()
+  const ids = assistantFocusSessionsOf(hq)
+  if (ids.includes(sessionId)) return
+  hq.assistantFocusSessions = [...ids, sessionId]
+  writeHq(hq)
+}
+
+/** 비서가 만든 표시를 뺀다 (띄우지 못했을 때). 없으면 쓰지 않는다 */
+export function removeAssistantFocusSession(sessionId: string): void {
+  const hq = readHq()
+  if (!assistantFocusSessionsOf(hq).includes(sessionId)) return
+  dropAssistantFocusSessions(hq, [sessionId])
+  writeHq(hq)
+}
 
 /** 비서 기록. 없거나 꼴이 틀리면 null */
 export function readAssistant(): AssistantRecord | null {
