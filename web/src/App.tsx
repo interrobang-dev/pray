@@ -120,8 +120,9 @@ const PANEL_WIDTH_KEY = 'pray.panelWidth'
 /** 왼쪽 사이드바(목록) 폭(px)을 남기는 localStorage 키 (이 브라우저만) */
 const SIDEBAR_WIDTH_KEY = 'pray.sidebarWidth'
 
-/** 목록 접기를 남기는 localStorage 키 (이 브라우저만): 접힌 그룹 ID 배열(JSON)·Focus Zone 접힘·Off Duty 펼침 */
+/** 목록 접기를 남기는 localStorage 키 (이 브라우저만): 접힌 그룹 ID 배열(JSON)·Assistant 접힘·Focus Zone 접힘·Off Duty 펼침 */
 const COLLAPSED_GROUPS_KEY = 'pray.collapsedGroups'
+const ASSISTANT_COLLAPSED_KEY = 'pray.isAssistantCollapsed'
 const FOCUS_ZONE_COLLAPSED_KEY = 'pray.isFocusZoneCollapsed'
 const OFF_DUTY_OPEN_KEY = 'pray.isOffDutyOpen'
 /** 마지막에 연 세션 ID 를 남기는 localStorage 키 (이 PC 주소·이 브라우저만). PC 칩으로 옮겨 오거나 새로고침하면 되살린다 */
@@ -371,6 +372,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   const [isOffDutyOpen, setIsOffDutyOpen] = useState(() => readStored(OFF_DUTY_OPEN_KEY) === 'true')
   /** 목록에서 접은 그룹 ID·Focus Zone 을 접었는지. 기본 펼침 (localStorage) */
   const [collapsedGroupIds, setCollapsedGroupIds] = useState(() => parseCollapsedGroupIds(readStored(COLLAPSED_GROUPS_KEY)))
+  const [isAssistantCollapsed, setIsAssistantCollapsed] = useState(() => readStored(ASSISTANT_COLLAPSED_KEY) === 'true')
   const [isFocusZoneCollapsed, setIsFocusZoneCollapsed] = useState(() => readStored(FOCUS_ZONE_COLLAPSED_KEY) === 'true')
   /** 사무실 퇴근 거리의 "+N" 을 누른 횟수. 바뀌면 펼친 Off Duty 구역으로 목록을 스크롤한다 (펼친 뒤 그려진 다음에) */
   const [offDutyScrollRequest, setOffDutyScrollRequest] = useState(0)
@@ -1250,6 +1252,12 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   function changeOffDutyOpen(isOpen: boolean) {
     setIsOffDutyOpen(isOpen)
     writeStored(OFF_DUTY_OPEN_KEY, String(isOpen))
+  }
+
+  function toggleAssistant() {
+    const isCollapsed = !isAssistantCollapsed
+    setIsAssistantCollapsed(isCollapsed)
+    writeStored(ASSISTANT_COLLAPSED_KEY, String(isCollapsed))
   }
 
   function toggleFocusZone() {
@@ -2284,13 +2292,13 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
           {sidebarView === 'todos' && <AllTodosView office={office} onChangeTodos={changeTodos} onOpenTodos={setTodoScope} />}
           {/* 다른 보기일 때도 지우지 않고 숨긴다: 돌아오면 스크롤 위치·끌기 상태가 그대로 */}
           <ul ref={listRef} className={reorderDrag ? 'sessions reordering' : 'sessions'} hidden={sidebarView !== 'sessions'}>
-            {/* 비서가 근무·휴식일 때만. 한 사람뿐이라 접지 않고 끌 수도 없다 (그룹 끌기는 data-group-id 가 있는 li 만 본다) */}
+            {/* 비서가 근무·휴식일 때만. Focus Zone 처럼 접고 펴며, 끌 수는 없다 (그룹 끌기는 data-group-id 가 있는 li 만 본다) */}
             {assistantSessions.length > 0 && (
               <li className="group">
                 <div className="group-label">
-                  <span className="group-title">Assistant</span>
+                  {renderGroupToggle('Assistant', !isAssistantCollapsed, toggleAssistant, null, isAssistantCollapsed ? statusSummary(assistantSessions) : [])}
                 </div>
-                {assistantSessions.map((session) => renderSession(session, false))}
+                {!isAssistantCollapsed && assistantSessions.map((session) => renderSession(session, false))}
               </li>
             )}
             {office.groups.map((group, groupIndex) => {
