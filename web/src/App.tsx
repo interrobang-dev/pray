@@ -1976,15 +1976,14 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
       <div
         key={team.id}
         className={['team', isEmpty ? 'is-empty' : '', position ? reorderClass(scope, team.id, position.index, position.count) : ''].join(' ')}
-        title={vcsName ? `${team.cwd} · ${vcsName}` : team.cwd}
         data-team-id={position ? team.id : undefined}
         data-list-team={team.id}
       >
         <div className="team-head">
-          <span className="name" onClick={() => focusTeam(team.id)}>
+          <span className="name" onClick={() => focusTeam(team.id)} title={vcsName ? `${team.cwd} · ${vcsName}` : team.cwd}>
             {team.name}
           </span>
-          {/* 칩은 SVN 만. 대부분 git 이라 git 칩은 정보가 없다 (git 은 카드 title 로만) */}
+          {/* 칩은 SVN 만. 대부분 git 이라 git 칩은 정보가 없다 (git 은 팀 이름 title 로만) */}
           {team.vcs?.kind === 'svn' && (
             <span className="vcs-chip" role="img" title={vcsLabel(team.vcs)} aria-label={vcsLabel(team.vcs)}>
               SVN
@@ -2018,14 +2017,14 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
     ]
     const worktreeLabel = part.worktree ? `worktree · ${part.worktree.branch}` : null
     return (
-      <div key={part.id} className="part" title={part.worktree?.cwd ?? team.cwd}>
+      <div key={part.id} className="part">
         <div className="part-head">
           {worktreeLabel && (
             <span className="worktree-icon" role="img" title={worktreeLabel} aria-label={worktreeLabel}>
               <WorktreeIcon />
             </span>
           )}
-          <span className="name">{part.name}</span>
+          <span className="name" title={part.worktree?.cwd ?? team.cwd}>{part.name}</span>
           <span className="head-actions">
             {!isNarrow && (
               <button onClick={() => openSessionForm(team.id, part.id)} disabled={!snapshot.isHostReachable} title="Add session to part">
