@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -17,6 +17,7 @@ import {
   resolveSessionTempFile,
   safeAttachmentName,
   saveAttachment,
+  scratchpadKey,
 } from './scratchpad.js'
 
 const SESSION = 'a56abbde-182b-475e-ab39-c3cf9c7933a7'
@@ -119,6 +120,21 @@ describe('scratchpad on disk', () => {
     expect(await findScratchpad(SESSION, base)).toMatch(/scratchpad$/)
     expect(await findScratchpad('00000000-0000-0000-0000-000000000000', base)).toBeNull()
     expect(await findScratchpad('..', base)).toBeNull()
+  })
+
+  it('finds the new-layout scratchpad s/<key>/scratchpad first, the old one otherwise', async () => {
+    const id = '06f4ee53-5e58-4720-a6d2-627390bd25e1'
+    const newPad = join(base, 's', scratchpadKey(id), 'scratchpad')
+    const oldPad = join(base, 'proj', id, 'scratchpad')
+    mkdirSync(oldPad, { recursive: true })
+    expect(await findScratchpad(id, base)).toBe(realpathSync(oldPad))
+    mkdirSync(newPad, { recursive: true })
+    expect(await findScratchpad(id, base)).toBe(realpathSync(newPad))
+  })
+
+  it('scratchpadKey matches folder names Claude Code made', () => {
+    expect(scratchpadKey('06f4ee53-5e58-4720-a6d2-627390bd25e1')).toBe('359636899669')
+    expect(scratchpadKey('25228458-96b3-419f-911c-5b48aa827988')).toBe('669335123052')
   })
 
   it('lists files shallow-first with forward slashes, skips junctions, stops at the limit', async () => {

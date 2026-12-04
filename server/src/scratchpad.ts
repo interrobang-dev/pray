@@ -1,8 +1,9 @@
+import { createHash } from 'node:crypto'
 import { mkdir, readdir, realpath, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
-/** Claude Code 가 세션마다 만드는 작업 폴더의 부모. 실제 위치는 <여기>/<프로젝트 슬러그>/<세션 ID>/scratchpad */
+/** Claude Code 가 세션마다 만드는 작업 폴더의 부모. scratchpad 위치는 버전마다 다르다 → findScratchpad */
 export const claudeTempDir = join(tmpdir(), 'claude')
 
 /** 목록 상한. headless 브라우저 프로필 같은 것이 들어 있으면 폴더 하나에 파일이 천 개를 넘는다 */
@@ -35,7 +36,20 @@ export function isSafeRelativePath(path: string): boolean {
   return path !== '' && !path.includes('\0') && !path.includes(':') && !isAbsolute(path)
 }
 
-/** 세션의 scratchpad 실제 경로(realpath). 없거나, 링크로 claude 임시 폴더 밖을 가리키면 null */
+/**
+ * 새 Claude Code(2.1.336 에서 확인)의 scratchpad 폴더 이름: 세션 ID 의 SHA-256 앞 8바이트(big-endian 정수) 를 10^12 로 나눈 나머지, 12자리 0 채움.
+ * 실제 위치는 <claude 임시 폴더>/s/<이 값>/scratchpad (세션 두 개의 실제 폴더 이름과 맞춰 봤다)
+ */
+export function scratchpadKey(sessionId: string): string {
+  const head = createHash('sha256').update(sessionId).digest().readBigUInt64BE(0)
+  return (head % 1_000_000_000_000n).toString().padStart(12, '0')
+}
+
+/**
+ * 세션의 scratchpad 실제 경로(realpath). 없거나, 링크로 claude 임시 폴더 밖을 가리키면 null.
+ * 새 꼴 `s/<scratchpadKey>/scratchpad` 를 먼저 본다 — 옛 버전으로 시작해 새 버전으로 resume 된 세션은 둘 다 있고, 지금 쓰는 것은 새 꼴이다.
+ * 없으면 옛 꼴 `<프로젝트 슬러그>/<세션 ID>/scratchpad`
+ */
 export async function findScratchpad(sessionId: string, baseDir = claudeTempDir): Promise<string | null> {
   if (!isSessionId(sessionId)) return null
   let projects: string[]
@@ -46,9 +60,10 @@ export async function findScratchpad(sessionId: string, baseDir = claudeTempDir)
   } catch {
     return null
   }
-  for (const project of projects) {
+  const candidates = [join(baseDir, 's', scratchpadKey(sessionId), 'scratchpad'), ...projects.map((project) => join(baseDir, project, sessionId, 'scratchpad'))]
+  for (const candidate of candidates) {
     try {
-      const real = await realpath(join(baseDir, project, sessionId, 'scratchpad'))
+      const real = await realpath(candidate)
       if (isInside(realBase, real) && (await stat(real)).isDirectory()) return real
     } catch {
       continue
