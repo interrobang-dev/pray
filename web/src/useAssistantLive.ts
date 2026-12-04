@@ -7,7 +7,7 @@ import { submitInput } from './sessionInput'
 import { speak, type SpeechJob } from './speech'
 import { speakableText } from './speechText'
 import type { ChatMessage, Session } from './types'
-import { fetchVoiceAvailable } from './voiceInput'
+import { fetchVoiceAvailable, micFailure, openMicrophone } from './voiceInput'
 import { liveKind, useLiveListen } from './voiceLiveInput'
 
 /**
@@ -74,6 +74,9 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
     }
   }, [])
 
+  /** 켜기 전 마이크 확인 중 (그 사이 다시 누르면 무시) */
+  const isProbingMic = useRef(false)
+
   const turnOff = useCallback(
     (note: string | null = null) => {
       dispatch({ type: 'stop' })
@@ -90,9 +93,25 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
       turnOff()
       return
     }
+    if (isProbingMic.current) return
     // PC 목소리를 틀 AudioContext 는 누른 순간에 연다 (안드로이드 WebView 는 사용자 동작 없이 소리를 시작하지 못한다)
     primePcAudio()
     setDetail(null)
+    // 브라우저 경로는 통화 카드를 띄우기 전에 마이크를 한 번 열어 본다 — 마이크가 없거나 막혔으면 카드가 잠깐 떴다 사라지는 대신 오류만 보인다.
+    // 권한 창도 여기서 뜬다 (허락은 기억되어 듣기 엔진이 다시 열 때는 묻지 않는다). 앱 경로는 앱이 권한을 다뤄 그대로 둔다
+    if (liveKind() === 'browser') {
+      isProbingMic.current = true
+      try {
+        const stream = await openMicrophone()
+        for (const track of stream.getTracks()) track.stop()
+      } catch (error) {
+        const failure = micFailure(error)
+        setDetail({ kind: 'error', text: failure.type === 'denied' ? 'Microphone access was denied' : failure.message })
+        return
+      } finally {
+        isProbingMic.current = false
+      }
+    }
     dispatch({ type: 'start', now: Date.now() })
     try {
       setAssistantId(await ensureAssistant())
