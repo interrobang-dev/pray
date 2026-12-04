@@ -1,0 +1,1 @@
+{"app":"pray tools/sprites/heads.mts","image":"office-amy-down-head.png","mask":"office-amy-down-head-recolor.png","characters":[{"id":"amy","pool":"member","gender":"female"}],"frames":{"amy":{"x":0,"y":0,"w":44,"h":44}},"bases":{"amy":{"hair":"#f9e1a9","top":"#faf7f2"}}}

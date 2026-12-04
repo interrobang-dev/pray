@@ -1,0 +1,10 @@
+{
+ "atlas": "office-amy-right",
+ "mask": "office-amy-right-recolor.png",
+ "characters": {
+  "amy": {
+   "hair": "#f6e1a9",
+   "top": "#fcfaf5"
+  }
+ }
+}

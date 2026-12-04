@@ -1,0 +1,67 @@
+{
+ "name": "office-amy-down",
+ "palette": 255,
+ "slice": "figure",
+ "description": "비서 전용 인물 amy 정면 x 4상태. office-v5-down 과 같은 셀·규격(80x132, 기준선 128, 발 중심 x 40, 몸 높이 108). 18명 판에 더하면 255색 팔레트가 다시 잡혀 전용 판으로 둔다. 원본 sprite-src/v8-amy (OpenAI 이미지 API, tools/sprites/gen_openai.py)",
+ "spec": {
+  "tile": 48,
+  "cell": [
+   80,
+   132
+  ],
+  "baseline": 128,
+  "bodyHeight": 108,
+  "anchorX": 40
+ },
+ "characters": [
+  {
+   "id": "amy",
+   "pool": "member",
+   "gender": "female",
+   "rows": [
+    {
+     "state": "typing",
+     "strip": "amy-down-typing.png",
+     "count": 4,
+     "fps": 8
+    },
+    {
+     "state": "raise-hand",
+     "strip": "amy-down-raise-hand.png",
+     "count": 4,
+     "fps": 6
+    },
+    {
+     "state": "idle",
+     "strip": "amy-down-idle.png",
+     "count": 4,
+     "fps": 3
+    },
+    {
+     "state": "doze",
+     "strip": "amy-down-doze.png",
+     "count": 4,
+     "fps": 3,
+     "use": [
+      1,
+      2,
+      3
+     ],
+     "_note": "0번 칸은 눈을 떠서 뺀다"
+    }
+   ]
+  }
+ ],
+ "jkCorp": {
+  "_note": "비서 전용 인물 amy 의 퇴근 거리 창 얼굴 머리 상자. office-v6-street 의 jkCorp.street.headBox 와 같은 꼴이고 amy 값만 있다 (street_seats.py --sheets office-amy 로 잼)",
+  "street": {
+   "headBox": {
+    "amy": [
+     22,
+     20,
+     59
+    ]
+   }
+  }
+ }
+}

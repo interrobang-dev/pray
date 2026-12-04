@@ -1,0 +1,87 @@
+{
+ "name": "office-amy-right-recolor",
+ "direction": "right",
+ "method": 2,
+ "tolerance": 36,
+ "fill": {
+  "grow": 1.5,
+  "growSteps": 3,
+  "majority": 2,
+  "holes": 16
+ },
+ "description": "office-amy-right (비서 전용 인물 amy) 의 머리·윗옷 마스크. 비서는 색을 바꾸지 않지만 목록 머리 칩이 이 JSON 의 기본색을 읽는다. 윗옷은 흰 케이프·블라우스(치마·리본은 넣지 않음). 옵션 뜻은 office-v5-right-recolor.json 의 description 그대로",
+ "characters": {
+  "amy": {
+   "hair": {
+    "sample": [
+     [
+      28,
+      24,
+      52,
+      32
+     ],
+     [
+      21,
+      62,
+      25,
+      72
+     ]
+    ],
+    "y": [
+     28,
+     100
+    ],
+    "sampleSelf": [
+     [
+      24,
+      34,
+      44,
+      42
+     ]
+    ]
+   },
+   "top": {
+    "sample": [
+     [
+      22,
+      66,
+      32,
+      72
+     ],
+     [
+      48,
+      66,
+      58,
+      72
+     ],
+     [
+      24,
+      82,
+      32,
+      88
+     ]
+    ],
+    "y": [
+     58,
+     98
+    ],
+    "sampleSelf": [
+     [
+      26,
+      70,
+      36,
+      76
+     ]
+    ]
+   },
+   "skin": [
+    [
+     32,
+     50,
+     48,
+     54
+    ]
+   ]
+  }
+ }
+}

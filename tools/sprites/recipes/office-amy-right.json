@@ -1,0 +1,81 @@
+{
+ "name": "office-amy-right",
+ "direction": "right",
+ "palette": 255,
+ "slice": "figure",
+ "description": "비서 전용 인물 amy 옆모습(오른쪽을 봄) x 4상태. office-v5-right 와 같은 셀 88x128, 등 x=18. left 는 좌우 반전. scale 은 18명 정면 대비 옆모습 비율의 중앙값에 맞춤 (설계 문서 v8-amy)",
+ "spec": {
+  "tile": 48,
+  "baseline": 124,
+  "bodyHeight": 108,
+  "cell": [
+   88,
+   128
+  ],
+  "backX": 18,
+  "anchorX": 18
+ },
+ "characters": [
+  {
+   "id": "amy",
+   "pool": "member",
+   "gender": "female",
+   "scale": 0.1605,
+   "rows": [
+    {
+     "state": "typing",
+     "strip": "amy-right-typing.png",
+     "count": 4,
+     "fps": 8
+    },
+    {
+     "state": "raise-hand",
+     "strip": "amy-right-raise-hand.png",
+     "count": 4,
+     "fps": 6
+    },
+    {
+     "state": "idle",
+     "strip": "amy-right-idle.png",
+     "count": 4,
+     "fps": 4
+    },
+    {
+     "state": "doze",
+     "strip": "amy-right-doze.png",
+     "count": 4,
+     "fps": 3
+    }
+   ]
+  }
+ ],
+ "jkCorp": {
+  "_note": "비서 전용 인물 amy 의 자리 메타. office-v5-props 의 jkCorp.lounge.sideOffsetY·office-v6-street 의 jkCorp.street.sideSeatLift 와 같은 꼴(같은 키 경로)이고 amy 값만 있다 (lounge_seats.py·street_seats.py --sheets office-amy 로 잼). sideSeatLift 는 잰 값(typing -4·raise-hand -8·idle -2·doze -8 — raise-hand·doze 행은 몸이 셀에서 5~6px 낮게 그려져 엉덩이가 낮다)을 거리 의자 그림 범위 lifts.range -3..6 에 맞춰 -3 으로 둔 것. 라운지는 범위 제한이 없어 잰 값 그대로",
+  "lounge": {
+   "sideOffsetY": {
+    "idle": {
+     "amy": -2
+    },
+    "doze": {
+     "amy": -8
+    }
+   }
+  },
+  "street": {
+   "sideSeatLift": {
+    "typing": {
+     "amy": -3
+    },
+    "raise-hand": {
+     "amy": -3
+    },
+    "idle": {
+     "amy": -3
+    },
+    "doze": {
+     "amy": -3
+    }
+   }
+  }
+ }
+}

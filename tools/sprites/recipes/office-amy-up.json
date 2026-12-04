@@ -1,0 +1,51 @@
+{
+ "name": "office-amy-up",
+ "direction": "up",
+ "palette": 255,
+ "slice": "figure",
+ "description": "비서 전용 인물 amy 뒷모습 x 4상태. office-v5-up 과 같은 셀 92x128, 발 중심 x=46. scale 은 18명 정면 대비 뒷모습 비율의 중앙값에 맞춤 (설계 문서 v8-amy)",
+ "spec": {
+  "tile": 48,
+  "baseline": 124,
+  "bodyHeight": 108,
+  "cell": [
+   92,
+   128
+  ],
+  "anchorX": 46
+ },
+ "characters": [
+  {
+   "id": "amy",
+   "pool": "member",
+   "gender": "female",
+   "scale": 0.17,
+   "rows": [
+    {
+     "state": "typing",
+     "strip": "amy-up-typing.png",
+     "count": 4,
+     "fps": 8
+    },
+    {
+     "state": "raise-hand",
+     "strip": "amy-up-raise-hand.png",
+     "count": 4,
+     "fps": 6
+    },
+    {
+     "state": "idle",
+     "strip": "amy-up-idle.png",
+     "count": 4,
+     "fps": 4
+    },
+    {
+     "state": "doze",
+     "strip": "amy-up-doze.png",
+     "count": 4,
+     "fps": 3
+    }
+   ]
+  }
+ ]
+}

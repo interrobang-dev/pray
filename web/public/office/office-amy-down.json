@@ -1,0 +1,448 @@
+{
+ "frames": {
+  "char/amy/doze/0": {
+   "frame": {
+    "x": 2,
+    "y": 2,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  },
+  "char/amy/doze/1": {
+   "frame": {
+    "x": 84,
+    "y": 2,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  },
+  "char/amy/doze/2": {
+   "frame": {
+    "x": 166,
+    "y": 2,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  },
+  "char/amy/idle/0": {
+   "frame": {
+    "x": 248,
+    "y": 2,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  },
+  "char/amy/idle/1": {
+   "frame": {
+    "x": 330,
+    "y": 2,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  },
+  "char/amy/idle/2": {
+   "frame": {
+    "x": 412,
+    "y": 2,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  },
+  "char/amy/idle/3": {
+   "frame": {
+    "x": 494,
+    "y": 2,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  },
+  "char/amy/raise-hand/0": {
+   "frame": {
+    "x": 576,
+    "y": 2,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  },
+  "char/amy/raise-hand/1": {
+   "frame": {
+    "x": 658,
+    "y": 2,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  },
+  "char/amy/raise-hand/2": {
+   "frame": {
+    "x": 740,
+    "y": 2,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  },
+  "char/amy/raise-hand/3": {
+   "frame": {
+    "x": 822,
+    "y": 2,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  },
+  "char/amy/typing/0": {
+   "frame": {
+    "x": 904,
+    "y": 2,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  },
+  "char/amy/typing/1": {
+   "frame": {
+    "x": 2,
+    "y": 136,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  },
+  "char/amy/typing/2": {
+   "frame": {
+    "x": 84,
+    "y": 136,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  },
+  "char/amy/typing/3": {
+   "frame": {
+    "x": 166,
+    "y": 136,
+    "w": 80,
+    "h": 132
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 132
+   },
+   "sourceSize": {
+    "w": 80,
+    "h": 132
+   },
+   "anchor": {
+    "x": 0.5,
+    "y": 0.9696969696969697
+   }
+  }
+ },
+ "animations": {
+  "char/amy/typing": [
+   "char/amy/typing/0",
+   "char/amy/typing/1",
+   "char/amy/typing/2",
+   "char/amy/typing/3"
+  ],
+  "char/amy/raise-hand": [
+   "char/amy/raise-hand/0",
+   "char/amy/raise-hand/1",
+   "char/amy/raise-hand/2",
+   "char/amy/raise-hand/3"
+  ],
+  "char/amy/idle": [
+   "char/amy/idle/0",
+   "char/amy/idle/1",
+   "char/amy/idle/2",
+   "char/amy/idle/3"
+  ],
+  "char/amy/doze": [
+   "char/amy/doze/0",
+   "char/amy/doze/1",
+   "char/amy/doze/2"
+  ]
+ },
+ "meta": {
+  "app": "jk-corp tools/sprites/build.py",
+  "image": "office-amy-down.png",
+  "format": "RGBA8888",
+  "size": {
+   "w": 986,
+   "h": 270
+  },
+  "scale": 1,
+  "jkCorp": {
+   "spec": {
+    "tile": 48,
+    "cell": [
+     80,
+     132
+    ],
+    "baseline": 128,
+    "bodyHeight": 108,
+    "anchorX": 40
+   },
+   "characters": [
+    {
+     "id": "amy",
+     "pool": "member",
+     "gender": "female"
+    }
+   ],
+   "animations": {
+    "char/amy/typing": {
+     "fps": 8,
+     "loop": true
+    },
+    "char/amy/raise-hand": {
+     "fps": 6,
+     "loop": true
+    },
+    "char/amy/idle": {
+     "fps": 3,
+     "loop": true
+    },
+    "char/amy/doze": {
+     "fps": 3,
+     "loop": true
+    }
+   },
+   "tiles": {},
+   "props": {},
+   "_note": "비서 전용 인물 amy 의 퇴근 거리 창 얼굴 머리 상자. office-v6-street 의 jkCorp.street.headBox 와 같은 꼴이고 amy 값만 있다 (street_seats.py --sheets office-amy 로 잼)",
+   "street": {
+    "headBox": {
+     "amy": [
+      22,
+      20,
+      59
+     ]
+    }
+   }
+  }
+ }
+}
