@@ -1285,12 +1285,8 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
     // 바뀐 것만 보낸다: id null(그대로 Auto) 은 지금이 직접 고른 인물일 때만 { id: null }(서버가 새로 배정), Auto 카드로 뽑은 후보는 isAuto 로
     const current = renameTarget.character ?? null
     const isSameLook = current !== null && renameCharacter.id === current.id && renameCharacter.hair === current.hair && renameCharacter.top === current.top
-    // 비서는 늘 전용 인물이라 보내지 않는다 (서버도 409)
-    const isCharacterChanged = renameTarget.isAssistant
-      ? false
-      : renameCharacter.id === null
-        ? current !== null && !current.isAuto
-        : !isSameLook || Boolean(renameCharacter.isAuto) !== Boolean(current?.isAuto)
+    const isCharacterChanged =
+      renameCharacter.id === null ? current !== null && !current.isAuto : !isSameLook || Boolean(renameCharacter.isAuto) !== Boolean(current?.isAuto)
     if (isCharacterChanged) {
       const body = renameCharacter.id ? renameCharacter : { id: null }
       const characterResponse = await postJson(`/api/sessions/${renameTarget.id}/character`, 'PUT', body)
@@ -2460,28 +2456,20 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
             title="Rename session"
             subtitle={renameTarget.title ?? renameTarget.id}
             onClose={() => setRenameTarget(null)}
-            className={renameTarget.isAssistant ? undefined : 'character-modal'}
+            className="character-modal"
           >
             <form className="create" onSubmit={renameSession}>
-              {renameTarget.isAssistant ? (
-                // 비서는 늘 전용 인물이라 인물 고르기·색 바꾸기가 없다 (→ assistant.md)
-                <>
-                  {renameFields}
-                  <p className="form-hint">The assistant always looks the same, so its character can't be changed.</p>
-                </>
-              ) : (
-                // 프로필 카드는 역할과 상관없이 모든 세션 (팀장·파트장·팀원·외부). 이름은 팀 세션만 Auto 가 바꾼다
-                <CharacterPicker
-                  currentAutoLook={(characters) => dotLookOf(renameTarget, characters)}
-                  value={renameCharacter}
-                  onChange={setRenameCharacter}
-                  onAuto={() => void pressAuto('rename')}
-                  isAutoBusy={isAutoBusy}
-                  autoHint={renameTarget.teamId ? 'Pick a name and a character for me' : 'Pick a character for me'}
-                  pulse={autoPulse}
-                  fields={renameFields}
-                />
-              )}
+              {/* 프로필 카드는 역할과 상관없이 모든 세션 (팀장·파트장·팀원·외부). 이름은 팀 세션만 Auto 가 바꾼다. 비서는 이 창을 열 수 없다 (이름·역할·인물 고정 → assistant.md) */}
+              <CharacterPicker
+                currentAutoLook={(characters) => dotLookOf(renameTarget, characters)}
+                value={renameCharacter}
+                onChange={setRenameCharacter}
+                onAuto={() => void pressAuto('rename')}
+                isAutoBusy={isAutoBusy}
+                autoHint={renameTarget.teamId ? 'Pick a name and a character for me' : 'Pick a character for me'}
+                pulse={autoPulse}
+                fields={renameFields}
+              />
               <div className="actions">
                 <button type="submit" className="primary">
                   Save
@@ -2569,7 +2557,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
                   <MoreMenu
                     items={[
                       ...(shownTab === 'chat' ? [{ label: isChatSearchOpen ? 'Close search' : 'Search conversation', onClick: toggleChatSearch }] : []),
-                      { label: 'Rename…', onClick: () => openRename(selected) },
+                      ...(selected.isAssistant ? [] : [{ label: 'Rename…', onClick: () => openRename(selected) }]),
                       ...restMenuItems(selected),
                       ...(isSelectedLiveWeb && selected.isAssistant ? [{ label: 'Hand over…', onClick: () => void handOverAssistant(selected) }] : []),
                       ...(isSelectedLiveWeb ? (['separator', { label: 'End session', onClick: () => void endSession(selected.id) }] as MenuItem[]) : []),
@@ -2589,7 +2577,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
                   <SearchTabIcon />
                 </button>
               )}
-              {!isNarrow && (
+              {!isNarrow && !selected.isAssistant && (
                 <button className="rename" title="Rename" aria-label="Rename" onClick={() => openRename(selected)}>
                   <RenameIcon />
                 </button>
@@ -2896,7 +2884,7 @@ function SessionTail({ menuItems, children }: { menuItems: MenuItem[] | null; ch
   return (
     <span className={isMenuOpen ? 'session-tail is-menu-open' : 'session-tail'}>
       {children}
-      {menuItems && (
+      {menuItems && menuItems.length > 0 && (
         <span className="session-more" onClick={(event) => event.stopPropagation()}>
           <MoreMenu items={menuItems} onOpenChange={setIsMenuOpen} />
         </span>

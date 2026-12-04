@@ -571,7 +571,10 @@ async function snapshotPayload() {
   return {
     isHostReachable: host.isReachable,
     // 비서 세션 표시 (화면이 목록·헤더 버튼에 쓴다)
-    sessions: assistantId ? sessions.map((session) => (session.id === assistantId ? { ...session, isAssistant: true as const } : session)) : sessions,
+    // 비서는 이름·역할이 고정이라 저장값(예전에 바꾼 것)과 상관없이 Pray · Assistant 로 내보낸다
+    sessions: assistantId
+      ? sessions.map((session) => (session.id === assistantId ? { ...session, isAssistant: true as const, name: ASSISTANT_NAME, position: ASSISTANT_POSITION } : session))
+      : sessions,
   }
 }
 
@@ -1823,6 +1826,11 @@ app.patch('/api/sessions/:id', (req, res) => {
   const parsedPosition = isPositionGiven ? parsePositionInput(position) : null
   if (parsedPosition === undefined) {
     res.status(400).json({ message: POSITION_FORMAT_MESSAGE })
+    return
+  }
+  // 비서는 이름·역할이 늘 Pray · Assistant 다 (목록도 저장값 대신 이 값을 보인다)
+  if (sessionId === readAssistant()?.sessionId) {
+    res.status(409).json({ message: "The assistant's name and role can't be changed" })
     return
   }
   if (isNameGiven) {
@@ -4148,7 +4156,7 @@ type AssistantHandOverResult = { sessionId: string; previousSessionId: string } 
 
 /**
  * 비서 Hand over: 지금 비서를 끝내고(화면 종료와 같은 kill, dismissed 퇴근) 새 세션을 비서로 띄운 뒤 옛 비서 히스토리를 첫 메시지로 보낸다 (지시자 인계와 같은 handOverHistory).
- * 이름·역할은 옛 비서 것을 잇고, 인물·비서실·도구는 hq.json assistant 를 따라 새 세션으로 간다. 옛 비서는 토큰이 바뀌어 도구를 못 쓰고 다시 출근도 막힌다
+ * 이름·역할은 늘 Pray · Assistant(고정), 인물·비서실·도구는 hq.json assistant 를 따라 새 세션으로 간다. 옛 비서는 토큰이 바뀌어 도구를 못 쓰고 다시 출근도 막힌다
  */
 async function handOverAssistant(): Promise<AssistantHandOverResult> {
   const record = readAssistant()
@@ -4159,10 +4167,7 @@ async function handOverAssistant(): Promise<AssistantHandOverResult> {
   const isRunning = host.sessions.some((s) => s.sessionId === oldId)
   // 휴식 중인 비서는 kill 이 닿지 않고 호스트가 나중에 되살려 비서 아닌 옛 세션이 다시 뜬다
   if (!isRunning && listWebSessions().some((s) => s.sessionId === oldId)) return { error: 'on-break' }
-  const names = listSessionNames()
-  const name = names[oldId] ?? ASSISTANT_NAME
-  const position = listPositions()[oldId] ?? ASSISTANT_POSITION
-  const next = prepareAssistant(name, position)
+  const next = prepareAssistant(ASSISTANT_NAME, ASSISTANT_POSITION)
   // 옛 비서를 먼저 끝낸다 (같은 폴더의 두 claude 가 겹치는 때를 줄인다). 못 보냈으면 옛 비서를 되돌린다
   if (isRunning && !endWebSession(oldId)) {
     setAssistant(record)
@@ -4171,7 +4176,7 @@ async function handOverAssistant(): Promise<AssistantHandOverResult> {
   if (!sendAssistantSpawn(next)) return { error: 'host-unreachable' }
   const { sessionId } = next
   console.log(`비서 Hand over (${oldId.slice(0, 8)} → ${sessionId.slice(0, 8)})`)
-  handovers.set(sessionId, startHandover(oldId, name, Date.now()))
+  handovers.set(sessionId, startHandover(oldId, ASSISTANT_NAME, Date.now()))
   void handOverHistory(sessionId, oldId, 'assistant')
   return { sessionId, previousSessionId: oldId }
 }
