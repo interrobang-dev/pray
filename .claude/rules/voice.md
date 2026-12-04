@@ -2,6 +2,7 @@
 paths:
   - "server/src/voice*.ts"
   - "server/src/whisperServer*.ts"
+  - "server/src/voiceRemote*.ts"
   - "server/src/config.ts"
   - "web/src/voice*.ts"
   - "web/src/speech*.ts"
@@ -17,8 +18,9 @@ paths:
 
 ## 구조
 
-- `server/src/voice.ts` — 순수 함수 (`voice.test.ts`): config `voice` 해석 `parseVoiceConfig`, 받은 wav 꼴 검사 `wavPcmBytes`(RIFF·WAVE, fmt 가 PCM·mono·16000Hz·16bit 일 때만 data 바이트 수. chunk 를 차례로 넘겨 LIST 등이 끼어도 된다, data 길이가 파일보다 크면 파일 끝까지), 힌트 `buildVoicePrompt`, 받은 글 정리 `cleanTranscript`, 상한 `MAX_VOICE_SECONDS`(60)·`MAX_VOICE_BYTES`(60초 × 32,000 + 4KB)
+- `server/src/voice.ts` — 순수 함수 (`voice.test.ts`): config `voice` 해석 `parseVoiceConfig`·`parseVoiceRemote`(아래 "다른 PC 로 넘기기"), 받은 wav 꼴 검사 `wavPcmBytes`(RIFF·WAVE, fmt 가 PCM·mono·16000Hz·16bit 일 때만 data 바이트 수. chunk 를 차례로 넘겨 LIST 등이 끼어도 된다, data 길이가 파일보다 크면 파일 끝까지), 힌트 `buildVoicePrompt`, 받은 글 정리 `cleanTranscript`, 상한 `MAX_VOICE_SECONDS`(60)·`MAX_VOICE_BYTES`(60초 × 32,000 + 4KB)
 - `server/src/whisperServer.ts` — whisper-server 하나의 수명과 요청 줄 세우기 `WhisperServer`(spawn·fetch·시계를 주입, `whisperServer.test.ts`), 서버가 쓰는 하나를 만드는 `makeWhisperServer`(config 가 없으면 null, 로그 `~/.claude/pray/logs/whisper.log` 에 whisper-server stdout·stderr 를 붙인다, `process.on('exit')` 로 끈다). 화면에 보낼 실패는 `VoiceError`(영어 문구)
+- `server/src/voiceRemote.ts` — 다른 PC 의 Pray 로 넘기기 `VoiceRemote`(fetch·시계 주입, `voiceRemote.test.ts`): 상태 캐시 `status`, `transcribe`·`synthesize`, 실패는 `VoiceRemoteError`(영어) → 아래 "다른 PC 로 넘기기"
 - `server/src/index.ts` 의 `/api/voice`·`/api/voice/transcribe` 와 `voiceContextOf`(힌트용 세션 정보), `sessionCwdOf`(세션 cwd, realpath 전 — 작업 폴더 API 의 `workspaceRootOf` 도 이것을 쓴다)
 - `web/src/voice.ts` — 순수 함수 (`voice.test.ts`): 16kHz 로 줄이기 `resampleTo16k`(출력 칸에 드는 입력 칸 평균, 16kHz 미만은 선형 보간)·`toInt16`·wav 만들기 `encodeWav`(44바이트 머리)·읽기 `wavSamples`·말소리 판정 `hasSpeech`·`base64ToBytes`·입력칸에 끼우기 `insertTranscript`·`formatRecordTime`
 - `web/src/voiceInput.ts` — 녹음 경로 고르기 `voiceKind`, 두 녹음기(브라우저·앱), 훅 `useVoiceInput(sessionId, onText)` → `{ isVisible, state: idle·starting·recording·transcribing, note, startedAt, toggle }`. Live 도 쓰는 것: 마이크 열기 `openMicrophone`·실패 문구 `micFailure`·`GET /api/voice` 한 번 묻기 `fetchVoiceAvailable`·받아쓰기 요청 `transcribe(wav, sessionId, signal, isPartial)`
@@ -39,15 +41,33 @@ paths:
 ```
 
 - 두 경로는 빈 글이 아닌 문자열, `port` 는 1~65535 정수(빼면 8178). 꼴이 틀리면 꺼진다. config 는 서버가 시작할 때 한 번 읽으므로 바꾸면 서버 ↻
+- 또는 `{ "voice": { "remote": "http://1-home:4710" } }` — 받아쓰기·PC 목소리를 그 PC 의 Pray 로 넘긴다 (아래 "다른 PC 로 넘기기")
 - 없으면(설치판·다른 PC) 기능이 없다: `GET /api/voice` 가 false 라 버튼이 안 보인다. exe·모델 파일이 지금 없어도 false (요청마다 `existsSync`)
 - 이 PC 0단계 측정(`C:\Programs\whisper.cpp\bench\results\gpu_compare.md`): Vulkan 빌드 + large-v3-turbo q8_0, 한국어 받아쓰기 GPU 약 0.12초, 첫 로드 1~3초(첫 Vulkan 실행은 셰이더 준비로 더), VRAM 약 1.3GB
 
 ## API
 
 - `GET /api/voice` → `{ isAvailable }` (`Cache-Control: no-store`). 인증은 다른 `/api` 와 같다 (로그인한 다른 PC 도 받아쓰기를 쓴다 — 녹음은 그 기기, 받아쓰기는 이 PC GPU)
-- `POST /api/voice/transcribe?sessionId=<id>[&partial=1]` 본문 = 16kHz mono 16bit PCM wav 바이트 그대로(Content-Type `audio/wav`. 본문 파서는 이 라우트 안의 `express.raw` — 전역 JSON 파서는 `application/json` 만 읽어 그대로 지나간다) → `{ text }` (빈 글일 수 있다). 거절 순서: 꺼짐 404 "Voice input isn't set up on this PC" → sessionId 꼴 400(빼면 힌트에 세션 정보 없이) → 60초 분량 초과 413 "Recording is over 60 seconds" → wav 꼴 400 "Recording must be a 16 kHz mono 16-bit WAV" → 0.1초 미만은 whisper 에 보내지 않고 `{ text: '' }` → whisper 실패 502 `{ message }`(`VoiceError` 문구 그대로, 그 밖은 "Transcription failed"). Origin 검사는 전역 미들웨어(→ security.md). 성공 로그 "받아쓰기 7.3초 → 41자, 134ms"(부분 자막은 남기지 않는다). **`partial=1`**(Live 부분 자막): 줄에서 차례가 왔을 때 요청 연결이 이미 닫혔으면(화면이 abort) whisper 에 보내지 않고 응답 없이 끝낸다 — 말이 끝나면 화면이 기다리던 부분 요청을 끊어 최종 받아쓰기가 그 뒤에 밀리지 않게
+- `POST /api/voice/transcribe?sessionId=<id>[&partial=1][&prompt=<힌트>]` 본문 = 16kHz mono 16bit PCM wav 바이트 그대로(Content-Type `audio/wav`. 본문 파서는 이 라우트 안의 `express.raw` — 전역 JSON 파서는 `application/json` 만 읽어 그대로 지나간다) → `{ text }` (빈 글일 수 있다). 거절 순서: 꺼짐 404 "Voice input isn't set up on this PC" → sessionId 꼴 400(빼면 힌트에 세션 정보 없이) → `prompt` 가 문자열이 아니거나 400자(`MAX_PROMPT_CHARS`) 넘음 400 "Invalid prompt" → 60초 분량 초과 413 "Recording is over 60 seconds" → wav 꼴 400 "Recording must be a 16 kHz mono 16-bit WAV" → 0.1초 미만은 whisper 에 보내지 않고 `{ text: '' }` → whisper 실패 502 `{ message }`(`VoiceError` 문구 그대로, 그 밖은 "Transcription failed"). Origin 검사는 전역 미들웨어(→ security.md). 성공 로그 "받아쓰기 7.3초 → 41자, 134ms"(부분 자막은 남기지 않는다). **`partial=1`**(Live 부분 자막): 줄에서 차례가 왔을 때 요청 연결이 이미 닫혔으면(화면이 abort) whisper 에 보내지 않고 응답 없이 끝낸다 — 말이 끝나면 화면이 기다리던 부분 요청을 끊어 최종 받아쓰기가 그 뒤에 밀리지 않게
 - **힌트(prompt)를 요청마다 서버가 만든다** — 힌트가 있으면 영어 낱말·경로 표기가 크게 좋아진다 (0단계 CER 36% → 15%). 그 세션의 이름(`sessionNames`)·역할(`positions`)·팀 이름·파트 이름(cwd 로 `teamOf`·`partOfSession`) + **비서 세션이면 근무 중 세션(호스트 목록 + 살아 있는 pid 기록, 비서 자신 빼고)의 이름 모두 → 팀 이름 → 역할**(`onDutyVoiceWords`, `extraWords` — 사람이 비서에게 다른 세션을 부르므로. 많으면 400자에서 잘려 고정 낱말이 빠진다) + 고정 낱말 `VOICE_FIXED_WORDS`(Pray·Amy·팀원·팀장·파트장·커밋·푸시·빌드·릴리즈·npm·npm test·GitHub·PR·승인·취소·중지·Lead·Opus·Sonnet)를 ", " 로 잇고, 빈 것·같은 낱말(대소문자 무시)은 빼고 400자에서 자른다. hq 를 못 읽으면 고정 낱말만 (로그). 실측: 같은 녹음 "Andrew 한테 npm test 돌리라고 해" 가 힌트 없이 "앤드루한테 npm 테스트…", 세션 이름 Andrew 인 세션으로 보내면 "Andrew한테 npm test…"
+- **`prompt` 를 주면 서버가 힌트를 만들지 않고 그것을 쓴다** (공백만 정리) — 다른 PC 가 넘긴 받아쓰기용 (아래). 권한은 받아쓰기와 같다: 힌트는 그 요청의 받아쓰기 결과에만 영향을 주고 그 요청자에게만 돌아가며, 받아쓰기를 부를 수 있는 사람은 이미 아무 소리나 받아 적게 할 수 있으므로 더 열리는 것이 없다. 상한은 whisper 가 쓰는 만큼(400자)
 - **받은 글 정리**: 대괄호 표시(`[BLANK_AUDIO]`·`[음악]` 등 40자 이하)를 지우고 줄바꿈·연속 공백을 한 칸, 앞뒤 공백 제거. 표시뿐이면 빈 글
+
+## 다른 PC 로 넘기기 (`voice.remote`)
+
+whisper·모델을 깔지 않은 PC(예 회사 `2-office`)가 Tailscale 로 이어진 다른 PC(예 `1-home`)의 받아쓰기·PC 목소리를 쓴다. 사람이 정한 것: 둘 다 넘긴다.
+
+- **config**: `voice.remote` = http(s) 주소, 사용자 정보·경로·쿼리·# 없이 (`parseVoiceRemote` → origin, 끝 슬래시 뗌). 꼴이 틀리면 로그 한 줄과 함께 쓰지 않는다(그때 whisperServer·model 이 있으면 그것). **remote 가 있으면 `whisperServer`·`model` 이 같이 있어도 remote 가 이기고**(로그 한 줄) 이 PC 의 whisper-server·TTS 워커는 띄우지 않는다. 포트는 주소에 적는다(`:4710` 을 빼면 80). config 는 시작 때 한 번 읽으므로 바꾸면 서버 ↻
+- **주소 이름**: 받는 쪽 Host 검사(→ security.md "Host 규칙")는 IP·`localhost`·그 PC 이름·**그 PC 자신의 Tailscale 이름(MagicDNS 전체 이름과 짧은 이름)** 을 받는다 — 그래서 `http://1-home:4710`·Tailscale IP·`http://1-home.<tailnet>.ts.net:4710` 모두 된다 (시험 서버가 "Tailscale 이름 허용: 1-home.tailda52be.ts.net, 1-home" 로그). MagicDNS 이름을 막지 않고 그대로 쓴다: 받는 서버가 Tailscale 상태를 못 읽었을 때만 이름이 403 이 되는데 그건 짧은 이름도 같아, 미리 거절할 근거가 없다. 받는 쪽이 403·401 이면 아래 문구로 보인다
+- **인증**: 넘기는 요청은 서버끼리 Node fetch 라 Origin 이 없어 받는 쪽 Origin 검사를 지나고, 로그인 쿠키 없이 **받는 쪽의 같은 Tailscale 계정 기기 무인증**(`isOwnPeerAddress`, → security.md)에 기댄다. 그래서 주소는 Tailscale 로 가야 한다 (LAN IP 로 가면 401 → "refused"). 다른 계정이 공유한 기기·태그 기기는 안 된다 (쿠키를 넘기는 기능은 없다)
+- **`GET /api/voice`**: 받는 쪽 `/api/voice` 를 3초 상한으로 묻고 **30초 캐시(실패는 5초)**, 같이 온 요청은 한 번만. 받은 `isAvailable`·`tts` 그대로 + `remote: <주소 이름>`. 못 읽으면 `{ isAvailable: false, remote }`(tts 없음 → 마이크·Live·Voice 구역이 안 보인다, 로그). 받는 쪽 모델 받기 진행도 30초마다만 바뀐다
+- **`POST /api/voice/transcribe`**: 이 PC 에서 먼저 sessionId·크기(413)·wav 꼴(400)·0.1초 미만을 보고, **힌트는 이 PC 가 만든다**(`voiceContextOf` — 받는 쪽 세션 목록에는 이 PC 의 세션이 없다) → `?prompt=<힌트>[&partial=1]` 로 wav 를 그대로 넘긴다 (sessionId 는 넘기지 않는다). 실측: 세션 이름 Andrew 인 B 세션으로 보내면 "Andrew한테 npm test…", 같은 ID 로 A 에 바로 보내면 "앤드루한테 npm 테스트…". 받는 쪽이 옛 코드면 prompt 를 모르고 고정 낱말 힌트만 쓴다. 상한 90초(whisper 띄우기 60 + 요청 30). 화면이 요청을 끊으면 넘긴 요청도 끊는다(부분 자막을 받는 쪽이 건너뛰게). 성공 로그 "받아쓰기(1-home) 3.6초, 377ms"
+- **`POST /api/voice/tts`**: 이 PC 에서 `parseTtsRequest`(400) 뒤 그 값을 JSON 으로 넘기고 wav 를 그대로 준다. 상한 90초(워커 띄우기 60 + 요청 30. 화면은 문장마다 20초로 먼저 끊는다)
+- **`POST /api/voice/tts/download`**: 409 "Voice runs on <이름>" (받기는 그 PC 의 Voice 구역에서)
+- **응답**: 받는 쪽 상태·종류·본문 그대로(`{ message }` 실패 포함). 바꾸는 것: 401·403 → 502 "The voice PC (1-home) refused the request (HTTP 401)" (401 을 넘기면 이 PC 로그인 문제로 읽힌다), `{ message }` 없는 실패 → 502 "Transcription failed on 1-home (HTTP n)"·"Couldn't make the PC voice on 1-home (HTTP n)", 연결 실패 → 502 "Couldn't reach the voice PC (1-home)", 시간 초과 → 502 "The voice PC (1-home) took too long"
+- **고리 막기**: 넘기는 요청에 `x-pray-voice-relay: 1` 을 붙이고, remote 모드 서버가 그 머리를 받으면 508 "Voice is relayed in a loop · Check voice.remote in config.json" (서로·자기를 가리키는 설정)
+- **화면**: `pcSpeech.ts` 의 `PcVoiceStatus.remote`. Voice 구역은 remote 면 [Download]·받기 안내 대신 Engine 아래 한 줄 "Voice input and PC voice run on 1-home"(모델 없음 "Voice input runs on 1-home · PC voice isn't downloaded there", 받는 중 "… is downloading there"), PC voice 칸 힌트·아래 안내의 "this PC" 가 그 이름. 이 줄을 둔 이유: 없으면 모델이 없을 때 고칠 곳(그 PC)을 알 수 없고, 소리·받아쓰기가 다른 PC 에서 만들어지는 것을 모른다
+- **설치판에 따로 넣을 것 없음**: 서버 묶음(`package-app.mts` esbuild)이 index.ts 에서 따라 묶는다. 넘기는 쪽·받는 쪽 둘 다 이 코드여야 한다 (넘기는 쪽 = 기능, 받는 쪽 = prompt 받기)
 
 ## whisper-server 수명
 
@@ -100,6 +120,8 @@ paths:
   - 조합: 옛 앱 + 새 웹 = 읽기는 WebView `speechSynthesis`(내장 한국어 음성이 없으면 글만), 끄기는 stopped·visibilitychange. 새 앱 + 옛 웹 = 옛 웹은 `ttsSpeak` 을 부르지 않고 세션별 Live 그대로 (`pray-app` 은 무시된다)
 
 ## 확인하지 못한 것
+
+- **다른 PC 로 넘기기**는 단위 테스트와 이 PC 의 시험 서버 둘(임시 홈·가짜 pipe, A 4881 = 실제 whisper 를 18181 로·모델 사본, B 4882 = `remote: http://127.0.0.1:4881/`)로만 봤다: B `/api/voice` 에 A 값 + remote, 받아쓰기(bench s07·s03, 첫 요청 3.9초·그 뒤 0.16초), 힌트가 B 세션 이름으로, tts 200 wav·400, download 409, 413·wav 꼴 400 은 B 에서, 고리 508, A prompt 401자 400, A 를 끈 뒤 "Couldn't reach…" 502·30초 뒤 `isAvailable: false`, 받는 쪽 실패 문구 그대로("The PC voice stopped while starting" — 시험 preload 탓에 우연히), 화면 Voice 구역(ready·missing, scratchpad 빌드 headless). B→A 가 loopback 이라 **같은 Tailscale 계정 무인증·Host 검사(PC 이름·MagicDNS)를 거친 실제 두 PC 사이는 보지 못했다**. 부분 자막을 끊었을 때 받는 쪽이 whisper 에 안 보내는지는 단위 테스트(abort 전달)만
 
 - PC voice(엔진 고르기·받기·읽기)의 확인하지 못한 것 → voice-pc.md. Voice 구역(예전 Voice 탭)의 Engine 줄은 시험 서버 빌드 화면 headless(데스크톱 라이트·다크, 폰 390 다크: PC·Device·모델 없음)로만 봤다
 - 실제 마이크·실제 사람 목소리는 보지 못했다: 경로 A 는 headless Chrome 가짜 마이크(`--use-fake-device-for-media-stream --use-file-for-fake-audio-capture=<bench wav>`, shot 사본)로 녹음 → 멈춤 → Transcribing → 글 넣기·Esc 멈춤·공백 띄우기까지, 경로 B 는 headless 에서 `navigator.mediaDevices` 를 지우고 가짜 `PrayApp`(이벤트를 흉내)로 시작·멈춤·`voiceTakeWav`·무음 "No speech detected"·busy 오류까지 봤다. 실제 안드로이드 앱(권한 창·denied 이벤트)·트레이 창(Electron 의 마이크 권한 처리 — 권한 요청을 거절하는 설정이 있으면 denied 가 된다)·실제 폰 브라우저는 보지 못했다

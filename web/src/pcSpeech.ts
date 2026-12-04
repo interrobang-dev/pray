@@ -7,21 +7,23 @@ import { pcSpeechChunks } from './speechText'
  * 규칙 → .claude/rules/voice-pc.md
  */
 
-/** 화면에 보일 PC 목소리 상태 (GET /api/voice 의 tts) */
-export type PcVoiceStatus =
+/** 화면에 보일 PC 목소리 상태 (GET /api/voice 의 tts). remote = 음성을 넘겨 쓰는 다른 PC 이름 (config voice.remote, 아니면 null — 그때는 받기를 그 PC 에서 한다) */
+export type PcVoiceStatus = (
   | { state: 'missing'; error: string | null; size: number }
   | { state: 'downloading'; received: number; total: number; size: number }
   | { state: 'ready'; size: number }
+) & { remote: string | null }
 
 /** GET /api/voice 의 tts. 못 읽거나 옛 서버(tts 없음)면 null */
 export async function fetchPcVoiceStatus(): Promise<PcVoiceStatus | null> {
   try {
     const response = await fetch('/api/voice', { cache: 'no-store' })
     if (!response.ok) return null
-    const body = (await response.json()) as { tts?: { state?: unknown; size?: unknown } }
+    const body = (await response.json()) as { tts?: { state?: unknown; size?: unknown }; remote?: unknown }
     const tts = body.tts
     if (!tts || typeof tts.size !== 'number') return null
-    if (tts.state === 'ready' || tts.state === 'missing' || tts.state === 'downloading') return tts as PcVoiceStatus
+    const remote = typeof body.remote === 'string' ? body.remote : null
+    if (tts.state === 'ready' || tts.state === 'missing' || tts.state === 'downloading') return { ...tts, remote } as PcVoiceStatus
     return null
   } catch {
     return null

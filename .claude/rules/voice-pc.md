@@ -22,6 +22,7 @@ paths:
 - `GET /api/voice` 의 `tts` → `{ state: 'missing', error }`·`{ state: 'downloading', received, total }`·`{ state: 'ready' }` + `voices`·`size`. `isReady` 는 17개 파일이 모두 있고 크기가 맞는지만 본다 (요청마다. sha256 은 받을 때만)
 - `POST /api/voice/tts/download` → 지금 상태. 이미 받는 중이거나 다 있으면 그대로. **저절로 받지 않는다** — Voice 탭 [Download] 만
 - `POST /api/voice/tts` `{ text, voice, speed }`(JSON, 전역 파서) → `audio/wav`(16bit mono 22,050Hz, `no-store`). 거절: 꼴 400(`Text is required`·`Text is over 300 characters`·`Unknown voice`·`Invalid speed`) → 모델 없음 404 "PC voice isn't downloaded" → 워커 실패 502 `TtsError` 문구(그 밖 "Couldn't make the PC voice"). 차례가 왔을 때 요청 연결이 닫혔으면 만들지 않는다. 로그는 글자 수·소리 길이·걸린 시간만("PC 목소리 24자 → 4.9초, 1315ms") — 답 글은 남기지 않는다
+- config `voice.remote` 가 있으면 셋 다 그 PC 로 넘기고(download 는 409) 이 PC 의 워커·모델은 쓰지 않는다 → voice.md "다른 PC 로 넘기기"
 - 셋 다 인증·Host·Origin 은 다른 `/api` 와 같다 (→ security.md). **이 PC 전용이 아니다** — 폰·다른 PC 도 답을 읽어서다 (받기도 같다: 고정 revision·sha256 이라 받는 것을 바꿀 수 없고 모델은 이 PC 에만 놓인다)
 
 ## 워커 수명

@@ -24,6 +24,25 @@ export function parseVoiceConfig(raw: unknown): VoiceConfig | null {
   return { whisperServer: whisperServer.trim(), model: model.trim(), port: (port as number | undefined) ?? DEFAULT_WHISPER_PORT }
 }
 
+/**
+ * config.json 의 `voice.remote`: 받아쓰기·PC 목소리를 넘길 다른 PC 의 Pray 주소 (예 `http://1-home:4710`).
+ * http(s) 이고 사용자 정보·경로·쿼리·# 가 없을 때만 origin 으로 (끝 슬래시는 뗀다). 없거나 틀리면 null
+ */
+export function parseVoiceRemote(raw: unknown): string | null {
+  if (!raw || typeof raw !== 'object') return null
+  const { remote } = raw as Record<string, unknown>
+  if (typeof remote !== 'string' || !remote.trim()) return null
+  let url: URL
+  try {
+    url = new URL(remote.trim())
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+  if (url.username || url.password || url.search || url.hash || url.pathname.replace(/\/+$/, '') !== '') return null
+  return url.origin
+}
+
 /** 녹음 길이 상한(초). 화면도 이 길이에서 저절로 멈춘다 (web/src/voice.ts MAX_RECORD_SECONDS) */
 export const MAX_VOICE_SECONDS = 60
 /** 16kHz mono 16bit = 초당 32,000바이트. 머리·덧붙은 chunk 몫으로 4KB 를 더 받는다 */
@@ -62,7 +81,7 @@ export function wavPcmBytes(wav: Buffer): number | null {
 export const VOICE_FIXED_WORDS = ['Pray', 'Amy', '팀원', '팀장', '파트장', '커밋', '푸시', '빌드', '릴리즈', 'npm', 'npm test', 'GitHub', 'PR', '승인', '취소', '중지', 'Lead', 'Opus', 'Sonnet']
 
 /** 힌트 글 상한 (whisper 는 prompt 를 앞 224토큰 정도만 쓴다) */
-const MAX_PROMPT_CHARS = 400
+export const MAX_PROMPT_CHARS = 400
 
 export interface VoiceContext {
   sessionName: string | null

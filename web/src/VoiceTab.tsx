@@ -82,6 +82,8 @@ export function VoiceTab({ isLiveOn }: { isLiveOn: boolean }) {
   }, [isLiveOn])
 
   const isPcReady = pc?.state === 'ready'
+  /** 음성을 넘겨 쓰는 PC (config voice.remote). 그때는 받기 버튼 없이 그 PC 이름만 보인다 */
+  const remote = pc?.remote ?? null
   const engine: SpeechEngine = settings.engine
   const isPc = engine === 'pc'
   const names = list?.names ?? []
@@ -149,12 +151,19 @@ export function VoiceTab({ isLiveOn }: { isLiveOn: boolean }) {
           <Segmented<SpeechEngine>
             value={engine}
             options={[
-              { value: 'pc', label: 'PC voice', isDisabled: !isPcReady && !isPc, hint: isPcReady ? 'A voice made on this PC' : 'Download the PC voice first' },
+              { value: 'pc', label: 'PC voice', isDisabled: !isPcReady && !isPc, hint: isPcReady ? `A voice made on ${remote ?? 'this PC'}` : remote ? `Not downloaded on ${remote}` : 'Download the PC voice first' },
               { value: 'device', label: 'Device voice', hint: "This device's built-in voice" },
             ]}
             onChange={changeEngine}
           />
-          {pc && pc.state !== 'ready' && (
+          {remote && (
+            <span className="appearance-hint">
+              {pc?.state === 'ready'
+                ? `Voice input and PC voice run on ${remote}`
+                : `Voice input runs on ${remote} · PC voice ${pc?.state === 'downloading' ? 'is downloading' : "isn't downloaded"} there`}
+            </span>
+          )}
+          {pc && !remote && pc.state !== 'ready' && (
             <div className="pc-voice-download">
               {pc.state === 'downloading' ? (
                 <>
@@ -264,7 +273,7 @@ export function VoiceTab({ isLiveOn }: { isLiveOn: boolean }) {
       </div>
       <span className="appearance-hint">
         {isPc
-          ? "Live reads the assistant's replies with a voice made on this PC. Saved on this device."
+          ? `Live reads the assistant's replies with a voice made on ${remote ?? 'this PC'}. Saved on this device.`
           : "Live reads the assistant's replies with an on-device voice. Saved on this device."}
       </span>
     </>

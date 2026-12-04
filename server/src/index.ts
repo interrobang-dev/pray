@@ -132,8 +132,9 @@ import { layoutOffice, spotForNewTeam } from '../../web/src/officeLayout.js'
 import { setupFileLog } from '@pray/host/runtime'
 import { dataDir } from '@pray/host/dataDir'
 import { readConfig } from './config.js'
-import { buildVoicePrompt, cleanTranscript, MAX_VOICE_BYTES, onDutyVoiceWords, MAX_VOICE_SECONDS, wavPcmBytes, type VoiceContext } from './voice.js'
+import { buildVoicePrompt, cleanTranscript, MAX_PROMPT_CHARS, MAX_VOICE_BYTES, onDutyVoiceWords, MAX_VOICE_SECONDS, wavPcmBytes, type VoiceContext } from './voice.js'
 import { makeWhisperServer, VoiceError } from './whisperServer.js'
+import { RELAY_HEADER, VoiceRemote, VoiceRemoteError, type RemoteReply } from './voiceRemote.js'
 import { parseTtsRequest, TTS_MODEL_BYTES, TTS_VOICES } from './tts.js'
 import { TtsModel, ttsModelDir } from './ttsModel.js'
 import { makeTtsServer, TtsError } from './ttsServer.js'
@@ -1695,6 +1696,40 @@ app.post('/api/sessions/:id/attachments', async (req, res) => {
 
 /** 음성 입력 whisper-server (config.json `voice` 가 있을 때만. voice.md) */
 const whisper = makeWhisperServer(config.voice, join(dataDir(), 'logs'))
+/** 받아쓰기·PC 목소리를 넘길 다른 PC 의 Pray (config `voice.remote`). 있으면 이 PC 의 whisper·TTS 를 쓰지 않는다 */
+const voiceRemote = config.voiceRemote ? new VoiceRemote(config.voiceRemote) : null
+if (voiceRemote) console.log(`음성은 ${voiceRemote.origin} 로 넘긴다`)
+
+/** remote 모드에서 넘겨 온 요청(RELAY_HEADER)을 또 넘기지 않는다 — 서로·자기를 가리키는 설정이 끝없이 돌지 않게. 거절했으면 true */
+function refuseRelayLoop(req: express.Request, res: express.Response): boolean {
+  if (!voiceRemote || req.headers[RELAY_HEADER] === undefined) return false
+  res.status(508).json({ message: 'Voice is relayed in a loop · Check voice.remote in config.json' })
+  return true
+}
+
+/** 넘긴 요청의 결과를 화면에 보낸다. 화면이 이미 끊었으면(AbortError) 아무것도 보내지 않는다 */
+async function sendRemoteReply(res: express.Response, reply: () => Promise<RemoteReply>): Promise<RemoteReply | null> {
+  try {
+    const result = await reply()
+    res.set('Cache-Control', 'no-store')
+    res.status(result.status).type(result.type).send(result.body)
+    return result
+  } catch (error) {
+    if ((error as Error).name === 'AbortError') return null
+    if (!(error instanceof VoiceRemoteError)) console.error(`음성 넘기기 실패: ${error}`)
+    res.status(502).json({ message: error instanceof VoiceRemoteError ? error.message : 'Voice request failed' })
+    return null
+  }
+}
+
+/** 화면이 요청을 끊으면 abort 되는 signal (넘긴 요청도 끊어 받는 쪽이 부분 자막·읽기를 건너뛰게) */
+function closeSignal(res: express.Response): AbortSignal {
+  const controller = new AbortController()
+  res.on('close', () => {
+    if (!res.writableFinished) controller.abort()
+  })
+  return controller.signal
+}
 /** 음성 본문 = wav 바이트 그대로 */
 const voiceBody = express.raw({ type: () => true, limit: MAX_VOICE_BYTES })
 
@@ -1707,13 +1742,22 @@ function isVoiceAvailable(): boolean {
 const ttsModel = new TtsModel(ttsModelDir(dataDir()))
 const tts = makeTtsServer(ttsModel.dir)
 
-app.get('/api/voice', (_req, res) => {
+app.get('/api/voice', async (req, res) => {
   res.set('Cache-Control', 'no-store')
+  if (refuseRelayLoop(req, res)) return
+  if (voiceRemote) {
+    res.json(await voiceRemote.status())
+    return
+  }
   res.json({ isAvailable: isVoiceAvailable(), tts: { ...ttsModel.status(), voices: TTS_VOICES, size: TTS_MODEL_BYTES } })
 })
 
 /** PC 목소리 모델 받기 시작 (Voice 탭 [Download]). 진행은 GET /api/voice 의 tts. 이미 받는 중·다 있으면 그대로 */
 app.post('/api/voice/tts/download', (_req, res) => {
+  if (voiceRemote) {
+    res.status(409).json({ message: `Voice runs on ${voiceRemote.name}` })
+    return
+  }
   ttsModel.start()
   res.json(ttsModel.status())
 })
@@ -1726,6 +1770,11 @@ app.post('/api/voice/tts', async (req, res) => {
   const request = parseTtsRequest(req.body)
   if ('error' in request) {
     res.status(400).json({ message: request.error })
+    return
+  }
+  if (refuseRelayLoop(req, res)) return
+  if (voiceRemote) {
+    await sendRemoteReply(res, () => voiceRemote.synthesize(request, closeSignal(res)))
     return
   }
   if (!ttsModel.isReady()) {
@@ -1788,13 +1837,20 @@ async function onDutyWordsFor(assistantId: string): Promise<string[]> {
  * whisper-server 는 첫 요청 때 띄우고, 요청은 한 번에 하나씩 보낸다
  */
 app.post('/api/voice/transcribe', async (req, res) => {
-  if (!whisper || !isVoiceAvailable()) {
+  if (refuseRelayLoop(req, res)) return
+  if (!voiceRemote && (!whisper || !isVoiceAvailable())) {
     res.status(404).json({ message: "Voice input isn't set up on this PC" })
     return
   }
   const sessionId = req.query.sessionId
   if (sessionId !== undefined && (typeof sessionId !== 'string' || !isSessionId(sessionId))) {
     res.status(400).json({ message: 'Invalid session ID' })
+    return
+  }
+  // 넘겨 온 받아쓰기(다른 PC 의 voice.remote)는 그 PC 가 만든 힌트를 준다 — 이 PC 세션 목록에는 그 PC 의 세션이 없다
+  const givenPrompt = req.query.prompt
+  if (givenPrompt !== undefined && (typeof givenPrompt !== 'string' || [...givenPrompt].length > MAX_PROMPT_CHARS)) {
+    res.status(400).json({ message: 'Invalid prompt' })
     return
   }
   let wav: Buffer
@@ -1819,11 +1875,19 @@ app.post('/api/voice/transcribe', async (req, res) => {
   }
   // Live 부분 자막(?partial=1): 성공 로그를 남기지 않고(1초마다 온다), 차례가 오기 전에 화면이 끊었으면 whisper 에 보내지 않는다
   const isPartial = req.query.partial === '1'
+  if (voiceRemote) {
+    const prompt = buildVoicePrompt(await voiceContextOf(sessionId ?? null))
+    const startedAt = Date.now()
+    const reply = await sendRemoteReply(res, () => voiceRemote.transcribe(wav, prompt, isPartial, closeSignal(res)))
+    if (reply?.status === 200 && !isPartial) console.log(`받아쓰기(${voiceRemote.name}) ${(pcmBytes / 32000).toFixed(1)}초, ${Date.now() - startedAt}ms`)
+    return
+  }
   let isClosed = false
   res.on('close', () => {
     isClosed = true
   })
-  const prompt = buildVoicePrompt(await voiceContextOf(sessionId ?? null))
+  const prompt = givenPrompt !== undefined ? givenPrompt.replace(/\s+/g, ' ').trim() : buildVoicePrompt(await voiceContextOf(sessionId ?? null))
+  if (!whisper) return // remote 모드가 아니면 맨 위에서 404 로 걸렀다 (타입 좁히기)
   try {
     const startedAt = Date.now()
     const raw = await whisper.transcribe(wav, prompt, isPartial ? () => isClosed : undefined)

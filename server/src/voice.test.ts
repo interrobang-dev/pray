@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildVoicePrompt, cleanTranscript, DEFAULT_WHISPER_PORT, onDutyVoiceWords, parseVoiceConfig, VOICE_FIXED_WORDS, wavPcmBytes } from './voice.js'
+import { buildVoicePrompt, cleanTranscript, DEFAULT_WHISPER_PORT, onDutyVoiceWords, parseVoiceConfig, parseVoiceRemote, VOICE_FIXED_WORDS, wavPcmBytes } from './voice.js'
 
 /** 16kHz mono 16bit wav (화면 web/src/voice.ts 의 encodeWav 와 같은 44바이트 머리). extra = fmt 와 data 사이에 끼울 chunk */
 function makeWav(samples: number, opts: { rate?: number; channels?: number; bits?: number; format?: number; extra?: Buffer } = {}): Buffer {
@@ -120,5 +120,27 @@ describe('cleanTranscript', () => {
   it('대괄호 표시만이면 빈 글', () => {
     expect(cleanTranscript(' [BLANK_AUDIO]\n')).toBe('')
     expect(cleanTranscript('[음악] 승인 [BLANK_AUDIO]')).toBe('승인')
+  })
+})
+
+describe('parseVoiceRemote', () => {
+  it('http(s) 주소를 origin 으로 (끝 슬래시를 뗀다)', () => {
+    expect(parseVoiceRemote({ remote: 'http://1-home:4710' })).toBe('http://1-home:4710')
+    expect(parseVoiceRemote({ remote: ' http://1-home:4710/ ' })).toBe('http://1-home:4710')
+    expect(parseVoiceRemote({ remote: 'http://1-HOME:4710//' })).toBe('http://1-home:4710')
+    expect(parseVoiceRemote({ remote: 'https://1-home.tail.ts.net' })).toBe('https://1-home.tail.ts.net')
+    expect(parseVoiceRemote({ remote: 'http://100.64.0.1:4710' })).toBe('http://100.64.0.1:4710')
+  })
+
+  it('없거나 꼴이 틀리면 null', () => {
+    expect(parseVoiceRemote(undefined)).toBeNull()
+    expect(parseVoiceRemote({ whisperServer: 'a', model: 'b' })).toBeNull()
+    expect(parseVoiceRemote({ remote: '' })).toBeNull()
+    expect(parseVoiceRemote({ remote: 4710 })).toBeNull()
+    expect(parseVoiceRemote({ remote: '1-home:4710' })).toBeNull()
+    expect(parseVoiceRemote({ remote: 'ftp://1-home' })).toBeNull()
+    expect(parseVoiceRemote({ remote: 'http://u:p@1-home:4710' })).toBeNull()
+    expect(parseVoiceRemote({ remote: 'http://1-home:4710/api' })).toBeNull()
+    expect(parseVoiceRemote({ remote: 'http://1-home:4710/?a=1' })).toBeNull()
   })
 })
