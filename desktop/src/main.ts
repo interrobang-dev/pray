@@ -16,7 +16,7 @@ import {
   type ChildLaunch,
 } from './appUpdate'
 import { Child } from './children'
-import { confirmDialog } from './confirmDialog'
+import { confirmDialog, errorDialog, setDialogWebDist } from './confirmDialog'
 import { moveAppDataOnce, resolveDataDir } from './dataDir'
 import { dotLookOf } from './dotCharacter'
 import { isExternalUrl, navigationDecision, parseMachines, type PrayMachine } from './externalLink'
@@ -354,7 +354,7 @@ async function showWindow(sessionId?: string): Promise<void> {
     window = createWindow()
     const isUp = await waitForServer(SERVER_START_TIMEOUT_MS)
     if (!isUp) {
-      dialog.showErrorBox('Pray', `The server didn't start. Check the logs:\n${logDir}`)
+      await errorDialog("The server didn't start", `Check the logs:\n${logDir}`, window)
     }
     await window.loadURL(SERVER_URL + hash)
   } else if (hash && originOf(window.webContents.getURL()) !== new URL(SERVER_URL).origin) {
@@ -702,9 +702,9 @@ async function retryHookInstall(): Promise<void> {
     const body: unknown = await response.json()
     hookWarning = null // 같은 실패라도 다시 눌렀으니 알림 대신 창으로 보인다
     applyHookStatus(body)
-    if (hookWarning) dialog.showErrorBox('Pray hooks missing', hookWarning)
+    if (hookWarning) await errorDialog('Pray hooks missing', hookWarning, window)
   } catch (error) {
-    dialog.showErrorBox('Pray hooks missing', `Couldn't reach the server: ${String(error)}`)
+    await errorDialog('Pray hooks missing', `Couldn't reach the server: ${String(error)}`, window)
   }
 }
 
@@ -795,7 +795,7 @@ function refreshTray(): void {
           { label: `Pray ${app.getVersion()}${app.isPackaged ? (settings.sourceDir ? ' · running from source' : '') : ' · repo'}`, enabled: false },
           ...(app.isPackaged
             ? [
-                { label: 'Check for updates', click: () => void autoUpdater.checkForUpdates().catch((error) => dialog.showErrorBox('Pray', `Couldn't check for updates: ${String(error)}`)) },
+                { label: 'Check for updates', click: () => void autoUpdater.checkForUpdates().catch((error) => errorDialog("Couldn't check for updates", String(error), window)) },
                 {
                   label: 'Run host & server from source…',
                   type: 'checkbox' as const,
@@ -963,7 +963,7 @@ async function toggleSourceMode(isOn: boolean): Promise<void> {
     if (picked.canceled || !picked.filePaths[0]) return refreshTray()
     sourceDir = picked.filePaths[0]
     if (!existsSync(join(sourceDir, 'server', 'src', 'index.ts')) || !existsSync(join(sourceDir, 'node_modules', 'tsx'))) {
-      dialog.showErrorBox('Pray', `${sourceDir} isn't a Pray repository with dependencies installed (npm install).`)
+      await errorDialog('Not a Pray repository', `${sourceDir} isn't a Pray repository with dependencies installed (npm install).`, window)
       return refreshTray()
     }
   }
@@ -998,11 +998,13 @@ const appData = moveAppDataOnce(join(app.getPath('appData'), '@jk-corp', 'deskto
 const isLegacyAppData = appData.dir !== app.getPath('userData')
 if (isLegacyAppData) app.setPath('userData', appData.dir)
 if (appData.warning) console.warn(appData.warning)
-const OLD_TRAY_MESSAGE = 'An older version is still running. Quit the old tray first, then start Pray again.'
+const OLD_TRAY_TITLE = 'An older version is still running'
+const OLD_TRAY_MESSAGE = 'Quit the old tray first, then start Pray again.'
 
 if (!app.requestSingleInstanceLock()) {
   // 옛 폴더의 잠금을 못 얻었으면 옛 트레이가 떠 있다 (옛 트레이는 second-instance 로 자기 창을 연다)
-  if (isLegacyAppData) dialog.showErrorBox('Pray', OLD_TRAY_MESSAGE)
+  // 앱 ready 전이라 BrowserWindow(앱 모양 오류 창)를 못 만든다 — 이곳만 Windows 기본 오류 창이다 (ready 를 기다리면 끝나는 순서가 바뀐다)
+  if (isLegacyAppData) dialog.showErrorBox(OLD_TRAY_TITLE, OLD_TRAY_MESSAGE)
   app.quit()
 } else {
   // 알림을 Windows 에 'pray' ID 로 올린다 (알림 기록·설정이 이 ID 로 묶인다. 대소문자는 가리지 않는다).
@@ -1022,9 +1024,13 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   void app.whenReady().then(async () => {
+    // 확인·오류 창이 웹과 같은 글꼴(Pretendard)을 웹 빌드에서 읽는다 (서버가 주는 것과 같은 web/dist)
+    setDialogWebDist(
+      app.isPackaged ? (settings.sourceDir ? join(settings.sourceDir, 'web', 'dist') : join(process.resourcesPath, 'web')) : join(repoDir, 'web', 'dist'),
+    )
     // 옛 이름의 트레이(또는 스케줄러 호스트)가 떠 있으면 뜨지 않는다 — pipe·잠금 폴더 이름이 달라 서로를 못 보고 같은 웹 세션을 두 번 resume 한다
     if (await isPipeAlive(LEGACY_PIPE_PATH)) {
-      dialog.showErrorBox('Pray', OLD_TRAY_MESSAGE)
+      await errorDialog(OLD_TRAY_TITLE, OLD_TRAY_MESSAGE, null)
       app.quit()
       return
     }
@@ -1037,7 +1043,7 @@ if (!app.requestSingleInstanceLock()) {
     try {
       children = createChildren()
     } catch (error) {
-      dialog.showErrorBox('Pray', String(error))
+      await errorDialog("Pray couldn't start", String(error), null)
       app.quit()
       return
     }
@@ -1051,7 +1057,7 @@ if (!app.requestSingleInstanceLock()) {
         refreshTray()
       })
       child.on('gaveUp', (name: string) => {
-        dialog.showErrorBox('Pray', `The ${name} keeps crashing, so it won't be restarted again. Logs: ${logDir}`)
+        void errorDialog(`The ${name} keeps crashing`, `It won't be restarted again. Check the logs:\n${logDir}`, window)
       })
     }
     children.host.start()
@@ -1062,7 +1068,7 @@ if (!app.requestSingleInstanceLock()) {
     setupUpdater()
     const webDir = app.isPackaged && !settings.sourceDir ? null : app.isPackaged ? settings.sourceDir! : repoDir
     if (webDir && !existsSync(join(webDir, 'web', 'dist'))) {
-      dialog.showErrorBox('Pray', 'web/dist not found. Run npm run build first.')
+      await errorDialog('web/dist not found', 'Run npm run build first.', null)
     }
     await showWindow()
   })
