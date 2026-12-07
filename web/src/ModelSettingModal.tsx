@@ -108,11 +108,11 @@ export function ModelSettingModal({ session, hasQueuedMessage, onClose, onApplie
         {reason && <p className="model-block">{reason}</p>}
         {errorMessage && <p className="model-error">{errorMessage}</p>}
         <div className="actions">
-          <button type="submit" className="primary" disabled={!canApply}>
-            {isApplying ? '…' : 'Apply'}
-          </button>
           <button type="button" onClick={onClose} disabled={isApplying}>
             Cancel
+          </button>
+          <button type="submit" className="primary" disabled={!canApply}>
+            {isApplying ? '…' : 'Apply'}
           </button>
         </div>
       </form>

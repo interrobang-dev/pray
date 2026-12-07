@@ -66,7 +66,7 @@ export function ChatImage({ start, end, src, alt }: Props) {
         createPortal(
           // React 이벤트는 portal 에서도 React 트리를 따라 올라가 말풍선·묶음의 클릭으로 가지 않게 막는다
           <div className="image-viewer-root" onClick={(event) => event.stopPropagation()}>
-            <Modal title={caption} subtitle={fullName} onClose={() => setIsOpen(false)} className="image-viewer" hasCloseButton>
+            <Modal title={caption} subtitle={fullName} onClose={() => setIsOpen(false)} className="image-viewer">
               <div className="image-viewer-body">
                 <img src={target.src} alt={caption} />
               </div>

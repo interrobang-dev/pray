@@ -286,11 +286,11 @@ function SwitchAccountModal({ account, onClose, onSwitch }: { account: Account; 
         {impact.kind === 'ready' && <SwitchImpactView impact={impact.impact} />}
         {error && <p className="account-modal-note error">{error}</p>}
         <div className="actions">
-          <button type="button" className="primary" onClick={() => void submit()} disabled={isSwitching || impact.kind === 'checking'}>
-            {isSwitching ? '…' : 'Switch'}
-          </button>
           <button type="button" onClick={onClose} disabled={isSwitching}>
             Cancel
+          </button>
+          <button type="button" className="primary" onClick={() => void submit()} disabled={isSwitching || impact.kind === 'checking'}>
+            {isSwitching ? '…' : 'Switch'}
           </button>
         </div>
       </div>
@@ -425,17 +425,17 @@ export function AddAccountModal({ title = 'Add Claude account', onClose, onAdded
   }
 
   return (
-    <Modal title={title} onClose={close} className="account-modal" hasCloseButton>
+    <Modal title={title} onClose={close} className="account-modal">
       {phase.kind === 'starting' && <p className="account-modal-note">Starting…</p>}
       {phase.kind === 'start-failed' && (
         <div className="create">
           <p className="account-modal-note error">Couldn't start sign-in: {phase.message}</p>
           <div className="actions">
-            <button type="button" className="primary" onClick={() => void start()}>
-              Try again
-            </button>
             <button type="button" onClick={close}>
               Cancel
+            </button>
+            <button type="button" className="primary" onClick={() => void start()}>
+              Try again
             </button>
           </div>
         </div>
@@ -466,11 +466,11 @@ export function AddAccountModal({ title = 'Add Claude account', onClose, onAdded
             {phase.kind === 'signing-in' && <span className="form-hint">This can take up to 30 seconds.</span>}
           </div>
           <div className="actions">
-            <button type="submit" className="primary" disabled={phase.kind === 'signing-in' || !code.trim()}>
-              {phase.kind === 'signing-in' ? 'Signing in…' : 'Sign in'}
-            </button>
             <button type="button" onClick={close}>
               Cancel
+            </button>
+            <button type="submit" className="primary" disabled={phase.kind === 'signing-in' || !code.trim()}>
+              {phase.kind === 'signing-in' ? 'Signing in…' : 'Sign in'}
             </button>
           </div>
         </form>
@@ -479,11 +479,11 @@ export function AddAccountModal({ title = 'Add Claude account', onClose, onAdded
         <div className="create">
           <p className="account-modal-note error">{phase.message}</p>
           <div className="actions">
-            <button type="button" className="primary" onClick={() => void start()}>
-              Start again
-            </button>
             <button type="button" onClick={close}>
               Cancel
+            </button>
+            <button type="button" className="primary" onClick={() => void start()}>
+              Start again
             </button>
           </div>
         </div>

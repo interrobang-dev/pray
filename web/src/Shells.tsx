@@ -173,7 +173,7 @@ function ShellsModal({ sessionId, shells, opened, onClose }: { sessionId: string
   const selected = items.find((item) => item.shell.id === selectedId) ?? null
 
   return (
-    <Modal title="Running shells" onClose={onClose} className={`files-modal shells-modal${selected ? ' has-preview' : ''}`}>
+    <Modal title="Running shells" onClose={onClose} className={`files-modal shells-modal${selected ? ' has-preview' : ''}`} hasCloseButton={false}>
       <div className="files-toolbar">
         <span className="shells-summary">
           {shells.length} running{endedShells.length > 0 && ` · ${endedShells.length} ended`}

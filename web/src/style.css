@@ -1361,12 +1361,6 @@ header h1 {
   flex-direction: column;
   gap: 8px;
 }
-.create .actions {
-  display: flex;
-  gap: 6px;
-  justify-content: flex-end;
-  margin-top: 4px;
-}
 /* 이름 모달의 도트 인물 고르기: 썸네일 격자 (아틀라스를 배경으로 잘라 보인다) */
 .character-picker {
   display: grid;
@@ -1557,11 +1551,26 @@ header h1 {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
 }
-/* 모달 맨 아래 버튼 줄: 본문 버튼보다 조금 크게 */
+/* 모달 맨 아래 버튼 줄 (모든 창 같은 규칙): 오른쪽 정렬 [보조…] ··· [Cancel] [주 버튼]. 주 버튼은 강조색, 위험한 것은 빨강.
+   본문 버튼보다 조금 크게, 키보드 포커스는 강조 링 */
+.create .actions,
+.dialog-actions,
+.folder-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 4px;
+}
 .create .actions button,
 .dialog-actions button,
 .folder-actions button {
   padding: 7px 16px;
+}
+.create .actions button:focus-visible,
+.dialog-actions button:focus-visible,
+.folder-actions button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .modal-overlay {
   position: fixed;
@@ -1621,7 +1630,7 @@ header h1 {
   place-items: center;
   width: 32px;
   height: 32px;
-  margin: -6px -8px 0 0;
+  margin: -7px -8px 0 0;
   padding: 0;
   font-size: calc(18px * var(--font-scale));
   line-height: 1;
@@ -1681,16 +1690,6 @@ header h1 {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   line-height: 1.5;
-}
-.dialog-actions {
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
-  margin-top: 2px;
-}
-.dialog-actions button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 .dialog-actions .primary {
   background: var(--accent);
@@ -1859,10 +1858,6 @@ header h1 {
 }
 .folder-chosen-label {
   color: var(--muted);
-}
-.folder-actions {
-  display: flex;
-  gap: 6px;
 }
 .folder-actions .folder-actions-gap {
   flex: 1;
@@ -8336,7 +8331,7 @@ button.machine-row:hover:not(:disabled) {
    클래스 하나라 폰(768px 이하)에서는 뒤에 오는 .modal 폭(화면 - 32px)이 이긴다 */
 .account-modal {
   width: 400px;
-  font-size: calc(14px * var(--font-scale));
+  font-size: calc(13px * var(--font-scale));
   color: var(--text);
   white-space: normal;
 }
@@ -10077,18 +10072,18 @@ button.machine-row:hover:not(:disabled) {
   .account-signin-link {
     padding: 10px 14px;
   }
+  /* 40px 로 커져도 가운데가 제목 첫 줄 가운데에 오게 위로 더 당긴다 */
   .modal-close {
     width: 40px;
     height: 40px;
+    margin-top: -11px;
   }
-  .dialog-actions button {
-    min-height: 40px;
-    padding: 0 16px;
-  }
-  /* 모달 맨 아래 버튼 줄(New Group·세션 추가·팀 만들기 등의 Create·Cancel, 폴더 고르기)도 40px */
+  /* 모달 맨 아래 버튼 줄 (확인 창·New Group·세션 추가·팀 만들기 등·폴더 고르기): 높이 40px */
   .create .actions button,
+  .dialog-actions button,
   .folder-actions button {
     min-height: 40px;
+    padding: 0 16px;
   }
   /* 16px 이 되면 안내 문구가 두 줄로 넘쳐 한 줄 입력칸에 스크롤바가 생긴다 */
   .composer textarea::placeholder,

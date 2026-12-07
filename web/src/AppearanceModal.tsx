@@ -65,7 +65,7 @@ export function AppearanceModal({ onClose, isLiveOn, assistantCharacter }: { onC
   const tabs: Tab[] = ['app', 'chat', 'assistant', 'notifications']
   // Chat 탭은 미리보기를 왼쪽에 다 보이게 창을 넓힌다 (.is-chat)
   return (
-    <Modal title="Settings" onClose={onClose} className={tab === 'chat' ? 'appearance-modal is-chat' : 'appearance-modal'} hasCloseButton>
+    <Modal title="Settings" onClose={onClose} className={tab === 'chat' ? 'appearance-modal is-chat' : 'appearance-modal'}>
       <div className="appearance-tabs" role="tablist" aria-label="Settings">
         {tabs.map((value) => (
           <button key={value} type="button" role="tab" aria-selected={tab === value} onClick={() => setTab(value)}>

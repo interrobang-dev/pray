@@ -98,7 +98,7 @@ export function LeadModelsModal({ sessions, teams, onClose, onRestarted }: Props
   const checkedCount = visibleRows.filter((row) => row.isChecked).length
 
   return (
-    <Modal title="Lead models" onClose={isApplying ? () => undefined : onClose} className="lead-models-modal" hasCloseButton>
+    <Modal title="Lead models" onClose={isApplying ? () => undefined : onClose} className="lead-models-modal">
       <form className="create lead-models" onSubmit={apply}>
         <div className="lead-models-all">
           <span className="lead-models-all-label">Set all checked</span>
@@ -221,11 +221,11 @@ export function LeadModelsModal({ sessions, teams, onClose, onRestarted }: Props
           </ul>
         )}
         <div className="actions">
-          <button type="submit" className="primary" disabled={isApplying || toApply.length === 0}>
-            {isApplying ? 'Applying…' : toApply.length > 0 ? `Apply to ${toApply.length}` : 'Apply'}
-          </button>
           <button type="button" onClick={onClose} disabled={isApplying}>
             {results.size > 0 ? 'Close' : 'Cancel'}
+          </button>
+          <button type="submit" className="primary" disabled={isApplying || toApply.length === 0}>
+            {isApplying ? 'Applying…' : toApply.length > 0 ? `Apply to ${toApply.length}` : 'Apply'}
           </button>
         </div>
       </form>

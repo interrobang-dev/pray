@@ -131,11 +131,11 @@ export function NewTeamModal({ groupName, isLocal, onClose, onCreate }: Props) {
           </label>
         )}
         <div className="actions">
-          <button type="submit" className="primary" disabled={isSubmitting}>
-            {isSubmitting ? 'Creating…' : 'Create'}
-          </button>
           <button type="button" onClick={onClose}>
             Cancel
+          </button>
+          <button type="submit" className="primary" disabled={isSubmitting}>
+            {isSubmitting ? 'Creating…' : 'Create'}
           </button>
         </div>
       </form>

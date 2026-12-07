@@ -1935,11 +1935,11 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
             }
           />
           <div className="actions">
-            <button type="submit" className="primary" disabled={isSessionSubmitting}>
-              {isSessionSubmitting ? 'Starting…' : liveLeadToEnd ? `End ${displayName(liveLeadToEnd)} & start` : 'Start'}
-            </button>
             <button type="button" onClick={() => setSessionForm(null)}>
               Cancel
+            </button>
+            <button type="submit" className="primary" disabled={isSessionSubmitting}>
+              {isSessionSubmitting ? 'Starting…' : liveLeadToEnd ? `End ${displayName(liveLeadToEnd)} & start` : 'Start'}
             </button>
           </div>
         </form>
@@ -2434,11 +2434,11 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
             <form className="create" onSubmit={createGroup}>
               <input name="name" placeholder="Group name" required autoFocus />
               <div className="actions">
-                <button type="submit" className="primary">
-                  Create
-                </button>
                 <button type="button" onClick={() => setIsGroupForm(false)}>
                   Cancel
+                </button>
+                <button type="submit" className="primary">
+                  Create
                 </button>
               </div>
             </form>
@@ -2491,11 +2491,11 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
                 Start a part lead now
               </label>
               <div className="actions">
-                <button type="submit" className="primary" disabled={!snapshot.isHostReachable && isPartLeadSpawned}>
-                  Create
-                </button>
                 <button type="button" onClick={() => setPartForm(null)}>
                   Cancel
+                </button>
+                <button type="submit" className="primary" disabled={!snapshot.isHostReachable && isPartLeadSpawned}>
+                  Create
                 </button>
               </div>
             </form>
@@ -2521,11 +2521,11 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
                 fields={renameFields}
               />
               <div className="actions">
-                <button type="submit" className="primary">
-                  Save
-                </button>
                 <button type="button" onClick={() => setRenameTarget(null)}>
                   Cancel
+                </button>
+                <button type="submit" className="primary">
+                  Save
                 </button>
               </div>
             </form>

@@ -84,7 +84,7 @@ export function ScheduleMessageModal({ sessionId, targetName, text, onClose, onS
   }
 
   return createPortal(
-    <Modal title="Schedule send" subtitle={`To ${targetName}`} onClose={onClose} className="schedule-modal" hasCloseButton>
+    <Modal title="Schedule send" subtitle={`To ${targetName}`} onClose={onClose} className="schedule-modal">
       <div className="schedule-preview" title={text}>
         {text}
       </div>

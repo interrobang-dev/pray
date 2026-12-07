@@ -224,7 +224,7 @@ export function TeamTodosModal({ scope, name, todos, onClose, onChangeTodos }: P
   }
 
   return (
-    <Modal title={`TODO · ${name}`} onClose={onClose} className="todo-modal" hasCloseButton>
+    <Modal title={`TODO · ${name}`} onClose={onClose} className="todo-modal">
       {/* 글 길이(trim 뒤 1~500자)는 서버가 보고 넘으면 400 빨간 줄. maxLength 를 두면 붙여 넣은 긴 글 끝이 알림 없이 잘려 저장된다 */}
       <input
         className="todo-add"

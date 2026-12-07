@@ -263,7 +263,7 @@ export function DailyModal({ office, focusTeamId, onClose }: Props) {
   const isEmpty = report && active.length === 0 && desk.length === 0
 
   return (
-    <Modal title={title} subtitle="Up to 7 days back, by this PC's clock" onClose={onClose} className="daily-modal" hasCloseButton>
+    <Modal title={title} subtitle="Up to 7 days back, by this PC's clock" onClose={onClose} className="daily-modal">
       <div className="daily-nav">
         <button type="button" onClick={() => shownDate && changeDate(shiftDate(shownDate, -1))} disabled={!canGoBack || isLoading} title="Previous day" aria-label="Previous day">
           ‹

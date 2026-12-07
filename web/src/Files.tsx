@@ -305,7 +305,7 @@ function FilesModal({ sessionId, listing, initialFolder, initialSelectedPath, is
   const crumbs = folder ? folder.split('/') : []
 
   return (
-    <Modal title="Work files" onClose={onClose} className={`files-modal${selected ? ' has-preview' : ''}`}>
+    <Modal title="Work files" onClose={onClose} className={`files-modal${selected ? ' has-preview' : ''}`} hasCloseButton={false}>
       <div className="files-toolbar">
         <nav className="files-crumbs" aria-label="Path">
           <button type="button" onClick={() => setFolder('')} className={crumbs.length === 0 ? 'on' : ''}>

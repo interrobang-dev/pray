@@ -175,7 +175,7 @@ export function TeamTasksModal({ team, onClose }: Props) {
   }
 
   return (
-    <Modal title={`Tasks · ${team.name}`} subtitle="Tasks from the last 7 days, members from the last 30" onClose={onClose} className="tasks-modal" hasCloseButton>
+    <Modal title={`Tasks · ${team.name}`} subtitle="Tasks from the last 7 days, members from the last 30" onClose={onClose} className="tasks-modal">
       {totalText && total && (
         <div className="tasks-total" title={total.withUsage > 0 ? usageDetailText(total.usage) : undefined}>
           {totalText}

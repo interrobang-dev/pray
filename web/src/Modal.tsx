@@ -7,13 +7,13 @@ interface Props {
   onClose: () => void
   /** 대화상자 크기·배치를 바꿀 때 덧붙이는 클래스 */
   className?: string
-  /** 제목 오른쪽에 닫기 × 버튼 (onClose 를 부른다) */
+  /** 제목 오른쪽 닫기 × (onClose 를 부른다). 모든 창의 기본이고, 자기 툴바에 닫기가 있는 창(작업 파일·Shells)만 false */
   hasCloseButton?: boolean
   children: ReactNode
 }
 
 /** 오버레이 + 대화상자. Esc 또는 바깥 클릭으로 닫힌다 */
-export function Modal({ title, subtitle, onClose, className, hasCloseButton, children }: Props) {
+export function Modal({ title, subtitle, onClose, className, hasCloseButton = true, children }: Props) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose()

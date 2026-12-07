@@ -282,7 +282,7 @@ export function RemindersModal({ office, sessions, now, onClose, onChangeReminde
   }
 
   return (
-    <Modal title="Reminders" onClose={onClose} className="reminders-modal" hasCloseButton>
+    <Modal title="Reminders" onClose={onClose} className="reminders-modal">
       {errorMessage && <div className="all-todos-error">{errorMessage}</div>}
       <div className="reminders-form">
         {/* 글 길이(trim 뒤 1~500자)는 서버가 보고 넘으면 400 빨간 줄 (할 일 입력칸과 같은 이유로 maxLength 없음) */}
