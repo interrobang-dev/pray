@@ -4106,12 +4106,12 @@ li.group.drop-after::after {
   overflow: auto;
   padding: 12px;
 }
-/* 투명한 그림이 보이게 체크무늬 바탕 */
+/* 그림: Files 탭과 같은 확대 칸(ZoomStage — 막대·휠·핀치, 체크무늬는 .ws-image)이 칸을 채운다 */
 .files-preview-body.image {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  background: repeating-conic-gradient(var(--code-bg) 0 25%, var(--panel) 0 50%) 0 0 / 16px 16px;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
 }
 .files-preview-body img,
 .files-preview-body video {
@@ -4676,7 +4676,7 @@ li.group.drop-after::after {
   max-height: 100%;
   object-fit: contain;
 }
-/* 투명한 그림이 보이게 체크무늬 바탕 (작업 파일 미리보기와 같다) */
+/* 투명한 그림이 보이게 체크무늬 바탕 (Files 탭·작업 파일 미리보기) */
 .ws-image {
   background: repeating-conic-gradient(var(--code-bg) 0 25%, var(--panel) 0 50%) 0 0 / 16px 16px;
 }

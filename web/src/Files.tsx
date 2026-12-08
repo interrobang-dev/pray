@@ -5,6 +5,8 @@ import { MarkdownText } from './Markdown'
 import { Modal, Segmented } from './Modal'
 import type { WorkFilesOpenRequest } from './openPath'
 import { formatDateTime, type ScratchpadFile, type ScratchpadListing } from './types'
+import { IMAGE_ZOOM_STEPS } from './zoomPan'
+import { ZoomStage } from './ZoomStage'
 
 /** 글자 미리보기는 앞부분만 받는다 (Range). 이보다 큰 파일은 "앞부분만" 으로 표시 */
 const TEXT_PREVIEW_BYTES = 256 * 1024
@@ -416,7 +418,11 @@ function FilePreview({ sessionId, file, onBack }: { sessionId: string; file: Scr
         </a>
       </div>
       <div className={`files-preview-body ${kind}`}>
-        {kind === 'image' && <img src={url} alt={name} />}
+        {kind === 'image' && (
+          <ZoomStage steps={IMAGE_ZOOM_STEPS} resetKey={url} className="ws-image">
+            {() => <img src={url} alt={name} draggable={false} />}
+          </ZoomStage>
+        )}
         {/* allow-scripts 를 넣지 않는다 (서버도 CSP sandbox 로 내보낸다). 로컬 접속은 무인증이라 스크립트가 API 를 부를 수 있게 되면 안 된다 */}
         {kind === 'html' && <iframe src={url} sandbox="" title={name} />}
         {kind === 'pdf' && <iframe src={url} title={name} />}
