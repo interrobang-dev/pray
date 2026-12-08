@@ -1,4 +1,5 @@
 import { prayMcpConfig } from './lead.js'
+import type { MemberEffort, MemberModel } from './memberModel.js'
 
 /**
  * 비서 세션 지침(--append-system-prompt)과 띄우는 인자. claude 가 읽는 글이라 한국어이고 문구가 판단을 바꾼다.
@@ -39,7 +40,13 @@ export function assistantSystemPrompt(): string {
   ].join('\n')
 }
 
-/** 비서 claude 에 넘길 추가 인자. 내장 도구는 끄고(--tools "") 비서 MCP(서버 키 pray)만 붙여 묻지 않고 쓰게 한다. 권한 모드는 default */
+/** 새 비서의 모델·effort (사용자 확정). 만든 뒤 화면 Model & effort 로 바꾼 값은 그 세션에만 남고, 새로 만들거나 Hand over 하면 다시 이 값이다 */
+export const ASSISTANT_MODEL: { model: MemberModel; effort: MemberEffort } = { model: 'sonnet', effort: 'low' }
+
+/**
+ * 비서 claude 에 넘길 추가 인자. 내장 도구는 끄고(--tools "") 비서 MCP(서버 키 pray)만 붙여 묻지 않고 쓰게 한다. 권한 모드는 default.
+ * 모델·effort(ASSISTANT_MODEL)는 끝에 붙인다 — 모델 바꾸기(memberModel.ts withModelSetting)가 만드는 꼴과 같다
+ */
 export function assistantExtraArgs(token: string, serverUrl: string): string[] {
   return [
     '--name',
@@ -55,5 +62,9 @@ export function assistantExtraArgs(token: string, serverUrl: string): string[] {
     assistantSystemPrompt(),
     '--mcp-config',
     prayMcpConfig({ PRAY_ASSISTANT_TOKEN: token, PRAY_SERVER: serverUrl }),
+    '--model',
+    ASSISTANT_MODEL.model,
+    '--effort',
+    ASSISTANT_MODEL.effort,
   ]
 }

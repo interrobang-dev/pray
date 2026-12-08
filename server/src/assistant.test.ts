@@ -342,11 +342,17 @@ describe('assistantExtraArgs', () => {
     expect(args.filter((arg) => arg.includes('tok') && !arg.startsWith('{'))).toEqual([])
   })
 
-  it('모델 바꾸기가 --tools 빈 값을 옵션 값으로 읽어 그대로 둔다', () => {
+  it('새 비서는 sonnet·low 로 뜨고 그 인자는 끝에 있다', () => {
     const args = assistantExtraArgs('tok', 'http://x')
-    const changed = withModelSetting(args, { model: 'sonnet', effort: null })
-    expect(changed.slice(0, args.length)).toEqual(args)
-    expect(modelSettingOf(changed)).toEqual({ model: 'sonnet', effort: null })
+    expect(args.slice(-4)).toEqual(['--model', 'sonnet', '--effort', 'low'])
+    expect(modelSettingOf(args)).toEqual({ model: 'sonnet', effort: 'low' })
+  })
+
+  it('모델 바꾸기가 --tools 빈 값을 옵션 값으로 읽어 그대로 두고 모델·effort 만 갈아 끼운다', () => {
+    const args = assistantExtraArgs('tok', 'http://x')
+    const changed = withModelSetting(args, { model: 'opus', effort: null })
+    expect(changed).toEqual([...args.slice(0, -4), '--model', 'opus'])
+    expect(modelSettingOf(changed)).toEqual({ model: 'opus', effort: null })
   })
 
   it('지침은 확인 순서와 할 수 없는 일을 말한다', () => {
