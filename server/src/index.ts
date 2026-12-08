@@ -100,6 +100,7 @@ import { parseReminderAt } from '@pray/host/reminder'
 import { parseScheduledText } from '@pray/host/scheduledMessage'
 import { parseNotificationPatch } from '@pray/host/notificationSettings'
 import { readNotificationSettings, saveNotificationSettings } from './notificationSettings.js'
+import { ToastTestRelay } from './toastTestRelay.js'
 import { NOTICE_PING, NOTICE_PING_MS, NoticeStream } from './noticeStream.js'
 import { LiveShowHub, sendNowWithShow } from './liveShow.js'
 import { ScheduledSender, sendDecision, type SendContext, type SessionActivity, type SubmitOutcome } from './scheduledSend.js'
@@ -734,6 +735,39 @@ app.put('/api/notification-settings', (req, res) => {
     return
   }
   res.json({ settings: saveNotificationSettings(notificationSettingsPath(), parsed.patch) })
+})
+
+/** 설정 창 Test → 이 PC 트레이의 시험 토스트 (→ toastTestRelay.ts). 트레이가 띄운 서버만 PRAY_TRAY_STARTED_AT 이 있다 */
+const toastTestRelay = new ToastTestRelay()
+/** 기다리는 트레이가 없을 때 요청을 두는 시간 (트레이가 다음 기다리기를 거는 사이) */
+const TOAST_TEST_PICKUP_MS = 3000
+/** 트레이의 기다리기 하나를 붙잡아 두는 시간 */
+const TOAST_TEST_WAIT_MS = 25_000
+
+/** 시험 토스트를 띄우라고 트레이에 알린다. 본문은 받지 않는다 (시험 문구는 트레이에 고정). 트레이 없음·안 받음은 409 */
+app.post('/api/notification-settings/test', async (_req, res) => {
+  if (!process.env.PRAY_TRAY_STARTED_AT) {
+    res.status(409).json({ message: "This server doesn't run under the Pray tray app, so there's nothing to show the test" })
+    return
+  }
+  if ((await toastTestRelay.request(TOAST_TEST_PICKUP_MS)) === 'no-tray') {
+    res.status(409).json({ message: "The tray app didn't pick up the test. Quit and reopen Pray to load the new version" })
+    return
+  }
+  res.json({ ok: true })
+})
+
+/** 트레이의 기다리기 (긴 폴링). 요청이 오면 { test: { id } }, 25초 안에 없으면 { test: null }. 이 PC 만 */
+app.get('/api/notification-settings/test/wait', async (req, res) => {
+  if (!isThisPcRequest(req)) {
+    res.status(403).json({ message: 'Only the tray app on this PC can wait for tests' })
+    return
+  }
+  res.set('Cache-Control', 'no-store')
+  const waiting = toastTestRelay.wait(TOAST_TEST_WAIT_MS)
+  res.on('close', waiting.cancel)
+  const test = await waiting.result
+  if (!res.writableEnded && !res.destroyed) res.json({ test })
 })
 
 app.get('/api/sessions', async (_req, res) => {

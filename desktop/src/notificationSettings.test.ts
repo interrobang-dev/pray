@@ -6,12 +6,19 @@ import * as host from '../../host/src/notificationSettings'
 import {
   allowedNotices,
   DEFAULT_NOTIFICATION_SETTINGS,
+  FIXED_TOAST_SECONDS,
   isNoticeAllowed,
   legacyNotificationFile,
   NOTIFICATION_SETTING_KEYS,
   parseNotificationSettings,
   readNotificationSettings,
   settingKeyOf,
+  TOAST_DURATION_KEYS,
+  TOAST_POSITIONS,
+  TOAST_SECONDS,
+  TOAST_SIZES,
+  TOAST_STYLES,
+  UNTIL_HANDLED,
   writeNotificationPatch,
 } from './notificationSettings'
 import type { NotifyKind } from './notify'
@@ -20,6 +27,15 @@ describe('notificationSettings (host/src/notificationSettings.ts 사본)', () =>
   it('키·기본값이 같다', () => {
     expect(NOTIFICATION_SETTING_KEYS).toEqual(host.NOTIFICATION_SETTING_KEYS)
     expect(DEFAULT_NOTIFICATION_SETTINGS).toEqual(host.DEFAULT_NOTIFICATION_SETTINGS)
+    expect([TOAST_STYLES, TOAST_POSITIONS, TOAST_SIZES, TOAST_SECONDS, TOAST_DURATION_KEYS, UNTIL_HANDLED, FIXED_TOAST_SECONDS]).toEqual([
+      host.TOAST_STYLES,
+      host.TOAST_POSITIONS,
+      host.TOAST_SIZES,
+      host.TOAST_SECONDS,
+      host.TOAST_DURATION_KEYS,
+      host.UNTIL_HANDLED,
+      host.FIXED_TOAST_SECONDS,
+    ])
   })
 
   it('파일 글 해석이 같다', () => {
@@ -33,6 +49,9 @@ describe('notificationSettings (host/src/notificationSettings.ts 사본)', () =>
       '﻿{"sound":false}',
       JSON.stringify({ enabled: false, done: 'no', myTurn: 0, needsApproval: false, extra: true }),
       JSON.stringify(Object.fromEntries(NOTIFICATION_SETTING_KEYS.map((key) => [key, false]))),
+      JSON.stringify({ toastStyle: 'windows', toastPosition: 'top-left', toastSize: 'compact', toastDurations: { done: 60, myTurn: 7, reminders: 8, x: 5 } }),
+      JSON.stringify({ toastStyle: 'mac', toastPosition: 3, toastSize: null, toastDurations: 'until-handled' }),
+      JSON.stringify({ toastDurations: { needsApproval: 'until-handled', handOver: 'until-handled', scheduledFailed: 15 } }),
     ]
     for (const text of texts) expect(parseNotificationSettings(text)).toEqual(host.parseNotificationSettings(text))
   })

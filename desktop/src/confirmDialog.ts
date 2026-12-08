@@ -119,8 +119,8 @@ function openDialog(content: Pick<ConfirmContent, 'title' | 'message' | 'confirm
   return { win, answer }
 }
 
-/** 트레이 창 화면의 지금 색·글자 크기. 창이 없거나 Pray 화면이 아니거나 늦으면 null */
-async function readTheme(parent: BrowserWindow | null): Promise<DialogTheme | null> {
+/** 트레이 창 화면의 지금 색·글자 크기. 창이 없거나 Pray 화면이 아니거나 늦으면 null (Pray 토스트도 쓴다) */
+export async function readTheme(parent: BrowserWindow | null): Promise<DialogTheme | null> {
   if (!parent || parent.isDestroyed()) return null
   try {
     const value = await Promise.race([
@@ -133,8 +133,8 @@ async function readTheme(parent: BrowserWindow | null): Promise<DialogTheme | nu
   }
 }
 
-/** 웹 빌드 CSS 의 Pretendard @font-face (글꼴 파일은 file:// 로). 웹 빌드가 없거나 규칙이 없으면 null — Segoe UI 로 그린다 */
-function dialogFont(): { css: string; baseUrl: string } | null {
+/** 웹 빌드 CSS 의 Pretendard @font-face (글꼴 파일은 file:// 로). 웹 빌드가 없거나 규칙이 없으면 null — Segoe UI 로 그린다 (Pray 토스트도 쓴다) */
+export function dialogFont(): { css: string; baseUrl: string } | null {
   if (!webDist) return null
   const assetsDir = join(webDist, 'assets')
   const baseUrl = `${pathToFileURL(assetsDir).href}/`

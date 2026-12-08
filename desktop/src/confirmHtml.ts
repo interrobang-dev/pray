@@ -163,23 +163,10 @@ export function fontFaceCss(css: string, assetsUrl: string): string {
  * 오류 창은 [OK] 하나에 처음 포커스, Enter·Esc 가 닫는다. 빈 곳을 끌면 창이 움직인다
  */
 export function confirmHtml(content: ConfirmContent): string {
-  const { light, dark } = CONFIRM_COLORS
   const theme = content.theme ?? null
   const fontSize = theme?.fontSize ?? DIALOG_LOOK.fontSize
   const titleSize = Math.round(((DIALOG_LOOK.titleSize * fontSize) / DIALOG_LOOK.fontSize) * 100) / 100
-  // 트레이 창에서 읽은 색이면 모드도 그 화면 것이라 Windows 라이트·다크를 따르지 않는다
-  const colors = theme
-    ? `:root {
-  color-scheme: ${isDarkPanel(theme.panel) ? 'dark' : 'light'};
-  ${varsOf(theme)}
-}`
-    : `:root {
-  color-scheme: light dark;
-  ${varsOf({ ...light, ...shared() })}
-}
-@media (prefers-color-scheme: dark) {
-  :root { ${varsOf({ ...dark, ...shared() })} }
-}`
+  const colors = colorsCss(theme)
   const icon = content.iconDataUrl ? `<img class="mark" src="${escapeHtml(content.iconDataUrl)}" alt="" draggable="false">` : ''
   const isAlert = content.isAlert === true
   const buttons = isAlert
@@ -250,6 +237,26 @@ ${keys}
 </script>
 </body>
 </html>`
+}
+
+/**
+ * 창 페이지의 `:root` 색 변수 (웹 style.css 이름 그대로). 트레이 창에서 읽은 색이면 모드도 그 화면 것이라 Windows 라이트·다크를 따르지 않고,
+ * 없으면 Default 팔레트 사본 + Windows 라이트·다크(prefers-color-scheme). 확인 창과 Pray 토스트가 같이 쓴다
+ */
+export function colorsCss(theme: DialogTheme | null): string {
+  const { light, dark } = CONFIRM_COLORS
+  return theme
+    ? `:root {
+  color-scheme: ${isDarkPanel(theme.panel) ? 'dark' : 'light'};
+  ${varsOf(theme)}
+}`
+    : `:root {
+  color-scheme: light dark;
+  ${varsOf({ ...light, ...shared() })}
+}
+@media (prefers-color-scheme: dark) {
+  :root { ${varsOf({ ...dark, ...shared() })} }
+}`
 }
 
 function shared() {

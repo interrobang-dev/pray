@@ -15,7 +15,8 @@
 | 파일 | 다루는 것 |
 |---|---|
 | `host.md` | 호스트(pipe·pty·resume·퇴근 기록)·`hq.json`(`hq.ts` 전문)·설정 폴더·훅 설치·알림 설정·알림 이벤트 스트림·팀 할 일 저장 규칙 |
-| `tray-app.md` | 트레이 앱 코드(`desktop/src`): 자식 띄우기·창·창 제목 띠·창 이동 허용(`main.ts`)·트레이 메뉴·세션 Windows 알림·토스트·아이콘·확인·오류 창 |
+| `tray-app.md` | 트레이 앱 코드(`desktop/src`): 자식 띄우기·창·창 제목 띠·창 이동 허용(`main.ts`)·트레이 메뉴·세션 알림 판정·Windows 알림 토스트·아이콘·확인·오류 창 |
+| `notifications.md` | 트레이 알림 모양: Pray 가 그리는 토스트 창(`prayToast.ts`·`toastPlan.ts`·`toastHtml.ts` — 포커스 안 뺏기·위치·크기·종류별 시간·원인이 풀리면 닫기·넘침 묶음·소리)·설정 창 Notifications 탭·Test 버튼이 트레이에 닿는 길(`toastTestRelay.ts`) |
 | `tray.md` | 트레이 앱 띄우기·바로가기·메뉴 할 일·끄기, 서버·호스트 ↻ 때 사라지는 것, exe 브랜딩, 설치판·업데이트·릴리스, 작업 스케줄러 |
 | `session-state.md` | 세션 목록 순서·생존 판정·근무/휴식/퇴근·훅 상태·표시 상태(jsonl `turn`·turnEnd 규칙·Rest)·훅 전송 규칙 전문 |
 | `testing.md` | `npm run shot` 전체 사용법, 시험 서버·시험 호스트(임시 홈·가짜 pipe·preload), 실제 claude 를 node-pty 로 재기, 규칙 문서 검사(`rulesDocs.test.ts`) |

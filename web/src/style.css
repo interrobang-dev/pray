@@ -3018,15 +3018,39 @@ li.group.drop-after::after {
 }
 .notification-row {
   display: grid;
-  grid-template-columns: 32px minmax(0, 1fr);
+  grid-template-columns: 32px minmax(0, 1fr) auto;
   align-items: center;
   gap: 2px 12px;
 }
 .notification-row .appearance-hint {
-  grid-column: 2;
+  grid-column: 2 / -1;
 }
 .notification-row .switch:disabled {
   cursor: default;
+}
+/* 종류 줄 오른쪽 Pray 토스트 시간 고르기 (Windows 알림이거나 꺼진 줄은 잠긴다) */
+.notification-duration {
+  padding: 4px 10px;
+  font-size: calc(12px * var(--font-scale));
+}
+.notification-duration:disabled {
+  opacity: 0.45;
+}
+/* Pray 토스트 위치·크기: Windows 알림을 고르면 흐리고 잠긴다 (골라 둔 값은 남는다) */
+.notifications-toast {
+  gap: 12px;
+}
+.notifications-toast.is-off > .appearance-section {
+  opacity: 0.45;
+}
+.notifications-test {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.notifications-test button {
+  padding: 7px 16px;
 }
 .notifications-error {
   margin: 0;
@@ -10667,10 +10691,20 @@ button.machine-row:hover:not(:disabled) {
     transform: translateX(18px);
   }
   .notification-row {
-    grid-template-columns: 44px minmax(0, 1fr);
+    grid-template-columns: 44px minmax(0, 1fr) auto;
   }
   .notification-row .appearance-hint {
-    grid-column: 2;
+    grid-column: 2 / -1;
+  }
+  .notification-duration,
+  .notifications-test button {
+    min-height: 40px;
+  }
+  /* 위치 넷은 2×2 (한 줄이면 360 폭에서 글이 잘린다) */
+  .notifications-toast .segmented:has(> button:nth-child(4)) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-radius: var(--radius-lg);
   }
   .appearance-tabs button {
     min-height: 40px;

@@ -12,6 +12,7 @@ paths:
 다른 파일에 있는 항목:
 - 설치판·업데이트(`appUpdate.ts`)·exe 브랜딩·바로가기 만들기·작업 스케줄러·호스트·서버 ↻ 의 동작 → tray.md
 - 설정 폴더·앱 데이터 폴더 이전(`dataDir.ts`)·옛 호스트 막기(`legacyHost.ts`)·훅 빠짐 알림(`hookNotice.ts`, `hookInstall.ts` 항목) → host.md
+- **Pray 토스트 창**(알림 설정 `toastStyle` 기본 `pray` 이면 아래 세션 알림·Reminders·예약 실패·훅 경고·업데이트 알림을 Windows 알림 대신 Pray 가 그린 창으로 띄운다: `prayToast.ts`·`toastPlan.ts`·`toastHtml.ts`·`testToast.ts`, 설정 창 Test) → notifications.md. 이 파일의 "Windows 알림" 규칙은 `toastStyle` `windows` 일 때 그대로이고, 언제·무엇을 알리는지·글자·인물 머리 그림은 두 방식이 같다
 - 알림 설정(`notifications.json`, `notificationSettings.ts`)·알림 이벤트 스트림(`sessionNotice.ts` — `notify.ts` 판정의 사본) → host.md
 - 예약 보내기 실패의 트레이 Windows 알림(`desktop/src/scheduledNotice.ts`, main.ts 의 `pollScheduled`·`notifyScheduled`) → scheduled-messages.md
 - 알림(Reminders)이 울릴 때의 트레이 Windows 알림(`desktop/src/reminderNotice.ts`, main.ts 의 `pollReminders`·`notifyReminders`) → reminders.md

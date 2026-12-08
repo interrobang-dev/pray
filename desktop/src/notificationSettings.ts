@@ -17,8 +17,37 @@ export interface NotificationSettings {
   reminders: boolean
   scheduledFailed: boolean
   sound: boolean
+  toastStyle: ToastStyle
+  toastPosition: ToastPosition
+  toastSize: ToastSize
+  toastDurations: ToastDurations
 }
 
+export const TOAST_STYLES = ['pray', 'windows'] as const
+export type ToastStyle = (typeof TOAST_STYLES)[number]
+export const TOAST_POSITIONS = ['bottom-right', 'bottom-left', 'top-right', 'top-left'] as const
+export type ToastPosition = (typeof TOAST_POSITIONS)[number]
+export const TOAST_SIZES = ['standard', 'compact'] as const
+export type ToastSize = (typeof TOAST_SIZES)[number]
+export const TOAST_SECONDS = [5, 7, 10, 15, 30, 60] as const
+export const UNTIL_HANDLED = 'until-handled'
+export type ToastDuration = (typeof TOAST_SECONDS)[number] | typeof UNTIL_HANDLED
+export const TOAST_DURATION_KEYS = ['done', 'myTurn', 'needsApproval', 'handOver', 'reminders', 'scheduledFailed'] as const
+export type ToastDurationKey = (typeof TOAST_DURATION_KEYS)[number]
+export type ToastDurations = Record<ToastDurationKey, ToastDuration>
+/** 종류 스위치가 없는 알림(훅 경고·업데이트 받음)·시험 토스트의 시간 */
+export const FIXED_TOAST_SECONDS = 7
+
+export const DEFAULT_TOAST_DURATIONS: ToastDurations = {
+  done: 7,
+  myTurn: UNTIL_HANDLED,
+  needsApproval: UNTIL_HANDLED,
+  handOver: 7,
+  reminders: UNTIL_HANDLED,
+  scheduledFailed: 7,
+}
+
+/** boolean 키 (전체·종류별·소리) */
 export const NOTIFICATION_SETTING_KEYS = [
   'enabled',
   'done',
@@ -39,20 +68,46 @@ export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
   reminders: true,
   scheduledFailed: true,
   sound: true,
+  toastStyle: 'pray',
+  toastPosition: 'bottom-right',
+  toastSize: 'standard',
+  toastDurations: DEFAULT_TOAST_DURATIONS,
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/** 해석한 값 → 설정. 객체가 아니면 전부 기본값, 키가 없거나 boolean 이 아니면 그 키만 기본값 */
+function isOneOf<T extends string>(values: readonly T[], value: unknown): value is T {
+  return typeof value === 'string' && (values as readonly string[]).includes(value)
+}
+
+function isToastDuration(value: unknown): value is ToastDuration {
+  return value === UNTIL_HANDLED || (typeof value === 'number' && (TOAST_SECONDS as readonly number[]).includes(value))
+}
+
+function toastDurationsOf(value: unknown): ToastDurations {
+  const durations = { ...DEFAULT_TOAST_DURATIONS }
+  if (!isPlainObject(value)) return durations
+  for (const key of TOAST_DURATION_KEYS) {
+    const each = value[key]
+    if (isToastDuration(each)) durations[key] = each
+  }
+  return durations
+}
+
+/** 해석한 값 → 설정. 객체가 아니면 전부 기본값, 키가 없거나 꼴·허용 값이 아니면 그 키만 기본값 (toastDurations 는 종류마다) */
 export function notificationSettingsOf(value: unknown): NotificationSettings {
-  const settings = { ...DEFAULT_NOTIFICATION_SETTINGS }
+  const settings = { ...DEFAULT_NOTIFICATION_SETTINGS, toastDurations: { ...DEFAULT_TOAST_DURATIONS } }
   if (!isPlainObject(value)) return settings
   for (const key of NOTIFICATION_SETTING_KEYS) {
     const each = value[key]
     if (typeof each === 'boolean') settings[key] = each
   }
+  if (isOneOf(TOAST_STYLES, value.toastStyle)) settings.toastStyle = value.toastStyle
+  if (isOneOf(TOAST_POSITIONS, value.toastPosition)) settings.toastPosition = value.toastPosition
+  if (isOneOf(TOAST_SIZES, value.toastSize)) settings.toastSize = value.toastSize
+  settings.toastDurations = toastDurationsOf(value.toastDurations)
   return settings
 }
 
@@ -72,14 +127,14 @@ export function parseNotificationSettings(text: string | null): NotificationSett
 }
 
 /** 세션 알림 종류 → 설정 키 */
-const KIND_SETTING: Record<NotifyKind, keyof NotificationSettings> = {
+const KIND_SETTING: Record<NotifyKind, ToastDurationKey> = {
   done: 'done',
   'my-turn': 'myTurn',
   'needs-approval': 'needsApproval',
   'hand-over': 'handOver',
 }
 
-export function settingKeyOf(kind: NotifyKind): keyof NotificationSettings {
+export function settingKeyOf(kind: NotifyKind): ToastDurationKey {
   return KIND_SETTING[kind]
 }
 

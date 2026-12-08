@@ -4,6 +4,7 @@ import {
   mergeNotificationFile,
   notificationSettingsOf,
   parseNotificationJson,
+  type NotificationPatch,
   type NotificationSettings,
 } from '@pray/host/notificationSettings'
 
@@ -55,7 +56,7 @@ function writeJsonAtomic(path: string, value: unknown): void {
  * 지금 파일 값에 patch 를 합쳐 저장하고 합친 전체를 준다. 깨진 파일은 기본값 + patch 로 덮어쓴다.
  * 모르는 키는 남긴다 (새 코드가 더한 키를 옛 서버·트레이가 지우지 않게). 쓰기 실패는 던진다 (Express 가 500)
  */
-export function saveNotificationSettings(path: string, patch: Partial<NotificationSettings>): NotificationSettings {
+export function saveNotificationSettings(path: string, patch: NotificationPatch): NotificationSettings {
   const { file, settings } = mergeNotificationFile(parseNotificationJson(readText(path)), patch)
   writeJsonAtomic(path, file)
   return settings

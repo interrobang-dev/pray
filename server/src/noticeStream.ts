@@ -1,4 +1,4 @@
-import type { NotificationSettings } from '@pray/host/notificationSettings'
+import type { NOTIFICATION_SETTING_KEYS, NotificationSettings } from '@pray/host/notificationSettings'
 import { dueRings, type Reminder, type RungMap } from '@pray/host/reminder'
 import {
   diffSessions,
@@ -53,7 +53,7 @@ export const NOTICE_BUFFER_SIZE = 50
 export const NOTICE_BUFFER_MS = 10 * 60_000
 
 /** 종류 → 알림 설정 키 (트레이 desktop/src/notificationSettings.ts 의 settingKeyOf 에 reminder 를 더한 것) */
-const KIND_SETTING: Record<NoticeEventKind, keyof NotificationSettings> = {
+const KIND_SETTING: Record<NoticeEventKind, (typeof NOTIFICATION_SETTING_KEYS)[number]> = {
   done: 'done',
   'my-turn': 'myTurn',
   'needs-approval': 'needsApproval',

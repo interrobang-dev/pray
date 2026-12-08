@@ -42,7 +42,7 @@ paths:
   2. **Origin 검사 — `/api` 의 GET·HEAD·OPTIONS 밖 전부** (`/api/auth/*`·훅 포함). 4710 은 `isSameOriginRequest`, serve 는 `isServeOrigin`(Origin 이 꼭 있어야 한다). 아니면 403 `{ message: 'Cross-site request blocked' }`
   3. **훅 경로 `/api/hook`·`/api/hook/ask`** (`CLAUDE_HOOK_PATH`, Express 라우팅처럼 대소문자·끝 슬래시 무시): 이 PC 요청(`this-pc`)만. 아니면 로그인 쿠키가 있어도(serve 리스너도) 403 `{ message: 'Hooks are accepted only from this PC' }`
   4. `/api/auth/*` 는 인증 없이 통과. 이 PC 요청은 무인증, 4710 의 network 요청은 **같은 Tailscale 계정의 다른 기기(`isOwnPeerAddress`, 위 `tailscale.ts`)도 무인증**(쿠키가 없을 때만 status 캐시를 본다. 못 읽으면 401. `GET /api/auth/me` 의 `isAuthenticated` 도 같은 판정이라 로그인 화면을 건너뛴다. `isLocal` 은 false 그대로라 이 PC 전용 기능은 여전히 막힌다), 그 밖은 그 리스너의 로그인 쿠키(4710 `jk_session`, serve `__Host-pray_session`. 다른 이름은 읽지 않는다. 둘 다 HttpOnly·SameSite=Lax·30일, Secure 는 serve 쿠키만)가 맞아야 하고 아니면 401 `{ message: 'Login required' }`. serve 는 쿠키만 본다 (Tailscale 신원 머리·같은 계정 기기 무인증 없음 → 아래 핵심 개념). `GET /api/auth/me` 의 `isLocal` 은 이 PC 요청일 때만 true
-  5. 저장 API·파일 클립보드 복사·Files 탭 Show in folder·팀 폴더 열기·대화 .html 을 Chrome 으로 열기·대화 속 경로 열기(탐색기 갈래만)·폴더 고르기(`/api/fs/*`)·팀 만들기 git init 은 라우트 안에서 이 PC 요청(`isThisPcRequest`)인지 더 본다 (저장·파일 복사·Show in folder 는 `isLocalPageRequest` 도 — 아래)
+  5. 저장 API·파일 클립보드 복사·Files 탭 Show in folder·팀 폴더 열기·대화 .html 을 Chrome 으로 열기·대화 속 경로 열기(탐색기 갈래만)·폴더 고르기(`/api/fs/*`)·팀 만들기 git init·트레이의 알림 시험 기다리기(`GET /api/notification-settings/test/wait` — 다른 기기가 붙잡아 시험 요청을 가로채지 못하게. Test POST 는 그대로) 는 라우트 안에서 이 PC 요청(`isThisPcRequest`)인지 더 본다 (저장·파일 복사·Show in folder 는 `isLocalPageRequest` 도 — 아래)
 
 ## 핵심 개념
 

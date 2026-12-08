@@ -16,11 +16,11 @@ import {
   type ChildLaunch,
 } from './appUpdate'
 import { Child } from './children'
-import { confirmDialog, errorDialog, setDialogWebDist } from './confirmDialog'
+import { confirmDialog, dialogFont, errorDialog, readTheme, setDialogWebDist } from './confirmDialog'
 import { moveAppDataOnce, resolveDataDir } from './dataDir'
 import { dotLookOf } from './dotCharacter'
 import { isExternalUrl, navigationDecision, parseMachines, type PrayMachine } from './externalLink'
-import { appIconIco, noticeIconPng, trayIconIco, trayIconPng, type NoticeRingKind } from './icon'
+import { appIconIco, appIconPng, NOTICE_ICON_SIZE, noticeIconPng, trayIconIco, trayIconPng, type NoticeRingKind } from './icon'
 import { isPipeAlive, LEGACY_PIPE_PATH } from './legacyHost'
 import { hasArgLessLoginItem, needsAppArg } from './launchShortcut'
 import { isLaunchAtLogin, LOGIN_ITEM_NAME } from './loginItem'
@@ -33,6 +33,8 @@ import {
   writeNotificationPatch,
   type NotificationSettings,
 } from './notificationSettings'
+import { PrayToasts, type PrayToastInput } from './prayToast'
+import { isScheduledToastResolved, isSessionToastResolved, toastDurationMs, type ToastSource } from './toastPlan'
 import {
   assistantFaceSheetOf,
   buildFaceArt,
@@ -83,6 +85,7 @@ import {
   scheduledToast,
   type NotifyScheduled,
 } from './scheduledNotice'
+import { TEST_TOAST, testToastWaitDelay } from './testToast'
 import { DEFAULT_SYMBOL_COLORS, followTitleBarColor, titleBarOverlay } from './titleBar'
 import { toastXml, type ToastActions, type ToastContent } from './toast'
 
@@ -412,6 +415,68 @@ function noticeIconUrl(kind: NoticeRingKind, face: { key: string; pixels: Uint8A
   return url
 }
 
+/** Pray 토스트 그림 data URL (토스트 창은 data: 그림만 읽는다). ring 이 null 이면 Pray 마크 (훅 경고·업데이트·시험) */
+const noticeDataUrls = new Map<string, string>()
+function noticeDataUrl(kind: NoticeRingKind | null, face: { key: string; pixels: Uint8Array; size: number } | null = null): string {
+  const name = kind === null ? 'app' : face ? `${kind}-${face.key}` : kind
+  const cached = noticeDataUrls.get(name)
+  if (cached) return cached
+  const png = kind === null ? appIconPng(NOTICE_ICON_SIZE) : noticeIconPng(kind, face ? { pixels: face.pixels, size: face.size } : null)
+  const url = `data:image/png;base64,${png.toString('base64')}`
+  noticeDataUrls.set(name, url)
+  return url
+}
+
+/** Windows 기본 알림 소리 파일 (없으면 null — shell.beep 로 대신한다) */
+let notifySoundPath: string | null | undefined
+function notifySoundUrl(): string | null {
+  if (notifySoundPath === undefined) {
+    const path = join(process.env.SystemRoot ?? 'C:\\Windows', 'Media', 'Windows Notify System Generic.wav')
+    notifySoundPath = existsSync(path) ? path : null
+  }
+  return notifySoundPath ? pathToFileURL(notifySoundPath).href : null
+}
+
+/**
+ * Pray 토스트 (알림 설정 toastStyle 'pray'). 카드 창 페이지의 기준 주소는 file 출처여야 글꼴·소리 파일을 읽는다 —
+ * 웹 빌드 assets 폴더(글꼴이 있을 때), 아니면 앱 데이터 폴더
+ */
+const prayToasts = new PrayToasts({
+  readTheme: () => readTheme(window),
+  page: () => {
+    const font = dialogFont()
+    return font ? { fontCss: font.css, baseUrl: font.baseUrl } : { fontCss: '', baseUrl: `${pathToFileURL(app.getPath('userData')).href}/` }
+  },
+  bundleIcon: (kind) => noticeDataUrl(kind),
+  openWindow: () => void showWindow(),
+})
+
+/** 알림 하나를 Pray 토스트로 띄운다 (위치·크기·시간·소리는 지금 설정). 소리 파일이 없으면 shell.beep */
+function showPrayToast(settings: NotificationSettings, input: Omit<PrayToastInput, 'durationMs'>): void {
+  const soundUrl = settings.sound ? notifySoundUrl() : null
+  if (settings.sound && !soundUrl) shell.beep()
+  void prayToasts
+    .show({ ...input, durationMs: toastDurationMs(input.source, settings) }, { position: settings.toastPosition, size: settings.toastSize, soundUrl })
+    .catch((error: unknown) => console.error('Pray 토스트를 띄우지 못했다', error))
+}
+
+/** 종류 스위치가 없는 알림(훅 경고·업데이트 받음): 방식에 따라 Pray 토스트(7초) 또는 Windows 알림. 누르면 창만 */
+function showPlainAlert(settings: NotificationSettings, content: ToastContent, source: ToastSource): void {
+  if (settings.toastStyle === 'windows') {
+    if (Notification.isSupported()) showNotification(content)
+    return
+  }
+  showPrayToast(settings, {
+    source,
+    title: content.title,
+    body: content.body,
+    attribution: content.attribution,
+    iconDataUrl: noticeDataUrl(null),
+    line: content.title,
+    onOpen: () => void showWindow(),
+  })
+}
+
 async function fetchOk(path: string): Promise<Response> {
   const response = await fetch(`${SERVER_URL}${path}`)
   if (!response.ok) throw new Error(`GET ${path}: HTTP ${response.status}`)
@@ -531,8 +596,10 @@ async function fetchOffice(): Promise<ReminderOffice | null> {
 
 /** 알림 설정(전체·종류별)으로 거르고, 창이 앞에 있고 그 세션이 열려 있으면 빼고 띄운다. 남은 것이 많으면 한 장으로 묶고 누르면 창만 연다 */
 async function notify(notices: SessionNotice[], sessions: NotifySession[]): Promise<void> {
-  if (notices.length === 0 || !Notification.isSupported()) return
-  const allowed = allowedNotices(notices, notificationSettings())
+  if (notices.length === 0) return
+  const settings = notificationSettings()
+  if (settings.toastStyle === 'windows' && !Notification.isSupported()) return
+  const allowed = allowedNotices(notices, settings)
   if (allowed.length === 0) return
   const openId = await focusedSessionId()
   const shown = allowed.filter((notice) => notice.sessionId !== openId)
@@ -542,6 +609,22 @@ async function notify(notices: SessionNotice[], sessions: NotifySession[]): Prom
   const placeFor = (sessionId: string) => {
     const session = sessionOf(sessionId)
     return session ? placeOf(session, office) : null
+  }
+  // Pray 토스트는 알림마다 카드 한 장 (같은 세션의 새 알림은 앞 카드를 대신한다). 묶음은 화면에 넘칠 때 PrayToasts 가 만든다
+  if (settings.toastStyle === 'pray') {
+    for (const notice of shown) {
+      const face = await sessionFace(sessionOf(notice.sessionId))
+      const place = placeFor(notice.sessionId)
+      const content = noticeToast(notice, place, null)
+      showPrayToast(settings, {
+        source: { type: 'session', sessionId: notice.sessionId, kind: notice.kind },
+        ...content,
+        iconDataUrl: noticeDataUrl(notice.kind, face),
+        line: bundleLine(notice.title, place),
+        onOpen: () => void showWindow(notice.sessionId),
+      })
+    }
+    return
   }
   if (shown.length > MAX_SEPARATE_NOTICES) {
     const lines = shown.map((notice) => bundleLine(notice.title, placeFor(notice.sessionId)))
@@ -561,6 +644,7 @@ function closeToast(notification: Notification): void {
 
 /** 그 알림의 떠 있는 토스트를 닫는다. 묶음에서는 빼기만 하고, 하나도 안 남으면 묶음도 닫는다 */
 function closeReminderToast(reminderId: string): void {
+  prayToasts.dismiss(`reminder:${reminderId}`)
   const shown = reminderToasts.get(reminderId)
   if (shown) {
     reminderToasts.delete(reminderId)
@@ -576,6 +660,7 @@ function closeReminderToast(reminderId: string): void {
 function closeStaleReminderToasts(reminders: NotifyReminder[]): void {
   const shown = [...[...reminderToasts].map(([id, each]) => [id, each.firedAt] as const), ...(reminderBundle?.items ?? [])]
   for (const [id, firedAt] of shown) if (!isStillRinging(reminders, id, firedAt)) closeReminderToast(id)
+  prayToasts.dismissWhere((item) => item.source.type === 'reminder' && !isStillRinging(reminders, item.source.reminderId, item.source.firedAt))
 }
 
 /**
@@ -583,7 +668,27 @@ function closeStaleReminderToasts(reminders: NotifyReminder[]): void {
  * 많으면 한 장으로 묶고 누르면(Open 버튼도) 창만 연다. 하나짜리를 누르면 그때 /api/office 를 다시 받아 그 지휘 단위의 지금 리드를 연다 (Hand over 로 바뀌었을 수 있다)
  */
 async function notifyReminders(reminders: NotifyReminder[], sessions: NotifySession[]): Promise<void> {
-  if (reminders.length === 0 || !Notification.isSupported() || !isNoticeAllowed(notificationSettings(), 'reminders')) return
+  const settings = notificationSettings()
+  if (reminders.length === 0 || !isNoticeAllowed(settings, 'reminders')) return
+  // Pray 토스트: 알림마다 카드 한 장 + Snooze·Done (같은 알림의 다음 회차는 앞 카드를 대신한다)
+  if (settings.toastStyle === 'pray') {
+    const office = await fetchOffice()
+    for (const reminder of reminders) {
+      const face = await sessionFace(reminderSession(reminder, sessions))
+      const content = reminderToast(reminder, sessions, office, null)
+      const reminderId = reminder.id
+      showPrayToast(settings, {
+        source: { type: 'reminder', reminderId, firedAt: reminder.firedAt ?? '' },
+        ...content,
+        iconDataUrl: noticeDataUrl('reminder', face),
+        line: reminderBundleLine(reminder, sessions),
+        onOpen: () => void fetchOffice().then((each) => showWindow(reminderTarget(reminder, each) ?? undefined)),
+        onReminder: (answer) => void answerReminder(answer.kind === 'done' ? { kind: 'done', reminderId } : { kind: 'snooze', reminderId, choice: answer.choice }),
+      })
+    }
+    return
+  }
+  if (!Notification.isSupported()) return
   if (reminders.length > MAX_SEPARATE_NOTICES) {
     const lines = reminders.map((reminder) => reminderBundleLine(reminder, sessions))
     for (const reminder of reminders) closeReminderToast(reminder.id)
@@ -659,7 +764,24 @@ function handleToastActivation(details: Electron.ActivationArguments): void {
  * 하나짜리는 받을 세션의 인물 머리, 누르면 그 세션 패널 (목록에 없으면 Pray 마크·창만). 많으면 한 장으로 묶고 누르면 창만
  */
 async function notifyScheduled(items: NotifyScheduled[], sessions: NotifySession[]): Promise<void> {
-  if (items.length === 0 || !Notification.isSupported() || !isNoticeAllowed(notificationSettings(), 'scheduledFailed')) return
+  const settings = notificationSettings()
+  if (items.length === 0 || !isNoticeAllowed(settings, 'scheduledFailed')) return
+  if (settings.toastStyle === 'pray') {
+    for (const item of items) {
+      const session = scheduledSession(item, sessions)
+      const face = await sessionFace(session)
+      const content = scheduledToast(item, sessions, null)
+      showPrayToast(settings, {
+        source: { type: 'scheduled', scheduledId: item.id },
+        ...content,
+        iconDataUrl: noticeDataUrl('scheduled-failed', face),
+        line: scheduledBundleLine(item, sessions),
+        onOpen: () => void showWindow(session?.id),
+      })
+    }
+    return
+  }
+  if (!Notification.isSupported()) return
   if (items.length > MAX_SEPARATE_NOTICES) {
     const lines = items.map((item) => scheduledBundleLine(item, sessions))
     showNotification(scheduledBundleToast(lines, noticeIconUrl('scheduled-failed')))
@@ -682,6 +804,8 @@ async function pollScheduled(sessions: NotifySession[]): Promise<void> {
   } catch {
     return
   }
+  // 확인했거나 목록에서 빠진 예약 실패의 Pray 토스트는 닫는다
+  prayToasts.dismissWhere((item) => item.source.type === 'scheduled' && isScheduledToastResolved(item.source.scheduledId, items))
   const failed = newlyFailedScheduled(notifiedScheduledIds, SCHEDULED_NOTIFY_FROM, items)
   for (const item of failed) notifiedScheduledIds.add(item.id)
   await notifyScheduled(failed, sessions)
@@ -690,7 +814,9 @@ async function pollScheduled(sessions: NotifySession[]): Promise<void> {
 /** 훅 경고를 바꾸고, 새로 생겼으면 알린다 (알림을 꺼 뒀으면 메뉴 줄만) */
 function applyHookStatus(value: unknown): void {
   const next = hookWarningOf(value)
-  if (shouldNotifyHookWarning(hookWarning, next) && Notification.isSupported() && isNoticeAllowed(notificationSettings())) showNotification(hookWarningToast(next!))
+  const settings = notificationSettings()
+  if (shouldNotifyHookWarning(hookWarning, next) && isNoticeAllowed(settings)) showPlainAlert(settings, hookWarningToast(next!), { type: 'hook' })
+  if (next === null) prayToasts.dismiss('hook')
   if (next !== hookWarning) {
     hookWarning = next
     refreshTray()
@@ -721,6 +847,36 @@ async function retryHookInstall(): Promise<void> {
   }
 }
 
+/** 설정 창 Test: 지금 설정(방식·위치·크기·소리)으로 고정 문구의 시험 알림 하나 (전체 스위치가 꺼져 있어도 — 사람이 누른 시험이라). 7초 */
+function showTestToast(): void {
+  const settings = notificationSettings()
+  if (settings.toastStyle === 'windows') {
+    if (Notification.isSupported()) showNotification({ ...TEST_TOAST, iconUrl: noticeIconUrl('done') })
+    return
+  }
+  showPrayToast(settings, { source: { type: 'test' }, ...TEST_TOAST, iconDataUrl: noticeDataUrl('done'), line: TEST_TOAST.title, onOpen: () => void showWindow() })
+}
+
+/**
+ * 설정 창 Test 요청을 서버에서 기다린다 (`GET /api/notification-settings/test/wait` 를 붙잡아 두는 긴 폴링, 이 PC 만).
+ * 요청이 오면 바로 답이 와서 띄우고 다시 기다린다. 서버가 꺼졌거나 옛 서버(404)면 잠깐 쉬고 다시
+ */
+async function listenForTestToasts(): Promise<void> {
+  let failures = 0
+  while (!isQuitting) {
+    try {
+      const response = await fetch(`${SERVER_URL}/api/notification-settings/test/wait`, { signal: AbortSignal.timeout(60_000) })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const body = (await response.json()) as { test?: unknown }
+      failures = 0
+      if (body.test) showTestToast()
+    } catch {
+      failures += 1
+      await new Promise((resolve) => setTimeout(resolve, testToastWaitDelay(failures)))
+    }
+  }
+}
+
 async function pollStatus(): Promise<void> {
   if (hookPollCount++ % HOOK_POLL_EVERY === 0) void pollHooks()
   try {
@@ -734,6 +890,8 @@ async function pollStatus(): Promise<void> {
     }
     const { next, notices } = diffSessions(baseline, data.sessions)
     baseline = next
+    // 원인이 풀린 세션 알림(다시 일함·알린 상태가 아님·세션이 없어짐·인계는 문맥이 내려감)의 Pray 토스트는 닫는다
+    prayToasts.dismissWhere((item) => item.source.type === 'session' && isSessionToastResolved(item.source, data.sessions))
     void notify(notices, data.sessions)
     void pollReminders(data.sessions)
     void pollScheduled(data.sessions)
@@ -947,7 +1105,8 @@ function setupUpdater(): void {
     }
     refreshTray()
     if (window && !window.isDestroyed()) void window.webContents.executeJavaScript(updateBandScript(info.version)).catch(() => undefined)
-    if (Notification.isSupported() && isNoticeAllowed(notificationSettings())) showNotification(updateReadyToast(info.version))
+    const settings = notificationSettings()
+    if (isNoticeAllowed(settings)) showPlainAlert(settings, updateReadyToast(info.version), { type: 'update' })
   })
   autoUpdater.on('error', (error) => console.warn(`업데이트 확인 실패: ${String(error)}`))
   const check = () => void autoUpdater.checkForUpdates().catch((error) => console.warn(`업데이트 확인 실패: ${String(error)}`))
@@ -1045,6 +1204,7 @@ if (!app.requestSingleInstanceLock()) {
     // 남는 토스트라 닫지 않으면 트레이가 없는데 버튼이 남는다 (다시 켜면 확인 전인 것은 다시 울린다)
     for (const { notification } of reminderToasts.values()) closeToast(notification)
     if (reminderBundle) closeToast(reminderBundle.notification)
+    prayToasts.closeAll()
   })
 
   void app.whenReady().then(async () => {
@@ -1090,6 +1250,7 @@ if (!app.requestSingleInstanceLock()) {
     Notification.handleActivation(handleToastActivation)
     refreshTray()
     setInterval(() => void pollStatus(), 5000)
+    void listenForTestToasts()
     setupUpdater()
     const webDir = app.isPackaged && !settings.sourceDir ? null : app.isPackaged ? settings.sourceDir! : repoDir
     if (webDir && !existsSync(join(webDir, 'web', 'dist'))) {

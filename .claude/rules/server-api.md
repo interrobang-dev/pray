@@ -31,7 +31,7 @@ Express 서버의 API 경로 전부(작업 파일·첨부·세션 cwd 파일 읽
 - 곁가지 질문의 흐름·실측·`btw.ts` → queue-interrupt.md (API 꼴은 아래 `index.ts`)
 - 팀·파트·팀원 이름·모델 규칙 → team.md
 - 계정 API 규칙 → accounts.md
-- 알림 설정 API `GET`·`PUT /api/notification-settings`(본문 `{ settings: 일부 }` → 합친 전체, 모르는 키·boolean 아님 400)와 `server/src/notificationSettings.ts`(`~/.claude/pray/notifications.json` 읽기·쓰기) → host.md "알림 설정"
+- 알림 설정 API `GET`·`PUT /api/notification-settings`(본문 `{ settings: 일부 }` → 합친 전체, 모르는 키·꼴·허용 밖 값 400)와 `server/src/notificationSettings.ts`(`~/.claude/pray/notifications.json` 읽기·쓰기) → host.md "알림 설정". 설정 창 Test: `POST /api/notification-settings/test`(본문 없음 → 기다리는 트레이가 받으면 200 `{ ok: true }`, 트레이 밑 서버가 아님·3초 안에 아무도 안 받음 409 `{ message }`)·트레이의 긴 폴링 `GET /api/notification-settings/test/wait`(이 PC 만, 25초 → `{ test: { id } | null }`, no-store)와 `server/src/toastTestRelay.ts` → notifications.md "Test 버튼이 트레이에 닿는 길"
 - 알림 이벤트 스트림 `GET /api/notifications/stream`(SSE `notice`, 3초 판정·Reminders·`Last-Event-ID` 다시 받기, `noticeStream.ts`) → host.md "알림 이벤트 스트림"
 - Files 탭 미리보기 raw 주소 두 꼴·`isPreviewType`·`isRawAssetType`·`rawRequestPath`, 받기 `GET …/file/download?path=`(`downloadHeaders`) → file-preview.md
 - 대화 메시지(`messages.ts`) → chat.md (그 응답 캐시·증분 `messageCache.ts` → session-list.md)

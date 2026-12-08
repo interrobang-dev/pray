@@ -167,17 +167,8 @@ export interface Team {
   todos?: TeamTodo[]
 }
 
-/** 이 PC 트레이 앱의 Windows 알림 설정 (`/api/notification-settings`, 서버 `notificationSettings` 와 손으로 맞춘다) */
-export interface NotificationSettings {
-  enabled: boolean
-  done: boolean
-  myTurn: boolean
-  needsApproval: boolean
-  handOver: boolean
-  reminders: boolean
-  scheduledFailed: boolean
-  sound: boolean
-}
+/** 이 PC 트레이 앱의 알림 설정 (`/api/notification-settings`). 꼴·허용 값은 host 원본을 그대로 쓴다 */
+export type { NotificationSettings } from '@pray/host/notificationSettings'
 
 export interface Office {
   groups: Group[]
