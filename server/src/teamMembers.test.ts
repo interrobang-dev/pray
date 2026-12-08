@@ -35,6 +35,7 @@ const session = (fields: Partial<Session>): Session => ({
   handover: null,
   isResting: false,
   shells: [],
+  claudeUpdate: null,
   character: null,
   gender: null,
   ...fields,

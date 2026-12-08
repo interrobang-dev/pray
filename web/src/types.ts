@@ -61,6 +61,8 @@ export interface Session {
   isResting?: boolean
   /** claude 가 백그라운드로 띄워 아직 실행 중인 Bash 명령. 근무 중이 아니면 [], 옛 서버 응답에는 빠져 있다 (없는 것으로 본다) */
   shells?: Shell[]
+  /** 이 세션 프로세스의 Claude Code 가 이 PC 에 설치된 것보다 옛 버전이면 두 버전 (다시 띄워야 새 버전). 아니거나 모르면 null, 옛 서버 응답에는 빠져 있다 */
+  claudeUpdate?: { runningVersion: string; installedVersion: string } | null
   /** 도트 사무실 인물: 사용자가 고른 것 또는 서버가 새 세션에 배정한 것(isAuto). 없으면 null (세션 ID 해시로 고른다). 옛 서버 응답에는 빠져 있다 */
   character?: SessionCharacter | null
   /** 서버가 이름을 지을 때 정한 성별. 직접 지은 이름이면 null (성별 없이 인물을 고른다). 옛 서버 응답에는 빠져 있다 */

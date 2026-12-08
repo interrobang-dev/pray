@@ -18,6 +18,8 @@ export interface LiveSession {
   pid: number
   /** 기록에 status·statusUpdatedAt 이 없거나 모르는 값이면 null */
   activity: ClaudeActivity | null
+  /** 이 프로세스의 Claude Code 버전 (기록의 version). 없으면 null */
+  version: string | null
 }
 
 const ACTIVITY_STATUSES: readonly string[] = ['busy', 'shell', 'idle', 'waiting']
@@ -53,7 +55,7 @@ export async function readLiveSessions(sessionsDir: string): Promise<LiveSession
       const record = JSON.parse(await readFile(join(sessionsDir, name), 'utf8'))
       if (typeof record.sessionId !== 'string' || typeof record.pid !== 'number') continue
       if (!isProcessAlive(record.pid)) continue
-      result.push({ sessionId: record.sessionId, cwd: record.cwd ?? '', pid: record.pid, activity: activityOf(record) })
+      result.push({ sessionId: record.sessionId, cwd: record.cwd ?? '', pid: record.pid, activity: activityOf(record), version: typeof record.version === 'string' ? record.version : null })
     } catch {
       continue
     }

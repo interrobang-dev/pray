@@ -3605,6 +3605,28 @@ li.group.drop-after::after {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* 세션 패널 헤더 아래 "Claude Code x installed · Restart …" (App.tsx renderClaudeUpdate). 주의색 글자에 옅은 주의색 면, 글은 한 줄 말줄임(전문·지금 버전은 title), 웹 세션은 오른쪽에 작은 [Restart] */
+.claude-update {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  min-height: 30px;
+  background: color-mix(in srgb, var(--caution-text) 10%, var(--panel));
+  font-size: calc(12px * var(--font-scale));
+  color: var(--caution-text);
+}
+.claude-update-text {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.claude-update button {
+  flex: none;
+  padding: 2px 10px;
+}
 /* shell 명령(고정폭, 한 줄 말줄임. 전체는 툴팁)·경과 시간·설명. shell 모달 목록과 상태 표시줄 Shells 창이 같이 쓴다 (Shells.tsx) */
 .shell-command {
   min-width: 0;
@@ -10790,6 +10812,14 @@ button.machine-row:hover:not(:disabled) {
     width: 100%;
     min-height: 40px;
     text-align: left;
+  }
+  /* 폰은 폭이 좁아 말줄임 대신 줄바꿈 (title 을 볼 수 없어서) */
+  .claude-update-text {
+    white-space: normal;
+  }
+  .claude-update button {
+    min-height: 32px;
+    padding: 0 14px;
   }
   /* shell 모달은 작업 파일 모달의 폰 규칙(화면 전체, 목록 → 출력 → ←, 줄 44px)을 그대로 탄다. 두 줄(명령 / 설명)을 44px 가운데에 */
   .files-item.shells-item {

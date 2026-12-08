@@ -2614,23 +2614,61 @@ app.put('/api/sessions/:id/model', async (req, res) => {
 })
 
 /**
- * 모델·effort 를 바꾸려고 claude 를 끌 수 없는 이유 (409 문구, 화면이 그대로 보인다). 없으면 null.
- * 끄면 진행 중인 차례·붙잡은 질문·대기 메시지(프로세스 메모리에만 있다)·백그라운드 작업(shell·MCP 호출·에이전트)이 사라진다
+ * 근무 중인 웹 세션을 같은 extraArgs 로 끄고 --resume 으로 다시 띄운다 (restart-session. 화면은 Claude Code 업데이트 안내 줄의 [Restart] —
+ * 다시 뜬 claude 는 지금 설치된 버전이다). 모델 변경과 같은 404·409·503 이고 다시 뜨기를 기다리지 않고 {}
  */
-function modelChangeConflict(sessionId: string, jsonl: string | null): string | null {
+app.post('/api/sessions/:id/restart', async (req, res) => {
+  const sessionId = req.params.id
+  if (!isSessionId(sessionId)) {
+    res.status(400).json({ message: 'Invalid session ID' })
+    return
+  }
+  if (!host.isReachable) {
+    res.status(503).json({ message: 'Not connected to session host' })
+    return
+  }
+  if (!host.sessions.some((s) => s.sessionId === sessionId)) {
+    res.status(404).json({ message: 'Not an on-duty web session' })
+    return
+  }
+  const record = listWebSessions().find((r) => r.sessionId === sessionId)
+  if (!record) {
+    res.status(404).json({ message: 'No web session record' })
+    return
+  }
+  const jsonl = await findTranscript(sessionId)
+  const conflict = modelChangeConflict(sessionId, jsonl, 'restart')
+  if (conflict) {
+    res.status(409).json({ message: conflict })
+    return
+  }
+  if (!host.send({ type: 'restart-session', sessionId, extraArgs: record.extraArgs ?? [] })) {
+    res.status(503).json({ message: 'Not connected to session host' })
+    return
+  }
+  res.json({})
+})
+
+/**
+ * 모델·effort 를 바꾸려고 claude 를 끌 수 없는 이유 (409 문구, 화면이 그대로 보인다). 없으면 null.
+ * 끄면 진행 중인 차례·붙잡은 질문·대기 메시지(프로세스 메모리에만 있다)·백그라운드 작업(shell·MCP 호출·에이전트)이 사라진다.
+ * 그냥 다시 띄우기(POST /restart)도 같은 판정이고 문구의 동사만 action 으로 바꾼다
+ */
+function modelChangeConflict(sessionId: string, jsonl: string | null, action = 'change the model'): string | null {
   const status = hookStates.get(sessionId)?.status
-  if (heldQuestions.has(sessionId)) return "Can't change the model while claude is asking a question"
-  if (status === 'working') return "Can't change the model while claude is working"
-  if (status === 'needs-approval') return "Can't change the model while claude needs approval"
-  if (unqueues.has(sessionId)) return "Can't change the model while cancelling a queued message"
-  if (interrupts.has(sessionId)) return "Can't change the model while stopping"
-  if (scheduledSender.isTyping(sessionId)) return "Can't change the model while sending a scheduled message"
+  if (heldQuestions.has(sessionId)) return `Can't ${action} while claude is asking a question`
+  if (status === 'working') return `Can't ${action} while claude is working`
+  if (status === 'needs-approval') return `Can't ${action} while claude needs approval`
+  if (unqueues.has(sessionId)) return `Can't ${action} while cancelling a queued message`
+  if (interrupts.has(sessionId)) return `Can't ${action} while stopping`
+  if (sendNows.has(sessionId)) return `Can't ${action} while sending a queued message now`
+  if (scheduledSender.isTyping(sessionId)) return `Can't ${action} while sending a scheduled message`
   // 대화가 한 번도 없으면 jsonl 이 없어 resume 할 수 없다 (끄면 호스트가 기록을 지운다)
-  if (!jsonl) return "Can't change the model before the first message"
-  if (queuedPrompts(jsonl).length) return "Can't change the model while messages are queued"
-  if (runningShells(jsonl).length) return "Can't change the model while background shells are running"
+  if (!jsonl) return `Can't ${action} before the first message`
+  if (queuedPrompts(jsonl).length) return `Can't ${action} while messages are queued`
+  if (runningShells(jsonl).length) return `Can't ${action} while background shells are running`
   // 백그라운드로 넘어간 MCP 호출(팀장의 team_wait 등)·백그라운드 에이전트도 프로세스와 같이 끝난다
-  if (runningBackgroundTasks(jsonl).length) return "Can't change the model while background tasks are running"
+  if (runningBackgroundTasks(jsonl).length) return `Can't ${action} while background tasks are running`
   return null
 }
 

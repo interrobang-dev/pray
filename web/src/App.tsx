@@ -42,7 +42,7 @@ import { Modal, Segmented } from './Modal'
 import { alertDialog, confirmDialog, promptDialog } from './Dialog'
 import { copyText } from './copyText'
 import { ModelSettingModal, useRestartingSessions } from './ModelSettingModal'
-import { modelLabel, nextLabel } from './modelSetting'
+import { blockReason, modelLabel, nextLabel } from './modelSetting'
 import { LeadModelsButton, LeadModelsModal } from './LeadModelsModal'
 import { DailyButton, DailyModal } from './DailyModal'
 import { sessionMenuEntries } from './sessionMenu'
@@ -98,6 +98,7 @@ import { RemindersButton, RemindersModal } from './RemindersButton'
 import { CommandPalette } from './CommandPalette'
 import { isCommandPaletteShortcut, type CommandId, type SearchItem } from './commandPaletteItems'
 import { bannerOf, nextOutage, presentWebIds, type Outage, type RestartTarget } from './reconnect'
+import { claudeUpdateNote } from './claudeUpdate'
 
 interface Snapshot {
   isHostReachable: boolean
@@ -699,6 +700,8 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
     [],
   )
   const { restartingIds, beginRestart } = useRestartingSessions()
+  // 업데이트 안내 줄 [Restart]: 보내는 중인 세션과 마지막 실패 문구 (409 문구를 그 줄에 보인다)
+  const [updateRestart, setUpdateRestart] = useState<{ sessionId: string; isSending: boolean; error: string | null } | null>(null)
   // 대화 탭에 넘기는 세션 이름·역할. 세션 목록 SSE 는 바뀔 때마다 새 배열을 주므로 글로 비교해 내용이 바뀔 때만 새 객체를 만든다
   // (새 객체면 대화 탭이 지시·보고 줄을 모두 다시 만든다)
   const sessionNamesJson = JSON.stringify(snapshot.sessions.map((s) => [s.id, displayName(s)]))
@@ -2188,6 +2191,49 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
     )
   }
 
+  /** POST /restart (모델 변경과 같은 --resume 재시작). 받아들이면 "Restarting…" 을 모델 변경처럼 잠깐 보인다 */
+  async function restartForUpdate(sessionId: string) {
+    setUpdateRestart({ sessionId, isSending: true, error: null })
+    let error: string | null = null
+    try {
+      const response = await fetch(`/api/sessions/${sessionId}/restart`, { method: 'POST' })
+      if (response.ok) beginRestart(sessionId)
+      else error = ((await response.json().catch(() => null)) as { message?: string } | null)?.message ?? `Failed (HTTP ${response.status})`
+    } catch {
+      error = 'Network error'
+    }
+    setUpdateRestart((previous) => (previous?.sessionId === sessionId ? { sessionId, isSending: false, error } : previous))
+  }
+
+  /**
+   * 이 세션의 claude 가 설치된 Claude Code 보다 옛 버전이면 헤더 아래 한 줄. 웹 세션만 [Restart] —
+   * 끄면 사라지는 것(진행 중인 차례·질문·대기 메시지·백그라운드 작업)이 있으면 모델 변경 창과 같은 이유로 막고 title 에 이유를 보인다
+   */
+  function renderClaudeUpdate(session: Session) {
+    const note = claudeUpdateNote(session)
+    if (!note) return null
+    const state = updateRestart?.sessionId === session.id ? updateRestart : null
+    const isRestarting = restartingIds.has(session.id)
+    const reason = note.canRestart ? blockReason(session, queuedSessionId === session.id) : null
+    return (
+      <div className="claude-update" role="status">
+        <span className="claude-update-text" title={state?.error ?? note.title}>
+          {state?.error ?? note.text}
+        </span>
+        {note.canRestart && (
+          <button
+            type="button"
+            onClick={() => void restartForUpdate(session.id)}
+            disabled={reason !== null || isRestarting || state?.isSending === true}
+            title={reason ?? 'Restart this session on the installed version (it resumes the same conversation)'}
+          >
+            {isRestarting || state?.isSending ? 'Restarting…' : 'Restart'}
+          </button>
+        )}
+      </div>
+    )
+  }
+
   /**
    * 목록 라벨(그룹·Focus Zone·Off Duty)의 접기 단추: ▾/▸ · 이름 · 개수 · 접혔을 때만 상태 요약 점(승인 대기·내 차례·작업 중 수).
    * 오른쪽 "+"·"⋯"·⠿ 는 단추 밖(형제)이라 눌러도 접히지 않는다
@@ -2660,6 +2706,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
               </button>
             </div>
             {jumpBack?.toSessionId === selected.id && renderJumpBack(jumpBack)}
+            {renderClaudeUpdate(selected)}
             {shownTab === 'terminal' ? (
               <Terminal sessionId={selected.id} />
             ) : shownTab === 'files' ? (

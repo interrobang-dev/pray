@@ -28,6 +28,7 @@ import { turnEndStatus, type TurnEndFacts } from './turnEnd.js'
 import { isResting } from './rest.js'
 import { readLiveSessions, type ClaudeActivity, type LiveSession } from './liveSessions.js'
 import { modelSettingOf } from './memberModel.js'
+import { claudeUpdateOf, installedClaudeVersion } from './claudeVersion.js'
 import { partOfSession, roleOf, teamOf, type Team } from '@pray/host/team'
 import type { OffDutyRecord, SessionCharacter, SessionGender, WebSessionRecord } from '@pray/host/hq'
 
@@ -407,6 +408,7 @@ export async function listSessions(
   restedAt: Record<string, string> = {},
 ): Promise<Session[]> {
   const live = await readLiveSessions(sessionsDir)
+  const installedVersion = installedClaudeVersion()
   const recordedById = new Map(recorded.map((r) => [r.sessionId, r]))
   const offDutyById = new Map(offDuty.map((r) => [r.sessionId, r]))
   // 훅 상태만 있는 세션(끝난 외부 세션 등)은 넣지 않는다. 훅 상태는 상태 표시용
@@ -479,6 +481,7 @@ export async function listSessions(
         isResting: isRestingNow,
         // 프로세스가 없으면(휴식·퇴근) 그 프로세스가 띄운 shell 도 없다
         shells: attendance === 'present' ? (analysis?.shells ?? []) : [],
+        claudeUpdate: liveEntry ? claudeUpdateOf(liveEntry.version, installedVersion) : null,
       }
     }),
   )

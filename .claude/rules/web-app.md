@@ -55,6 +55,7 @@ paths:
 - 사용량 창·계정 → accounts.md
 - 모델·effort 바꾸기·세션 이름·역할 저장 → server-api.md
 - 첫 JS 나누기 → web-loading.md
+- 패널 헤더 아래 Claude Code 업데이트 한 줄(`.claude-update`) → session-state.md
 
 ## 구조
 
