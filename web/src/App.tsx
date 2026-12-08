@@ -47,7 +47,7 @@ import { LeadModelsButton, LeadModelsModal } from './LeadModelsModal'
 import { DailyButton, DailyModal } from './DailyModal'
 import { sessionMenuEntries } from './sessionMenu'
 import { restActionOf } from './rest'
-import { LEAD_POSITION, MEMBER_POSITION, editableNameOf, modalName, modalPosition, nameOf, positionOf, renamePatch } from './sessionPosition'
+import { LEAD_POSITION, MEMBER_POSITION, editableNameOf, initialSessionRole, modalName, modalPosition, nameOf, positionOf, renamePatch } from './sessionPosition'
 import { PositionChip } from './PositionChip'
 import { CharacterPicker, type CharacterChoice } from './CharacterPicker'
 import { seatPlaceOf } from './dotState'
@@ -1466,7 +1466,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   function openSessionForm(teamId: string | null, partId: string | null = null) {
     setTeamForm(null)
     setPartForm(null)
-    setSessionRole('member')
+    setSessionRole(initialSessionRole(office.teams.find((t) => t.id === teamId), partId, snapshot.sessions))
     setIsCarryOverChecked(true)
     setSuggestedSessionName(null)
     setTypedSessionName(null)

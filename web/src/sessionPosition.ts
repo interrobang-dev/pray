@@ -1,6 +1,7 @@
 /** 세션 역할(position)과 이름을 따로 다루는 순수 함수. 역할은 칩으로, 이름은 글자로 보인다 */
 
-import type { Session } from './types'
+import { attendanceOf } from './types'
+import type { Session, Team } from './types'
 
 /** 세션 추가 모달 Role 칸의 미리 채운 값 (사용자 확정). 팀장·파트장 모두 Lead */
 export const MEMBER_POSITION = 'Dev'
@@ -83,4 +84,14 @@ export function renamePatch(
   if (nextName.trim() !== currentName || isLegacy) patch.name = nextName.trim()
   if (nextPosition.trim() !== currentPosition || isLegacy) patch.position = nextPosition.trim()
   return patch
+}
+
+/**
+ * 세션 추가 모달을 열 때의 세그먼트 (Member | Lead). 팀 직속 추가이고 그 팀에 근무·휴식 중인 팀장이 없으면 Lead (사용자 확정), 그 밖은 Member.
+ * leadSessionId 는 끝난 직전 지시자를 가리킨 채 남으므로, 그 세션이 목록에 없거나 퇴근이면 없는 것으로 본다. 파트·Focus Zone 은 늘 Member
+ */
+export function initialSessionRole(team: Pick<Team, 'leadSessionId'> | undefined, partId: string | null, sessions: readonly Pick<Session, 'id' | 'attendance' | 'isAlive'>[]): 'member' | 'lead' {
+  if (!team || partId) return 'member'
+  const lead = team.leadSessionId ? sessions.find((s) => s.id === team.leadSessionId) : undefined
+  return lead && attendanceOf(lead) !== 'off' ? 'member' : 'lead'
 }

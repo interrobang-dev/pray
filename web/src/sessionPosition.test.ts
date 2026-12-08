@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cleanPosition, editableNameOf, memberOf, modalName, modalPosition, nameOf, positionOf, renamePatch, splitLegacyName } from './sessionPosition'
+import { cleanPosition, editableNameOf, initialSessionRole, memberOf, modalName, modalPosition, nameOf, positionOf, renamePatch, splitLegacyName } from './sessionPosition'
 
 const base = { id: '12345678-aaaa', title: null, name: null }
 
@@ -101,5 +101,32 @@ describe('cleanPosition', () => {
     expect(cleanPosition('  ')).toBeNull()
     expect(cleanPosition(' FE ')).toBe('FE')
     expect(cleanPosition(undefined)).toBeNull()
+  })
+})
+
+describe('initialSessionRole', () => {
+  const sessions = [
+    { id: 'lead-on', isAlive: true, attendance: 'present' as const },
+    { id: 'lead-break', isAlive: false, attendance: 'break' as const },
+    { id: 'lead-off', isAlive: false, attendance: 'off' as const },
+  ]
+  it('팀 직속 추가이고 팀장이 없으면 Lead', () => {
+    expect(initialSessionRole({ leadSessionId: undefined }, null, sessions)).toBe('lead')
+  })
+  it('팀장이 퇴근했거나 목록에 없으면 없는 것으로 본다', () => {
+    expect(initialSessionRole({ leadSessionId: 'lead-off' }, null, sessions)).toBe('lead')
+    expect(initialSessionRole({ leadSessionId: 'gone' }, null, sessions)).toBe('lead')
+  })
+  it('근무·휴식 중인 팀장이 있으면 Member', () => {
+    expect(initialSessionRole({ leadSessionId: 'lead-on' }, null, sessions)).toBe('member')
+    expect(initialSessionRole({ leadSessionId: 'lead-break' }, null, sessions)).toBe('member')
+  })
+  it('파트·Focus Zone 은 늘 Member', () => {
+    expect(initialSessionRole({ leadSessionId: undefined }, 'p1', sessions)).toBe('member')
+    expect(initialSessionRole(undefined, null, sessions)).toBe('member')
+  })
+  it('attendance 가 없는 옛 응답은 isAlive 로 본다', () => {
+    expect(initialSessionRole({ leadSessionId: 'old' }, null, [{ id: 'old', isAlive: true }])).toBe('member')
+    expect(initialSessionRole({ leadSessionId: 'old' }, null, [{ id: 'old', isAlive: false }])).toBe('lead')
   })
 })
