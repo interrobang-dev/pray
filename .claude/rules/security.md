@@ -20,7 +20,7 @@ paths:
 메일 로그인·쿠키 인증, DNS rebinding 을 막는 Host 검사, CSRF 를 막는 Origin 검사, 훅 경로·파일 클립보드 복사·팀 폴더 열기·대화 .html 을 Chrome 으로 열기·대화 속 경로 열기(밖은 탐색기)·폴더 고르기·git init 을 이 PC 로만 받는 규칙, `index.ts` 미들웨어 순서, 다른 기기에 https 로 여는 Tailscale serve 전용 리스너를 다룬다. 실행·`config.json`·다른 PC 접속 방법은 루트 `CLAUDE.md`, API 경로 전부는 server-api.md 다. 이 영역을 고치면 이 파일의 그 줄을 고쳐 쓴다.
 
 다른 파일에 있는 항목:
-- 저장 API(`PUT /api/sessions/:id/file`)의 거절 순서·`workspaceSave.ts` 의 저장 규칙 → server-api.md (`isLocalPageRequest` 판정 규칙은 아래)
+- 저장 API(`PUT /api/sessions/:id/file`)의 거절 순서·`workspaceSave.ts` 의 저장 규칙 → server-api.md·server-files.md (`isLocalPageRequest` 판정 규칙은 아래)
 - AskUserQuestion 질문 훅을 붙잡는 흐름 → server-api.md
 - Files 탭 미리보기 raw 주소(`/file/raw`·`/raw/<경로>`)의 경로 막기·JS 를 내주지 않는 이유·HTML 미리보기 sandbox 가 `allow-same-origin` 하나뿐인 이유(스크립트·폼·팝업 없이 같은 출처라 다른 PC 쿠키가 하위 요청에 붙고 GET 밖은 못 한다) → file-preview.md
 

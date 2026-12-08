@@ -10,7 +10,7 @@ paths:
 
 # 웹 첫 로딩 (첫 JS 나누기·조각 미리 받기·조각 실패)
 
-첫 JS 에는 목록·대화(react-markdown 포함)·입력·모달만 두고 나머지는 따로 받는다. 다른 파일에 있는 항목: 사무실 그리기 → office.md, 터미널 탭·마크다운 → chat.md, Files 탭·CodeMirror → workspace.md, 파일 미리보기(pdf.js·docx·xlsx·rhwp 동적 import) → file-preview.md.
+첫 JS 에는 목록·대화(react-markdown 포함)·입력·모달만 두고 나머지는 따로 받는다. 다른 파일에 있는 항목: 사무실 그리기 → office.md, 터미널 탭 → chat-panes.md, 마크다운 → chat-markdown.md, Files 탭·CodeMirror → workspace.md, 파일 미리보기(pdf.js·docx·xlsx·rhwp 동적 import) → file-preview.md.
 
 ## 구조
 

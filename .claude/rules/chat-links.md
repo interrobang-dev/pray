@@ -16,8 +16,8 @@ paths:
 대화 탭 마크다운(`Markdown.tsx` 의 `isChat`) 안에서 이 PC 파일을 가리키는 것 — 그림, 로컬 .html 링크(Chrome 으로 열기), 경로·경로 링크·URL 인라인 코드(Files 탭·작업 파일 창·탐색기로 열기) — 의 화면 쪽을 다룬다. `chat.md` 가 4만 자에 닿아 나눈 것이다. 이 영역을 고치면 이 파일의 그 줄을 고쳐 쓴다.
 
 다른 파일에 있는 항목:
-- 마크다운 렌더러·숫자·경로 강조(`markdownHighlight.ts`)·작업 파일 창(`Files.tsx`) → chat.md
-- 서버 그림 API 꼴·범위 → server-api.md `chatImage.ts`·security.md "대화 속 그림 API 의 범위"
+- 마크다운 렌더러·숫자·경로 강조(`markdownHighlight.ts`) → chat-markdown.md, 작업 파일 창(`Files.tsx`) → chat-panes.md
+- 서버 그림 API 꼴·범위 → server-files.md `chatImage.ts`·security.md "대화 속 그림 API 의 범위"
 - .html 을 Chrome 으로 열기·경로 열기 서버 규칙(이 PC 전용 갈래) → security.md `openInChrome.ts`·`openPath.ts`
 - Files 탭이 경로 열기 요청을 처리하는 법 → workspace.md
 

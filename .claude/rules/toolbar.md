@@ -13,7 +13,7 @@ paths:
 
 # 목록 툴바·사이드바 탭 (New Group·Reminders·Lead models·Today · Sessions·Needs you·All TODOs) · 커맨드 팔레트 (Ctrl+K)
 
-좌측 목록 위 툴바 줄들과 탭 줄, 그것이 여는 사이드바 보기·창, 헤더 돋보기·Ctrl+K 로 여는 커맨드 팔레트를 다룬다. 세션 목록·New Group 창은 web-app.md, 할 일 모달·규칙("팀 할 일 (화면)")은 web-app.md, 모델·effort 바꾸기 서버 규칙은 server-api.md 다. 이 영역을 고치면 이 파일의 그 줄을 고쳐 쓴다.
+좌측 목록 위 툴바 줄들과 탭 줄, 그것이 여는 사이드바 보기·창, 헤더 돋보기·Ctrl+K 로 여는 커맨드 팔레트를 다룬다. 세션 목록·New Group 창은 web-app.md, 할 일 모달·규칙("팀 할 일 (화면)")은 web-app.md, 모델·effort 바꾸기 서버 규칙은 team.md 다. 이 영역을 고치면 이 파일의 그 줄을 고쳐 쓴다.
 
 ## 구조
 
@@ -26,7 +26,7 @@ paths:
 
 ## 커맨드 팔레트 (Ctrl+K)
 
-화면이 이미 가진 데이터(세션 목록 SSE·office)만 찾는다 — 서버 API 는 없다. 대화 내용·파일은 찾지 않는다 (대화 안 검색 Ctrl+F → chat.md, 작업 폴더 Search → workspace.md).
+화면이 이미 가진 데이터(세션 목록 SSE·office)만 찾는다 — 서버 API 는 없다. 대화 내용·파일은 찾지 않는다 (대화 안 검색 Ctrl+F → chat-markdown.md, 작업 폴더 Search → workspace.md).
 
 - **버튼**: 헤더 `headerButtons` 의 Appearance 와 Show/Hide office 사이 돋보기(`CommandPaletteIcon` 14px, `className="icon"`, title "Search (Ctrl+K)", aria-label "Search"). headerButtons 라 트레이 창 띠 `.titlebar-actions` 에도 같이 들어가고(→ theme.md "트레이 창 제목 띠") 폰 헤더에도 보인다 (폰은 비서·톱니·돋보기 셋. 맨 앞 Assistant 버튼 → assistant.md)
 - **키** (App.tsx window keydown, `isCommandPaletteShortcut`): Ctrl+K(맥 Meta+K), Shift·Alt 없이. 한글 자판은 `key` 가 'ㅏ' 라 `code === 'KeyK'` 로도 본다. 가로채면 `preventDefault`(Chrome 의 주소창 검색 키도 막힌다) 하고 열려 있으면 닫는다. **가로채지 않는 때**: ① 포커스(event.target)가 터미널 탭 xterm(`.xterm`) 안 — Ctrl+K 는 Claude Code 입력칸의 "커서부터 줄 끝 지우기" 키라 터미널 사용자가 잃으면 안 된다 ② 커맨드 팔레트가 아닌 `.modal-overlay`(Modal·Dialog) 가 떠 있음. 대화 입력칸 등 다른 입력칸에서는 가로챈다

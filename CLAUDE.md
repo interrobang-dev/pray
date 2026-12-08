@@ -18,16 +18,21 @@
 | `tray.md` | 트레이 앱 띄우기·바로가기·메뉴 할 일·끄기, 서버·호스트 ↻ 때 사라지는 것, exe 브랜딩, 설치판·업데이트·릴리스, 작업 스케줄러 |
 | `session-state.md` | 세션 목록 순서·생존 판정·근무/휴식/퇴근·훅 상태·표시 상태(jsonl `turn`·turnEnd 규칙·Rest)·훅 전송 규칙 전문 |
 | `testing.md` | `npm run shot` 전체 사용법, 시험 서버·시험 호스트(임시 홈·가짜 pipe·preload), 실제 claude 를 node-pty 로 재기 |
-| `team.md` | 팀·파트 판정, 팀장·파트장 지침·MCP 도구, task 상태, 팀원 이름·모델·effort, worktree 파트 |
+| `team.md` | 팀·파트 판정, 팀장·파트장 지침·MCP 도구, task 상태, 팀원 이름·모델·effort, 근무 중 웹 세션의 모델·effort 바꾸기, worktree 파트 |
 | `security.md` | 인증(`auth.ts`)·Tailscale serve https 전용 리스너(`serveListener.ts`)·DNS rebinding 을 막는 Host 검사·CSRF 를 막는 Origin 검사(`requestGuard.ts`)·훅 경로와 파일 클립보드 복사(`fileClipboard.ts`)·팀 폴더 열기(`openFolder.ts`)·대화 .html 을 Chrome 으로 열기(`openInChrome.ts`)·대화 속 경로 열기(`openPath.ts`)·폴더 고르기·git init(`folderPicker.ts`) 이 PC 전용·`index.ts` 미들웨어 순서 |
-| `server-api.md` | 서버 API 경로 전부(`index.ts` 전문), 세션 목록·jsonl 요약·훅 상태·표시 상태 계산, shell·작업 파일·첨부·세션 cwd 파일 읽기(`workspaceFiles.ts`)·저장(`workspaceSave.ts`), AskUserQuestion, 세션 이름·역할·인물, 폴더 신뢰, 모델·effort 바꾸기 |
+| `server-api.md` | 서버 API 경로 전부(`index.ts` 전문, 작업 파일·첨부·세션 cwd 파일 API 꼴 포함), AskUserQuestion, 세션 이름·역할·인물, 폴더 신뢰 |
+| `session-list.md` | 서버의 세션 목록 합치기(`sessions.ts`)·jsonl 요약(`transcript.ts`)·백그라운드 shell(`shells.ts`)·훅 상태 계산(`hookState.ts`·`turnEnd.ts`)·jsonl 감시·대화 API 캐시와 증분(`messageCache.ts`) |
+| `server-files.md` | 서버의 작업 파일(`scratchpad.ts`)·대화 첨부 저장·세션 cwd 파일 읽기(`workspaceFiles.ts`)·저장(`workspaceSave.ts`)·대화 속 그림 경로(`chatImage.ts`) 규칙 |
 | `queue-interrupt.md` | mod(입력 제안·입력칸 알림·곁가지 질문), 보내기의 함정, 대기열·대기 메시지 취소, 작업 중지, 승인 막대 답하기(`/approval`·Enter/Esc 키), 곁가지 질문 흐름(`btw.ts`) |
 | `accounts.md` | 사용량 조회·사용량 창, Claude 계정 보관·전환·로그인·로그아웃 (서버·화면) |
-| `chat.md` | 대화 메시지(`messages.ts`)와 대화 탭 전체, 마크다운, 작업 파일, Shells, 터미널 탭 |
+| `chat.md` | 대화 메시지(`messages.ts`)와 대화 탭(말풍선·입력 상자·첨부·곁가지 질문 카드·말풍선 마크) |
+| `chat-markdown.md` | 마크다운 렌더러(`Markdown.tsx`)·숫자·경로 강조·복사 버튼·복사 메뉴·대화 탭 안 검색 |
+| `chat-panes.md` | 대화 버튼 묶음의 작업 파일 탐색기(`Files.tsx`)·Shells 창과 상태 표시줄 Shells, 터미널 탭(`Terminal.tsx`) |
 | `chat-time.md` | 대화 탭 말풍선의 보낸 시각·날짜 구분선(`chatTime.ts`) — 붙이는 곳·연속 메시지 규칙·구분선을 줄 앞에 붙여 그리기·터치 자리·숨기기 |
 | `chat-links.md` | 대화 속 그림(`ChatImage`)·로컬 .html 링크(`ChatLink`)·경로·URL 열기(`ChatPath`, Files 탭·작업 파일 창·탐색기)의 화면 쪽, 세션이 올린 Claude Artifact 카드·목록 |
 | `file-preview.md` | Files 탭 파일 미리보기(그림·SVG·HTML·PDF·동영상·소리, `filePreview.ts`)·그 raw 주소 `/file/raw?path=`·`/raw/<경로>`(경로 막기·HTML sandbox·JS 막기)·HTML Open in Chrome 버튼 |
-| `workspace.md` | 세션 패널 Files 탭(세션 cwd 트리·코드 보기·빠른 찾기·줄 고르기·Add to chat·git/SVN 변경 목록과 diff·git 커밋 히스토리·이 PC 에서만 되는 편집). 그 서버 API 는 `server-api.md`, 단 변경 보기(`workspaceChanges.ts`)·커밋 히스토리(`workspaceHistory.ts`)·내용 찾기 API 는 이 파일 |
+| `workspace.md` | 세션 패널 Files 탭(세션 cwd 트리·코드 보기·빠른 찾기·내용 찾기·줄 고르기·Add to chat·이 PC 에서만 되는 편집). 그 서버 API 는 `server-api.md`, 단 내용 찾기 API(`workspaceSearch.ts`)는 이 파일 |
+| `workspace-changes.md` | Files 탭 Changes(git/SVN 변경 목록·diff)·History(git 커밋 히스토리)와 그 서버 API(`workspaceChanges.ts`·`workspaceHistory.ts`) |
 | `web-app.md` | App.tsx(목록·패널·상태 표시줄·폰·사무실 숨기기), 응답 타입·공통 문구, 모달·메뉴, 팀 만들기 창·폴더 고르기, 팀 할 일 화면, 역할 칩, 모델 변경 창 |
 | `web-loading.md` | 웹 첫 JS 나누기(사무실·터미널·Files·코드 강조 조각, `lazyPart.tsx`)·미리 받기·웹 업데이트 뒤 조각 실패 안내 |
 | `toolbar.md` | 목록 툴바(New Group·Reminders·Lead models·Today 줄)와 탭 줄(Sessions·Needs you·All TODOs 사이드바 보기), 팀장·파트장 모델 한꺼번에 바꾸기(Lead models 창), 헤더 돋보기·Ctrl+K 커맨드 팔레트 |
@@ -91,10 +96,10 @@ npm run package           # 설치 파일 release/dist/Pray-Setup-<버전>.exe (
 
 - `host/src/` — named pipe `\\.\pipe\pray-host` 호스트: node-pty 로 `claude.exe` 실행·resume·퇴근 기록, `hq.json`, 설정 폴더 → `host.md`. 서버(일부는 화면도)가 `@pray/host/*` 로 같이 쓰는 규칙도 여기 있다: 팀 판정 `team.ts`(→ `team.md`), 인물 배정 `dotCharacter.ts`(→ `office-art.md`), `reminder.ts`·`scheduledMessage.ts`, 알림 판정 `sessionNotice.ts`, `notificationSettings.ts`·`dataDir.ts`(→ `host.md`)
 - `desktop/src/` — Electron 트레이 앱(CommonJS) → `host.md`·`tray.md`, Reminders·예약 실패 알림은 `reminders.md`·`scheduled-messages.md`. CommonJS 라 host·web 을 import 하지 못해 같은 규칙의 **사본**을 둔다 (`notify.ts`·`reminderNotice.ts`·`notificationSettings.ts`·`dataDir.ts`·`legacyHost.ts`·`dotCharacter.ts`·`recolor.ts`·`noticeFace.ts` 의 머리 자리 — 원본을 고치면 같이 고친다)
-- `server/src/` — Express 서버(4710): `index.ts` 가 모든 API·SSE·훅 수신 → `server-api.md`. 상태(`hookState`·`turnEnd`·`rest`·`sessions`·`transcript`) → `session-state.md`, 리드·task·팀원·worktree → `team.md`, 인증·Host/Origin·이 PC 전용 API → `security.md`, 입력 제안·대기 취소·중지·btw → `queue-interrupt.md`, 사용량·계정 → `accounts.md`, `messages.ts` → `chat.md`, 작업 폴더 변경·히스토리·찾기 → `workspace.md`, 오늘 한 일 → `daily.md`, 훅 설치·알림 설정·알림 스트림 → `host.md`, 예약 보내기 `scheduledSend.ts` → `scheduled-messages.md`
+- `server/src/` — Express 서버(4710): `index.ts` 가 모든 API·SSE·훅 수신 → `server-api.md`. 상태(`hookState`·`turnEnd`·`rest`·`sessions`·`transcript`) → `session-state.md`(모듈 설명·`shells`·`messageCache` → `session-list.md`), 작업 파일·cwd 읽기·저장·그림(`scratchpad`·`workspaceFiles`·`workspaceSave`·`chatImage`) → `server-files.md`, 리드·task·팀원·worktree → `team.md`, 인증·Host/Origin·이 PC 전용 API → `security.md`, 입력 제안·대기 취소·중지·btw → `queue-interrupt.md`, 사용량·계정 → `accounts.md`, `messages.ts` → `chat.md`, 작업 폴더 찾기 → `workspace.md`, 변경·히스토리 → `workspace-changes.md`, 오늘 한 일 → `daily.md`, 훅 설치·알림 설정·알림 스트림 → `host.md`, 예약 보내기 `scheduledSend.ts` → `scheduled-messages.md`
 - `mcp/src/` — 팀장·파트장·비서 claude 에 붙는 stdio MCP 서버 → `team.md`·`assistant.md`
 - `mod/` — 웹 세션 전용 Claude Code mod → `queue-interrupt.md`
-- `web/src/` — React 화면: 틀·목록·모달 → `web-app.md`, 첫 로딩·조각 나누기 → `web-loading.md`, 툴바·팔레트·Today → `toolbar.md`, 대화·터미널·작업 파일·Shells → `chat.md`(·`chat-time.md`·`chat-links.md`), Files 탭 → `workspace.md`·`file-preview.md`, PixiJS 사무실 → `office.md`, 인물 → `office-art.md`, 알림·예약 → `reminders.md`·`scheduled-messages.md`, 테마·설정 창 → `theme.md`, 사용량·계정 → `accounts.md`
+- `web/src/` — React 화면: 틀·목록·모달 → `web-app.md`, 첫 로딩·조각 나누기 → `web-loading.md`, 툴바·팔레트·Today → `toolbar.md`, 대화 → `chat.md`(·`chat-time.md`·`chat-links.md`·`chat-markdown.md`), 터미널·작업 파일·Shells → `chat-panes.md`, Files 탭 → `workspace.md`·`workspace-changes.md`·`file-preview.md`, PixiJS 사무실 → `office.md`, 인물 → `office-art.md`, 알림·예약 → `reminders.md`·`scheduled-messages.md`, 테마·설정 창 → `theme.md`, 사용량·계정 → `accounts.md`
 - `android/` — Kotlin 앱 (패키지 `dev.interrobang.pray`) · `scripts/release-android.mts` → `android.md`
 - `scripts/` — 트레이 실행·브랜딩·묶기·작업 스케줄러(`launch-hidden.vbs` 포함) → `tray.md`, `shot.mjs` → `testing.md` · `hooks/install.mts` — 훅 설치 명령 → `host.md` · `.github/workflows/release.yml` → `tray.md`
 - `tools/sprites/` — 스프라이트 파이프라인 · `web/public/office/` — 아틀라스 → `office-art.md`. `office-v5-down` 이나 `headRect.ts` 를 고치면 `node --import tsx tools/sprites/heads.mts` · `docs/plans/` — 설계 문서

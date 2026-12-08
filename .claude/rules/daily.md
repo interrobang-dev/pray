@@ -11,7 +11,7 @@ paths:
 
 다른 파일에 있는 항목:
 - task·운영 기록 저장과 보관 기간(`teamTaskFile.ts`)·task usage(`taskUsage.ts`) → team.md
-- 커밋 명령 규칙(`run`·`GIT_BASE`)·History 탭의 `parseLog` → workspace.md
+- 커밋 명령 규칙(`run`·`GIT_BASE`)·History 탭의 `parseLog` → workspace-changes.md
 - 팀 할 일 저장 규칙 → host.md
 
 ## 구조

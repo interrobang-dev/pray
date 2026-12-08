@@ -25,7 +25,7 @@ paths:
 세션 목록 순서, 생존 판정, 근무·휴식·퇴근, 훅으로 바뀌는 상태, 화면에 보이는 표시 상태(jsonl 차례·waiting·done·my-turn·쉬게 하기)의 규칙 전문이다. 서버·화면·트레이·팀 기능이 모두 이 규칙을 따른다. 루트 `CLAUDE.md` "핵심 개념 (공통)" 은 이 규칙의 요약이라 규칙을 고치면 둘 다 고친다.
 
 다른 파일에 있는 항목:
-- `sessions.ts`·`transcript.ts`·`hookState.ts`·`turnEnd.ts`·`shells.ts` 모듈 설명 → server-api.md
+- `sessions.ts`·`transcript.ts`·`hookState.ts`·`turnEnd.ts`·`shells.ts` 모듈 설명 → session-list.md
 - 작업 중지·대기 메시지 취소·승인 막대 → queue-interrupt.md
 - 인물 상태·라운지 판정(`dotState.ts`) → office.md
 - 알림 판정(`notify.ts`·`sessionNotice.ts`) → host.md

@@ -9,7 +9,7 @@ paths:
 대화 탭 말풍선마다 붙는 보낸 시각 "14:05" 와 날짜가 바뀌는 자리의 가운데 회색 줄 "Today"·"Yesterday"·"Nov 12, 2026" 을 다룬다. `chat.md` 가 4만 자에 닿아 나눈 것이다. 이 영역을 고치면 이 파일의 그 줄을 고쳐 쓴다.
 
 다른 파일에 있는 항목:
-- 대화 줄·작업 묶음·최근 줄만 그리기·검색·마크·터치 버튼 → chat.md
+- 대화 줄·작업 묶음·최근 줄만 그리기·마크·터치 버튼 → chat.md, 대화 안 검색 → chat-markdown.md
 - 켜기·끄기 옵션 Timestamps(설정 창 Chat 탭·`data-chat-timestamps`) → theme.md "대화 모양"
 
 ## 구조

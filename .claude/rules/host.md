@@ -17,10 +17,10 @@ paths:
 
 다른 파일에 있는 항목:
 - 설치판·업데이트(묶기·설치 파일·업데이트 받기·Run from source), exe 브랜딩·바로가기, 작업 스케줄러, 호스트·서버 ↻ 의 동작 → tray.md
-- 핵심 개념 "모델·effort 바꾸기" → server-api.md
+- 핵심 개념 "모델·effort 바꾸기" → team.md
 - 핵심 개념 "세션 이름은…" → server-api.md
 - mod → queue-interrupt.md
-- 호스트 쪽 모델·effort 바꾸기(`restart-session`)의 서버 규칙 → server-api.md
+- 호스트 쪽 모델·effort 바꾸기(`restart-session`)의 서버 규칙 → team.md
 - `hq.ts` 의 알림(최상위 `reminders`) 저장 규칙 → reminders.md
 - `hq.ts` 의 예약 보내기(최상위 `scheduledMessages`) 저장 규칙 → scheduled-messages.md
 - 예약 보내기 실패의 트레이 Windows 알림(`desktop/src/scheduledNotice.ts`, main.ts 의 `pollScheduled`·`notifyScheduled`) → scheduled-messages.md

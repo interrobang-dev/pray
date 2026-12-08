@@ -29,10 +29,10 @@ paths:
 세션 패널 Files 탭 오른쪽 `FileView` 가 글 코드 보기 대신 파일을 그 모양대로 보이는 것과, 그것이 받는 서버 raw 주소 두 꼴(`/file/raw?path=`·`/raw/<경로>`), 그리고 파일을 기기로 받는 주소(`/file/download?path=`)·Copy 메뉴 Download·Share… 를 다룬다. 이 영역을 고치면 이 파일의 그 줄을 고쳐 쓴다.
 
 다른 파일에 있는 항목:
-- Files 탭 전체(트리·위 막대·코드 보기·편집·Changes·Search·History) → workspace.md. md 문서 미리보기(`MarkdownDocument`)도 workspace.md
-- 작업 폴더 API 공통 규칙(`workspaceRootOf`·`resolveWorkspaceRequest`·`isValidRequestPath`·`resolveWorkspacePath`·인증) → server-api.md
+- Files 탭 전체(트리·위 막대·코드 보기·편집·Search) → workspace.md, Changes·History → workspace-changes.md. md 문서 미리보기(`MarkdownDocument`)도 workspace.md
+- 작업 폴더 API 공통 규칙(`workspaceRootOf`·`resolveWorkspaceRequest`·`isValidRequestPath`·`resolveWorkspacePath`·인증) → server-api.md·server-files.md (`isValidRequestPath`·`resolveWorkspacePath` 는 `workspaceFiles.ts`)
 - 이 PC 의 Chrome 으로 열기 API(`POST …/open-in-chrome`, `openInChrome.ts`)·Host·Origin 검사 → security.md
-- 작업 파일 창(scratchpad, `Files.tsx`)의 미리보기는 다른 기능이다 → chat.md
+- 작업 파일 창(scratchpad, `Files.tsx`)의 미리보기는 다른 기능이다 → chat-panes.md
 
 ## 구조
 
