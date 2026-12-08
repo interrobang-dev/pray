@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { machineRows, parseMachines, selfMachine, shortcutIndexOf, shortcutLabel, shortcutMachines, switchUrlOf, type Machine, type MachinesResponse } from './machines'
+import { highestVersion, machineRows, parseMachines, versionNote, selfMachine, shortcutIndexOf, shortcutLabel, shortcutMachines, switchUrlOf, type Machine, type MachinesResponse } from './machines'
 import { useDismiss } from './Shells'
 import { alertDialog } from './Dialog'
 import { resumeUrlOf } from './sessionLink'
@@ -97,6 +97,13 @@ export function openMachine(machine: Machine) {
   window.location.assign(resumeUrlOf(url))
 }
 
+/** PC 메뉴 버전 표시의 툴팁 */
+function versionFlagTitle(kind: 'update' | 'older' | 'unknown', highest: string | null): string {
+  if (kind === 'update') return 'Downloaded. Restart Pray on that PC to update'
+  if (kind === 'older') return highest ? `Newest on your PCs: ${highest}` : 'Older than another PC'
+  return "This Pray doesn't report its version (older version, or started without the tray)"
+}
+
 /**
  * 상태 표시줄 맨 왼쪽의 지금 PC 칩 "office" + PC 목록 메뉴 (상태 표시줄 바로 위에 뜬다).
  * Tailscale 이 ready 가 아니거나 API 가 없으면 아무것도 그리지 않는다. 메뉴를 열 때 목록을 다시 받는다.
@@ -131,6 +138,10 @@ export function MachineSwitcher({ machines, onRefresh }: { machines: MachinesRes
   if (!self) return null
   const rows = machineRows(machines)
   const selfShortcut = shortcutLabel(machines, self)
+  const highest = highestVersion(machines?.machines ?? [])
+  // 칩에는 이 PC 에 받아 둔 업데이트가 있을 때만 작은 점 (다른 표시는 메뉴에서만)
+  const selfUpdate = self.appVersion?.updateVersion ?? null
+  const chipTitle = [`This PC · ${self.hostName}`, selfShortcut, selfUpdate && `Update ready ${selfUpdate}`].filter(Boolean).join(' · ')
 
   function toggle() {
     if (isOpen) {
@@ -152,9 +163,10 @@ export function MachineSwitcher({ machines, onRefresh }: { machines: MachinesRes
         aria-haspopup="menu"
         aria-expanded={isShown}
         aria-controls="machine-menu"
-        title={selfShortcut ? `This PC · ${self.hostName} · ${selfShortcut}` : `This PC · ${self.hostName}`}
+        title={chipTitle}
       >
         <span className="machine-chip-name">{self.name}</span>
+        {selfUpdate && <span className="machine-chip-update" aria-label={`Update ready ${selfUpdate}`} />}
       </button>
       {isShown && (
         <div id="machine-menu" className="machine-menu" role="menu" aria-label="Switch PC" style={{ left: anchorLeft }}>
@@ -162,13 +174,22 @@ export function MachineSwitcher({ machines, onRefresh }: { machines: MachinesRes
           {rows.map((row) => {
             const { machine } = row
             const shortcut = shortcutLabel(machines, machine)
+            const note = versionNote(machine, highest)
             const content = (
               <>
                 <span className={machine.isOnline ? 'dot on' : 'dot'} aria-hidden="true" />
                 <span className="machine-row-text">
-                  <span className="machine-row-name">{machine.name}</span>
+                  <span className="machine-row-name">
+                    {machine.name}
+                    {note?.text && <span className="machine-row-app-version">{note.text}</span>}
+                  </span>
                   <span className="machine-row-host">{machine.hostName}</span>
                 </span>
+                {note?.flag && (
+                  <span className={`machine-row-version ${note.flag.kind}`} title={versionFlagTitle(note.flag.kind, highest)}>
+                    {note.flag.label}
+                  </span>
+                )}
                 {shortcut && <kbd className="machine-row-key">{shortcut}</kbd>}
                 {row.isCurrent ? (
                   <span className="machine-row-check" aria-label="Current PC">

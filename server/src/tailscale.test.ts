@@ -103,25 +103,32 @@ describe('machineUrl', () => {
 
 describe('buildMachines', () => {
   it('puts this PC first and sorts the rest by name', () => {
-    const prays = new Map([['100.105.169.121', 'https://home.tailda52be.ts.net'], ['100.101.197.75', 'https://s26.tailda52be.ts.net']])
-    const payload = buildMachines(parseTailscaleStatus(SAMPLE), prays, 4710, 'https://office.tailda52be.ts.net')
+    const homeVersion = { version: '0.5.6', isRepo: false, updateVersion: '0.5.7' }
+    const selfVersion = { version: '0.5.7', isRepo: true, updateVersion: null }
+    const prays = new Map([
+      ['100.105.169.121', { httpsUrl: 'https://home.tailda52be.ts.net', appVersion: homeVersion }],
+      ['100.101.197.75', { httpsUrl: 'https://s26.tailda52be.ts.net', appVersion: homeVersion }],
+    ])
+    const payload = buildMachines(parseTailscaleStatus(SAMPLE), prays, 4710, 'https://office.tailda52be.ts.net', selfVersion)
     expect(payload).toEqual({
       tailscale: 'ready',
       machines: [
-        { name: 'office', hostName: 'DESKTOP-R7FM8CI', url: 'http://office.tailda52be.ts.net:4710', isSelf: true, isOnline: true, hasPray: true, httpsUrl: 'https://office.tailda52be.ts.net' },
-        { name: 'home', hostName: 'DESKTOP-U8JGUV7', url: 'http://home.tailda52be.ts.net:4710', isSelf: false, isOnline: true, hasPray: true, httpsUrl: 'https://home.tailda52be.ts.net' },
-        // 꺼진 기기는 probe 결과가 있어도 hasPray false·httpsUrl null
-        { name: 's26', hostName: '준기의 S26', url: 'http://s26.tailda52be.ts.net:4710', isSelf: false, isOnline: false, hasPray: false, httpsUrl: null },
+        { name: 'office', hostName: 'DESKTOP-R7FM8CI', url: 'http://office.tailda52be.ts.net:4710', isSelf: true, isOnline: true, hasPray: true, httpsUrl: 'https://office.tailda52be.ts.net', appVersion: selfVersion },
+        { name: 'home', hostName: 'DESKTOP-U8JGUV7', url: 'http://home.tailda52be.ts.net:4710', isSelf: false, isOnline: true, hasPray: true, httpsUrl: 'https://home.tailda52be.ts.net', appVersion: homeVersion },
+        // 꺼진 기기는 probe 결과가 있어도 hasPray false·httpsUrl·appVersion null
+        { name: 's26', hostName: '준기의 S26', url: 'http://s26.tailda52be.ts.net:4710', isSelf: false, isOnline: false, hasPray: false, httpsUrl: null, appVersion: null },
       ],
     })
   })
 
   it('keeps a peer https address only when it is that peer\'s MagicDNS name', () => {
-    const at = (reported: string | null) => buildMachines(parseTailscaleStatus(SAMPLE), new Map([['100.105.169.121', reported]]), 4710).machines.find((m) => m.name === 'home')
+    const at = (reported: string | null) => buildMachines(parseTailscaleStatus(SAMPLE), new Map([['100.105.169.121', { httpsUrl: reported, appVersion: null }]]), 4710).machines.find((m) => m.name === 'home')
     expect(at(null)).toMatchObject({ hasPray: true, httpsUrl: null })
     expect(at('https://evil.example')?.httpsUrl).toBeNull()
     expect(at('https://office.tailda52be.ts.net')?.httpsUrl).toBeNull()
     expect(buildMachines(parseTailscaleStatus(SAMPLE), new Map(), 4710).machines[0].httpsUrl).toBeNull()
+    // 이 PC 의 버전을 모르면 null (트레이 없이 뜬 서버)
+    expect(buildMachines(parseTailscaleStatus(SAMPLE), new Map(), 4710).machines[0].appVersion).toBeNull()
   })
 
   it('returns no machines unless ready', () => {
@@ -218,9 +225,14 @@ describe('readTailscaleStatus', () => {
 describe('probePray', () => {
   const respond = (body: unknown, status = 200) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch
   it('finds Pray only in a Pray auth/me answer and reads its https address', async () => {
-    expect(await probePray('100.1.2.3', 4710, respond({ app: 'pray', isAuthenticated: false }))).toEqual({ httpsUrl: null })
-    expect(await probePray('100.1.2.3', 4710, respond({ app: 'pray', httpsUrl: 'https://home.t.ts.net' }))).toEqual({ httpsUrl: 'https://home.t.ts.net' })
-    expect(await probePray('100.1.2.3', 4710, respond({ app: 'pray', httpsUrl: 7 }))).toEqual({ httpsUrl: null })
+    expect(await probePray('100.1.2.3', 4710, respond({ app: 'pray', isAuthenticated: false }))).toEqual({ httpsUrl: null, appVersion: null })
+    expect(await probePray('100.1.2.3', 4710, respond({ app: 'pray', httpsUrl: 'https://home.t.ts.net' }))).toEqual({ httpsUrl: 'https://home.t.ts.net', appVersion: null })
+    expect(await probePray('100.1.2.3', 4710, respond({ app: 'pray', appVersion: { version: '0.5.7', isRepo: false, updateVersion: '0.5.8' } }))).toEqual({
+      httpsUrl: null,
+      appVersion: { version: '0.5.7', isRepo: false, updateVersion: '0.5.8' },
+    })
+    expect(await probePray('100.1.2.3', 4710, respond({ app: 'pray', appVersion: { version: '<script>', isRepo: false } }))).toEqual({ httpsUrl: null, appVersion: null })
+    expect(await probePray('100.1.2.3', 4710, respond({ app: 'pray', httpsUrl: 7 }))).toEqual({ httpsUrl: null, appVersion: null })
     expect(await probePray('100.1.2.3', 4710, respond({ isAuthenticated: false }))).toBeNull()
     expect(await probePray('100.1.2.3', 4710, respond({ app: 'pray' }, 500))).toBeNull()
     expect(await probePray('100.1.2.3', 4710, (async () => new Response('<html>')) as unknown as typeof fetch)).toBeNull()
@@ -247,7 +259,7 @@ describe('Tailscale', () => {
       },
       probe: async (ip) => {
         probed.push(ip)
-        return ip === '100.105.169.121' ? { httpsUrl: null } : null
+        return ip === '100.105.169.121' ? { httpsUrl: null, appVersion: null } : null
       },
     })
     const [a, b] = await Promise.all([tailscale.machines(), tailscale.machines()])
@@ -278,7 +290,7 @@ describe('Tailscale', () => {
       readStatus: async () => parseTailscaleStatus(SAMPLE),
       probe: () =>
         new Promise((resolve) => {
-          const answer = hasPray ? { httpsUrl: null } : null
+          const answer = hasPray ? { httpsUrl: null, appVersion: null } : null
           release = () => resolve(answer)
         }),
     })
@@ -302,7 +314,7 @@ describe('Tailscale', () => {
       readStatus: async () => parseTailscaleStatus(online),
       probe: async (ip) => {
         probed.push(ip)
-        return { httpsUrl: null }
+        return { httpsUrl: null, appVersion: null }
       },
     })
     const result = await tailscale.machines()
@@ -361,8 +373,16 @@ describe('Tailscale https address', () => {
     expect((await tailscale.machines()).machines[0].httpsUrl).toBeNull()
   })
 
-  it('carries a peer https address from its probe', async () => {
-    const tailscale = new Tailscale(4710, { readStatus: ready, probe: async () => ({ httpsUrl: 'https://home.tailda52be.ts.net' }) })
-    expect((await tailscale.machines()).machines.find((m) => m.name === 'home')?.httpsUrl).toBe('https://home.tailda52be.ts.net')
+  it('carries a peer https address and version from its probe, and this PC version', async () => {
+    const homeVersion = { version: '0.5.6', isRepo: false, updateVersion: '0.5.7' }
+    const selfVersion = { version: '0.5.7', isRepo: false, updateVersion: null }
+    const tailscale = new Tailscale(4710, {
+      readStatus: ready,
+      probe: async () => ({ httpsUrl: 'https://home.tailda52be.ts.net', appVersion: homeVersion }),
+      appVersion: () => selfVersion,
+    })
+    const { machines } = await tailscale.machines()
+    expect(machines.find((m) => m.name === 'home')).toMatchObject({ httpsUrl: 'https://home.tailda52be.ts.net', appVersion: homeVersion })
+    expect(machines[0]).toMatchObject({ isSelf: true, appVersion: selfVersion })
   })
 })

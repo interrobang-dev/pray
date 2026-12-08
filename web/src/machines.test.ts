@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { machineRows, parseMachines, selfMachine, shortcutIndexOf, shortcutLabel, shortcutMachines, switchTargets, switchUrlOf, unavailableReason, type Machine, type MachinesResponse } from './machines'
+import { highestVersion, machineRows, versionNote, parseMachines, selfMachine, shortcutIndexOf, shortcutLabel, shortcutMachines, switchTargets, switchUrlOf, unavailableReason, type Machine, type MachinesResponse } from './machines'
 
 function machine(overrides: Partial<Machine> = {}): Machine {
-  return { name: 'home', hostName: 'home.tail.ts.net', url: 'http://home.tail.ts.net:4710', isSelf: false, isOnline: true, hasPray: true, httpsUrl: null, ...overrides }
+  return { name: 'home', hostName: 'home.tail.ts.net', url: 'http://home.tail.ts.net:4710', isSelf: false, isOnline: true, hasPray: true, httpsUrl: null, appVersion: null, ...overrides }
 }
 
 const office = machine({ name: 'office', hostName: 'office.tail.ts.net', url: 'http://office.tail.ts.net:4710', isSelf: true })
@@ -141,5 +141,38 @@ describe('switchUrlOf', () => {
 
   it('keeps http in the Android app WebView', () => {
     expect(switchUrlOf(secure, true)).toBe('http://home.tail.ts.net:4710')
+  })
+})
+
+describe('appVersion', () => {
+  const v = (version: string, updateVersion: string | null = null, isRepo = false) => ({ version, isRepo, updateVersion })
+
+  it('reads appVersion and treats an old server (no field) or a bad one as unknown', () => {
+    const { appVersion: _omit, ...old } = machine()
+    expect(parseMachines({ tailscale: 'ready', machines: [old] })?.machines[0].appVersion).toBeNull()
+    expect(parseMachines({ tailscale: 'ready', machines: [{ ...old, appVersion: { version: 7 } }] })?.machines[0].appVersion).toBeNull()
+    expect(parseMachines({ tailscale: 'ready', machines: [{ ...old, appVersion: v('0.5.7', '0.5.8') }] })?.machines[0].appVersion).toEqual(v('0.5.7', '0.5.8'))
+    // Pray 가 없는 PC 는 버전도 없다
+    expect(parseMachines({ tailscale: 'ready', machines: [{ ...old, hasPray: false, appVersion: v('0.5.7') }] })?.machines[0].appVersion).toBeNull()
+  })
+
+  it('finds the highest running version among PCs with Pray', () => {
+    const list = [
+      machine({ appVersion: v('0.5.7', '0.6.0') }),
+      machine({ name: 'b', appVersion: v('0.5.10') }),
+      machine({ name: 'c', hasPray: false, appVersion: v('9.0.0') }),
+      machine({ name: 'd' }),
+    ]
+    expect(highestVersion(list)).toBe('0.5.10')
+    expect(highestVersion([machine()])).toBeNull()
+  })
+
+  it('shows the version and flags update ready, older and unknown', () => {
+    expect(versionNote(machine({ appVersion: v('0.5.7') }), '0.5.7')).toEqual({ text: '0.5.7', flag: null })
+    expect(versionNote(machine({ appVersion: v('0.5.7', null, true) }), '0.5.7')).toEqual({ text: '0.5.7 · repo', flag: null })
+    expect(versionNote(machine({ appVersion: v('0.5.6', '0.5.7') }), '0.5.7')).toEqual({ text: '0.5.6', flag: { kind: 'update', label: 'Update ready 0.5.7' } })
+    expect(versionNote(machine({ appVersion: v('0.5.6') }), '0.5.7')).toEqual({ text: '0.5.6', flag: { kind: 'older', label: 'Older version' } })
+    expect(versionNote(machine(), '0.5.7')).toEqual({ text: null, flag: { kind: 'unknown', label: 'Unknown version' } })
+    expect(versionNote(machine({ hasPray: false }), '0.5.7')).toBeNull()
   })
 })

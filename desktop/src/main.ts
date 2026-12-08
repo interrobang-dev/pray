@@ -1,7 +1,7 @@
 import { app, BrowserWindow, Menu, Notification, Tray, dialog, nativeImage, nativeTheme, shell, type NativeImage } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import { execSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -112,6 +112,8 @@ let settings: { sourceDir: string | null } = { sourceDir: null }
  * 알림을 띄우기 직전·메뉴를 만들 때 매번 읽는다 (작은 파일)
  */
 let notificationsPath = ''
+/** 받아 둔 업데이트를 서버에 알리는 파일 `<설정 폴더>/app-update.json` `{ version }` (server/src/appVersion.ts 가 읽는다) */
+let appUpdatePath = ''
 /** 알린(알림을 꺼 둬서 건너뛴 것 포함) 알림(Reminders)의 회차. 폴링이 실패해도 그대로 둔다. 켠 뒤 첫 폴링은 확인 전인 것을 모두 한 번 알린다 */
 let rungReminders: RungMap = new Map()
 /** 띄운 알림(Reminders) 토스트: 알림 ID → 토스트와 그때 firedAt. 확인·미루기·삭제되거나 다음 회차에 바꿔 띄울 때 닫는다 */
@@ -202,10 +204,13 @@ function createChildren(): { host: Child; server: Child } {
   const launch = childLaunch()
   const claude = findExe('claude')
   // PRAY_TRAY_STARTED_AT: 서버가 "트레이 시작 뒤 desktop/dist 가 바뀌었다(다시 켜야 반영)" 를 판정한다 (server/src/sourceStatus.ts)
+  // PRAY_APP_VERSION·PRAY_APP_REPO: 서버가 이 PC 의 Pray 버전을 다른 PC 의 PC 메뉴에 알린다 (server/src/appVersion.ts). 메뉴 "Pray <버전> · repo" 와 같은 값
   const env = {
     ...childEnv(),
     ...launch.env,
     PRAY_TRAY_STARTED_AT: String(TRAY_STARTED_AT),
+    PRAY_APP_VERSION: app.getVersion(),
+    PRAY_APP_REPO: app.isPackaged ? '0' : '1',
   }
   const host = new Child(
     { name: 'host', ...launch.host, args: [`--log=${join(logDir, 'host.log')}`, `--claude=${claude}`] },
@@ -924,11 +929,22 @@ const UPDATE_CHECK_MS = 10 * 60_000
 /** 설치판만: GitHub Releases 에서 새 버전을 확인해 뒤에서 받는다. 받으면 알림과 메뉴 줄. 실패는 로그만 (오프라인·GitHub 장애) */
 function setupUpdater(): void {
   if (!app.isPackaged) return
+  // 앞 실행이 남긴 파일은 지운다 (적용한 업데이트·받은 뒤 지워진 설치 파일). 서버도 지금 버전보다 높을 때만 믿는다
+  try {
+    rmSync(appUpdatePath, { force: true })
+  } catch (error) {
+    console.warn(`${appUpdatePath} 를 못 지웠다: ${String(error)}`)
+  }
   autoUpdater.autoDownload = true
   autoUpdater.autoInstallOnAppQuit = true
   autoUpdater.on('update-downloaded', (info) => {
     if (downloadedUpdate === info.version) return
     downloadedUpdate = info.version
+    try {
+      writeFileSync(appUpdatePath, JSON.stringify({ version: info.version }))
+    } catch (error) {
+      console.warn(`${appUpdatePath} 를 못 썼다: ${String(error)}`)
+    }
     refreshTray()
     if (window && !window.isDestroyed()) void window.webContents.executeJavaScript(updateBandScript(info.version)).catch(() => undefined)
     if (Notification.isSupported() && isNoticeAllowed(notificationSettings())) showNotification(updateReadyToast(info.version))
@@ -1047,6 +1063,7 @@ if (!app.requestSingleInstanceLock()) {
     if (dataDir.warning) console.warn(dataDir.warning)
     logDir = join(dataDir.dir, 'logs')
     notificationsPath = join(dataDir.dir, 'notifications.json')
+    appUpdatePath = join(dataDir.dir, 'app-update.json')
     migrateLegacyNotifying(loadSettings())
     try {
       children = createChildren()

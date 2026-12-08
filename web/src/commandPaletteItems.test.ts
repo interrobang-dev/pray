@@ -213,7 +213,7 @@ describe('commandItems', () => {
 })
 
 describe('Switch to commands', () => {
-  const home = { name: 'home', hostName: 'home.tail.ts.net', url: 'http://home.tail.ts.net:4710', isSelf: false, isOnline: true, hasPray: true, httpsUrl: null }
+  const home = { name: 'home', hostName: 'home.tail.ts.net', url: 'http://home.tail.ts.net:4710', isSelf: false, isOnline: true, hasPray: true, httpsUrl: null, appVersion: null }
 
   it('adds Switch to <name> at the end of Commands', () => {
     const commands = searchGroups(input({ machines: [home] }), '').find((group) => group.key === 'commands')

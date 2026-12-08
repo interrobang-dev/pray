@@ -1,3 +1,5 @@
+import { compareVersions, parseAppVersion, type AppVersion } from '@pray/host/appVersion'
+
 /** 상태 표시줄 PC 칩·PC 목록 메뉴·커맨드 팔레트 "Switch to" 명령의 순수 함수: Tailscale 로 이어진 PC 중 어디로 옮겨 갈 수 있나 (MachineSwitcher.tsx) */
 
 /** GET /api/machines 의 PC 한 대. name = Tailscale 기기 이름("office"), url = 그 PC 의 Pray 주소(없으면 null) */
@@ -10,6 +12,8 @@ export interface Machine {
   hasPray: boolean
   /** 그 PC 의 https 주소 `https://<MagicDNS 이름>` (Tailscale serve 가 켜져 있을 때). 옛 서버·https 없음은 null */
   httpsUrl: string | null
+  /** 그 PC 의 Pray 버전·받아 둔 업데이트. 모름(옛 Pray·트레이 없이 뜬 서버·Pray 없음·옛 서버 응답)은 null */
+  appVersion: AppVersion | null
 }
 
 export type TailscaleState = 'ready' | 'not-installed' | 'stopped' | 'error'
@@ -31,13 +35,44 @@ const TAILSCALE_STATES: readonly string[] = ['ready', 'not-installed', 'stopped'
 
 function parseMachine(value: unknown): Machine | null {
   if (typeof value !== 'object' || value === null) return null
-  const { name, hostName, url, isSelf, isOnline, hasPray, httpsUrl } = value as Record<string, unknown>
+  const { name, hostName, url, isSelf, isOnline, hasPray, httpsUrl, appVersion } = value as Record<string, unknown>
   if (typeof name !== 'string' || name === '' || typeof hostName !== 'string') return null
   if (url !== null && typeof url !== 'string') return null
   if (typeof isSelf !== 'boolean' || typeof isOnline !== 'boolean' || typeof hasPray !== 'boolean') return null
   // 옛 서버는 httpsUrl 칸이 없다. https: 가 아니면 버린다
   const https = typeof httpsUrl === 'string' && httpsUrl.startsWith('https://') ? httpsUrl : null
-  return { name, hostName, url: url === '' ? null : url, isSelf, isOnline, hasPray, httpsUrl: https }
+  // 옛 서버는 appVersion 칸이 없다. 꼴이 틀려도 그 PC 를 빼지 않고 버전만 모름으로
+  return { name, hostName, url: url === '' ? null : url, isSelf, isOnline, hasPray, httpsUrl: https, appVersion: hasPray ? parseAppVersion(appVersion) : null }
+}
+
+/**
+ * PC 메뉴 줄의 버전 표시. text = 회색 버전 글 "0.5.7"·"0.5.7 · repo" (모르면 null),
+ * flag = 눈에 띄게 보일 것 하나: 받아 둔 업데이트 → 목록에서 가장 높은 버전보다 낮음 → Pray 는 있는데 버전 모름 순. 없으면 null
+ */
+export interface VersionNote {
+  text: string | null
+  flag: { kind: 'update' | 'older' | 'unknown'; label: string } | null
+}
+
+/** Pray 가 있는 PC 들 중 가장 높은 지금 버전 (받아 둔 업데이트는 넣지 않는다). 아는 버전이 없으면 null */
+export function highestVersion(machines: readonly Machine[]): string | null {
+  let highest: string | null = null
+  for (const machine of machines) {
+    const version = machine.hasPray ? machine.appVersion?.version : undefined
+    if (version && (highest === null || compareVersions(version, highest) > 0)) highest = version
+  }
+  return highest
+}
+
+/** 그 PC 의 버전 표시 (Pray 가 없으면 null — 줄에 아무것도 안 붙인다). highest = highestVersion(목록) */
+export function versionNote(machine: Machine, highest: string | null): VersionNote | null {
+  if (!machine.hasPray) return null
+  const info = machine.appVersion
+  if (!info) return { text: null, flag: { kind: 'unknown', label: 'Unknown version' } }
+  const text = info.isRepo ? `${info.version} · repo` : info.version
+  if (info.updateVersion) return { text, flag: { kind: 'update', label: `Update ready ${info.updateVersion}` } }
+  if (highest !== null && compareVersions(info.version, highest) < 0) return { text, flag: { kind: 'older', label: 'Older version' } }
+  return { text, flag: null }
 }
 
 /**

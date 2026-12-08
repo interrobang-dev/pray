@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { isIP } from 'node:net'
 import { join } from 'node:path'
+import { parseAppVersion, type AppVersion } from '@pray/host/appVersion'
 
 /**
  * Tailscale 로 이어진 PC 목록 (`GET /api/machines`)과 이 PC 자신의 Tailscale 이름 (Host 검사에 더한다).
@@ -43,6 +44,11 @@ export interface Machine {
    * 이 PC 는 serveHttpsUrl, 다른 PC 는 그 PC 의 `/api/auth/me` 가 준 값을 그 기기의 MagicDNS 이름과 맞을 때만 싣는다 (probePray)
    */
   httpsUrl: string | null
+  /**
+   * 그 PC 의 Pray 버전·받아 둔 업데이트. 모르면 null — Pray 가 없음(hasPray false), 그 PC 가 이 칸을 모르는 옛 Pray, 트레이 없이 뜬 서버.
+   * 이 PC 는 readAppVersion, 다른 PC 는 그 PC 의 `/api/auth/me` 가 준 값을 parseAppVersion 으로 검사해 싣는다 (probePray)
+   */
+  appVersion: AppVersion | null
 }
 
 export interface MachinesPayload {
@@ -132,14 +138,21 @@ export function machineUrl(node: TailnetNode, isMagicDnsEnabled: boolean, port: 
 
 /**
  * 화면에 줄 PC 목록 (순수). 이 PC 가 맨 앞(Pray 있음·온라인), 나머지는 name 순. ready 가 아니면 빈 목록.
- * prays = Pray 가 답한 IPv4 → 그 PC 가 알려 준 https 주소(없으면 null), selfHttpsUrl = 이 PC 의 https 주소
+ * prays = Pray 가 답한 IPv4 → 그 PC 가 알려 준 것(probePray), selfHttpsUrl·selfAppVersion = 이 PC 의 https 주소·버전
  */
-export function buildMachines(status: TailscaleStatus, prays: ReadonlyMap<string, string | null>, port: number, selfHttpsUrl: string | null = null): MachinesPayload {
+export function buildMachines(
+  status: TailscaleStatus,
+  prays: ReadonlyMap<string, PrayInfo>,
+  port: number,
+  selfHttpsUrl: string | null = null,
+  selfAppVersion: AppVersion | null = null,
+): MachinesPayload {
   if (status.state !== 'ready') return { tailscale: status.state, machines: [] }
   const peers = [...status.peers]
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((node) => {
       const hasPray = node.isOnline && node.ipv4 !== null && prays.has(node.ipv4)
+      const info = hasPray ? prays.get(node.ipv4!)! : null
       return {
         name: node.name,
         hostName: node.hostName,
@@ -147,11 +160,12 @@ export function buildMachines(status: TailscaleStatus, prays: ReadonlyMap<string
         isSelf: false,
         isOnline: node.isOnline,
         hasPray,
-        httpsUrl: hasPray ? peerHttpsUrl(node, prays.get(node.ipv4!) ?? null) : null,
+        httpsUrl: info ? peerHttpsUrl(node, info.httpsUrl) : null,
+        appVersion: info?.appVersion ?? null,
       }
     })
   const self = status.self
-    ? [{ name: status.self.name, hostName: status.self.hostName, url: machineUrl(status.self, status.isMagicDnsEnabled, port), isSelf: true, isOnline: true, hasPray: true, httpsUrl: selfHttpsUrl }]
+    ? [{ name: status.self.name, hostName: status.self.hostName, url: machineUrl(status.self, status.isMagicDnsEnabled, port), isSelf: true, isOnline: true, hasPray: true, httpsUrl: selfHttpsUrl, appVersion: selfAppVersion }]
     : []
   return { tailscale: 'ready', machines: [...self, ...peers] }
 }
@@ -248,17 +262,23 @@ export function isProbeTarget(node: TailnetNode): boolean {
   return node.isOnline && node.ipv4 !== null && !NO_PRAY_OS.has(node.os.toLowerCase())
 }
 
-/** probePray 결과: Pray 가 있으면 그 PC 가 알려 준 https 주소(문자열이 아니면 null — 옛 Pray 는 이 칸이 없다), 없으면 null */
-export type PrayProbe = { httpsUrl: string | null } | null
+/** 다른 PC 의 Pray 가 알려 준 것: https 주소(문자열이 아니면 null)·버전(꼴이 틀리면 null). 옛 Pray 는 이 칸들이 없어 null */
+export interface PrayInfo {
+  httpsUrl: string | null
+  appVersion: AppVersion | null
+}
+
+/** probePray 결과: Pray 가 있으면 PrayInfo, 없으면 null */
+export type PrayProbe = PrayInfo | null
 
 /** 그 IP 의 4710 에 Pray 가 있는지: `/api/auth/me` 응답 JSON 의 `app` 이 'pray'. 시간 초과·연결 실패·다른 응답은 null */
 export async function probePray(ipv4: string, port: number, fetchImpl: typeof fetch = fetch): Promise<PrayProbe> {
   try {
     const response = await fetchImpl(`http://${ipv4}:${port}/api/auth/me`, { signal: AbortSignal.timeout(PRAY_PROBE_TIMEOUT_MS) })
     if (!response.ok) return null
-    const body = (await response.json()) as { app?: unknown; httpsUrl?: unknown } | null
+    const body = (await response.json()) as { app?: unknown; httpsUrl?: unknown; appVersion?: unknown } | null
     if (body?.app !== 'pray') return null
-    return { httpsUrl: typeof body.httpsUrl === 'string' ? body.httpsUrl : null }
+    return { httpsUrl: typeof body.httpsUrl === 'string' ? body.httpsUrl : null, appVersion: parseAppVersion(body.appVersion) }
   } catch {
     return null
   }
@@ -316,6 +336,8 @@ export interface TailscaleDeps {
   readServe?: () => Promise<unknown>
   probe?: (ipv4: string, port: number) => Promise<PrayProbe>
   now?: () => number
+  /** 이 PC 의 버전 (기본 없음 → null. index.ts 가 readAppVersion 을 넘긴다) */
+  appVersion?: () => AppVersion | null
 }
 
 /**
@@ -354,8 +376,8 @@ export class Tailscale {
         const status = await this.status()
         const targets = status.state === 'ready' ? status.peers.filter(isProbeTarget) : []
         const found = await Promise.all(targets.map(async (node) => [node.ipv4!, await probe(node.ipv4!, port)] as const))
-        const prays = new Map(found.flatMap(([ip, result]) => (result ? [[ip, result.httpsUrl] as const] : [])))
-        return buildMachines(status, prays, port, await this.httpsUrl())
+        const prays = new Map(found.flatMap(([ip, result]) => (result ? [[ip, result] as const] : [])))
+        return buildMachines(status, prays, port, await this.httpsUrl(), deps.appVersion?.() ?? null)
       },
       TAILSCALE_CACHE_MS,
       now,

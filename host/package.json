@@ -13,7 +13,8 @@
     "./reminder": "./src/reminder.ts",
     "./scheduledMessage": "./src/scheduledMessage.ts",
     "./notificationSettings": "./src/notificationSettings.ts",
-    "./sessionNotice": "./src/sessionNotice.ts"
+    "./sessionNotice": "./src/sessionNotice.ts",
+    "./appVersion": "./src/appVersion.ts"
   },
   "scripts": {
     "dev": "tsx src/index.ts",

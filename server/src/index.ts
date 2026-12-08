@@ -156,6 +156,7 @@ import {
   type RequestSource,
 } from './serveListener.js'
 import { isOwnPeerAddress, selfHostNames, Tailscale } from './tailscale.js'
+import { readAppVersion } from './appVersion.js'
 import { makeSendCode } from './mail.js'
 import { applyApprovalAnswered, applyApprovalDenied, applyHook, applyInterrupted, applyQuestionDenied, type HookPayload, type HookState } from './hookState.js'
 import { judgeSendNow, SEND_NOW_KEYS, type SendNowJudgement } from './sendNow.js'
@@ -373,7 +374,7 @@ let isServeListening = false
  * Tailscale 상태·PC 목록·이 PC 의 https 주소 (30초 캐시, `GET /api/machines`·`GET /api/auth/me`).
  * https 주소는 serve 리스너가 떠 있고 메일 로그인이 있을 때만 — serve 리스너는 메일 로그인 쿠키로만 들어와서, 없으면 https 로 옮겨 가도 들어갈 수 없다
  */
-const tailscale = new Tailscale(PORT, {}, config.tailscaleServe ? { port: config.tailscaleServe.port, isAvailable: () => isServeListening && sendCode !== null } : null)
+const tailscale = new Tailscale(PORT, { appVersion: () => readAppVersion() }, config.tailscaleServe ? { port: config.tailscaleServe.port, isAvailable: () => isServeListening && sendCode !== null } : null)
 /**
  * 이 PC 자신의 Tailscale 이름 (MagicDNS 전체 이름과 첫 칸, 소문자). Tailscale 기기 이름이 Windows 이름과 달라 Host 검사에 따로 더한다.
  * 서버 시작 때와 60초마다 다시 읽고, 못 읽거나 이름이 없으면 지난 값을 그대로 둔다
@@ -505,7 +506,9 @@ app.get('/api/auth/me', async (req, res) => {
   // httpsUrl: 이 PC 의 https 주소 — 인증된 요청에만 (다른 PC 의 probe 는 같은 Tailscale 계정 기기라 인증된다). 아니면 null.
   // 기다리지 않고 캐시 값 (probe 는 1.5초만 기다린다. 처음·30초 지난 뒤는 뒤에서 읽어 다음 probe 부터)
   const httpsUrl = isAuthenticated ? tailscale.httpsUrlNow() : null
-  res.json({ isAuthenticated, isLocal, email, canLogin: sendCode !== null, app: 'pray', httpsUrl })
+  // appVersion: 이 PC 의 Pray 버전·받아 둔 업데이트 (다른 PC 의 PC 메뉴가 probe 로 받는다, appVersion.ts). httpsUrl 처럼 인증된 요청에만, 모르면 null
+  const appVersion = isAuthenticated ? readAppVersion() : null
+  res.json({ isAuthenticated, isLocal, email, canLogin: sendCode !== null, app: 'pray', httpsUrl, appVersion })
 })
 
 app.post('/api/auth/request', async (req, res) => {

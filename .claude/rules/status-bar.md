@@ -36,5 +36,7 @@ paths:
 ## 확인하지 못한 것
 
 - Claude update 창·반영 안 된 코드 표시는 가짜 응답을 끼운 Vite dev(실제 서버 4710 은 GET 프록시, `/api/events` 의 세션 다섯에 `claudeUpdate` 를 넣고 `/api/source-status`·`GET /`·쓰기는 가짜) headless 데스크톱 다크·갤럭시 S26 360 다크로만 봤다: 줄·막는 이유·[Restart 3] 이 POST 를 차례로 보내 Restarting…·409 줄·다시 [Restart 1], Build web·Reload·Tray: restart·↻ 주의색, 폰에서 숨김. 실제 세션 재시작·실제 서버의 `/api/source-status`(새 서버 코드라 서버 ↻ 전에는 없다)·호스트 `startedAt`(호스트 ↻ 뒤부터)·트레이 env(트레이 빌드·다시 켜기 뒤부터)·라이트 테마·Reload 를 실제로 누르기는 보지 못했다. 서버 쪽 파일 훑기는 이 저장소에서 약 40ms
+
+- PC 메뉴 버전 표시·칩 업데이트 점은 단위 테스트와 시험 서버(가짜 다른 PC probe, scratchpad `vite build` 결과) headless 데스크톱 다크·라이트·폰 390 다크로 봤다 (Update ready·Older version·Unknown version·repo). 실제 두 PC 가 새 버전으로 서로 알려 주는 것, 트레이 창 안 모양, hover 툴팁은 보지 못했다
 - 상태 표시줄 PC 칩·메뉴·Shift+F 단축키는 Vite dev + 실제 서버 `/api/machines` headless 데스크톱·폰 390 다크로 봤다 (Shift+F 로 옮겨 가기까지. 덮개는 같은 마크업을 넣어 모양만, 15초 시간 초과·bfcache 는 못 봤다). 트레이 창에서 옮겨 가기·라이트 테마·hover 모양·실제 키보드로 누른 Shift+F 는 보지 못했다 https 로 옮겨 가기는 단위 테스트(`switchUrlOf`)와 시험 서버(가짜 serve·probe) 빌드 화면의 메뉴 title 까지만 봤다 — 실제 https 로 옮겨 가 메일 로그인·덮개·인증서를 처음 받을 때 15초를 넘는지·트레이 창·앱 WebView 에서 http 로 가는지는 보지 못했다 (두 PC 를 새 버전으로 올려야 해서)
 - 끊김 띠는 가짜 서버(web/dist + 시간표대로 호스트 끊김·세션 되살리기·SSE 닫고 503)와 headless(데스크톱·폰 390, 다크)로만 봤다: 단계 글자·↻ 회전·Reconnected·503 뒤 다시 붙기. 실제 서버·호스트 재시작, 라이트 테마, 90초 시간 초과 화면은 보지 못했다 (실제 재시작은 세션을 끊는다. 시간 초과는 단위 테스트)

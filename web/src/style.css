@@ -8116,6 +8116,14 @@ li.group.drop-after::after {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* 이 PC 에 받아 둔 업데이트가 있을 때 칩 이름 옆 작은 점 (MachineSwitcher.tsx) */
+.machine-chip-update {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
 /* PC 목록 메뉴: 상태 표시줄 바로 위, 칩 왼쪽 끝에 맞춘다 (left 는 인라인). 모양은 .menu-list 와 같다.
    Shells 창과 같은 이유로 fixed (상태 표시줄이 overflow: hidden) */
 .machine-menu {
@@ -8123,7 +8131,8 @@ li.group.drop-after::after {
   bottom: 26px;
   z-index: 8;
   box-sizing: border-box;
-  width: 280px;
+  /* 버전 표시(이름 옆 버전·Update ready 0.5.8)와 단축키가 한 줄에 들어가게 */
+  width: 320px;
   max-height: min(60vh, 420px);
   overflow-y: auto;
   padding: 6px;
@@ -8201,6 +8210,23 @@ button.machine-row:hover:not(:disabled) {
 .machine-row-reason {
   flex-shrink: 0;
   font-size: calc(11px * var(--font-scale));
+}
+/* 그 PC 의 Pray 버전 "0.5.7 · repo" (이름 옆 회색, machines.ts versionNote) */
+.machine-row-app-version {
+  margin-left: 6px;
+  font-weight: 400;
+  font-size: calc(11px * var(--font-scale));
+  color: var(--muted);
+}
+/* 그 PC 의 버전 표시 (machines.ts versionNote): 받아 둔 업데이트·낮은 버전·버전 모름일 때만 오른쪽에 작은 글자 */
+.machine-row-version {
+  flex-shrink: 0;
+  font-size: calc(11px * var(--font-scale));
+  color: var(--caution-text);
+}
+.machine-row-version.update {
+  color: var(--accent-text);
+  font-weight: 600;
 }
 /* 그 PC 로 바로 가는 단축키 "Shift+F1" (machines.ts shortcutLabel). 회색 작은 글자 */
 .machine-row-key {
