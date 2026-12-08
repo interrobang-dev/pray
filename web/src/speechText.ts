@@ -115,3 +115,23 @@ export function pickSpeechVoice<T extends SpeechVoiceInfo>(voices: readonly T[],
   const korean = onDeviceKoreanVoices(voices)
   return (chosen ? korean.find((voice) => voice.name === chosen) : undefined) ?? korean.find((voice) => voice.default) ?? korean[0] ?? null
 }
+
+/**
+ * Web Speech 의 utterance 오류 코드 → 화면 이유 (영어). not-allowed = 사용자 동작 없이 읽기를 막음(Chrome 자동 재생 규칙),
+ * 그 밖의 알려진 코드는 짧은 말로, 모르는 코드는 그대로 괄호에
+ */
+export function speechErrorText(error: string): string {
+  switch (error) {
+    case 'not-allowed':
+      return 'Audio is blocked by the browser'
+    case 'audio-busy':
+    case 'audio-hardware':
+      return 'The speaker is busy or missing'
+    case 'synthesis-unavailable':
+    case 'synthesis-failed':
+    case 'voice-unavailable':
+      return 'The device voice failed'
+    default:
+      return `Couldn't read aloud (${error})`
+  }
+}

@@ -1,6 +1,6 @@
 import { speakPc } from './pcSpeech'
 import { speechRateValue, speechSettings } from './speechSettings'
-import { onDeviceKoreanVoices, pickSpeechVoice, speechChunks } from './speechText'
+import { onDeviceKoreanVoices, pickSpeechVoice, speechChunks, speechErrorText } from './speechText'
 
 /**
  * 비서 답 읽기(TTS). 엔진 둘 (설정 창 Voice 탭): PC 목소리(pcSpeech.ts, 이 PC 서버가 만든 소리 → .claude/rules/voice-pc.md) 또는
@@ -19,8 +19,8 @@ export function speechKind(): SpeechKind | null {
   return null
 }
 
-/** 읽기 결과. ok false 면 reason = 화면에 보일 이유 (영어) */
-export type SpeechResult = { ok: true } | { ok: false; reason: string }
+/** 읽기 결과. ok false 면 reason = 화면에 보일 이유 (영어). pcReason = PC 목소리가 먼저 실패해 기기 음성으로 넘어왔으면 그 이유 */
+export type SpeechResult = { ok: true } | { ok: false; reason: string; pcReason?: string }
 
 export interface SpeechJob {
   /** 멈춘다 (onEnd 는 부르지 않는다) */
@@ -74,7 +74,7 @@ function speakBrowser(text: string, onEnd: (result: SpeechResult) => void): Spee
         // stop() 의 cancel 은 interrupted·canceled 로 온다 (그때는 이미 isDone)
         if (event.error === 'interrupted' || event.error === 'canceled') return
         synth.cancel()
-        finish({ ok: false, reason: `Couldn't read aloud (${event.error})` })
+        finish({ ok: false, reason: speechErrorText(event.error) })
       }
       synth.speak(utterance)
     })
@@ -155,10 +155,19 @@ function speakDevice(text: string, onEnd: (result: SpeechResult) => void): Speec
 export function speak(text: string, onEnd: (result: SpeechResult) => void, onNote?: (note: string) => void): SpeechJob {
   const settings = speechSettings()
   if (settings.engine !== 'pc') return speakDevice(text, onEnd)
+  let pcReason: string | null = null
   return speakPc(
     text,
-    { voice: settings.pcVoice, speed: settings.pcSpeed, fallback: speakDevice, onFallback: (reason) => onNote?.(`Read with device voice · ${reason}`) },
-    onEnd,
+    {
+      voice: settings.pcVoice,
+      speed: settings.pcSpeed,
+      fallback: speakDevice,
+      onFallback: (reason) => {
+        pcReason = reason
+        onNote?.(`Read with device voice · ${reason}`)
+      },
+    },
+    (result) => onEnd(!result.ok && pcReason ? { ...result, pcReason } : result),
   )
 }
 

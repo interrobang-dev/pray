@@ -1,5 +1,22 @@
 import { describe, expect, it } from 'vitest'
-import { assistantStateOf, lastReplyOf, LIVE_OFF, liveReducer, liveTargetOf, SENT_WAIT_MS, serverClockOffset, WAKE_TIMEOUT_MS, type LiveEvent, type LivePhase } from './assistantLive'
+import {
+  assistantStateOf,
+  lastReplyOf,
+  LIVE_OFF,
+  liveReducer,
+  liveTargetOf,
+  notReadText,
+  REPLY_RETRY_LIMIT_MS,
+  REPLY_RETRY_MS,
+  replyStepOf,
+  SENT_WAIT_MS,
+  serverClockOffset,
+  silentReasonText,
+  turnReplyOf,
+  WAKE_TIMEOUT_MS,
+  type LiveEvent,
+  type LivePhase,
+} from './assistantLive'
 import type { ChatMessage, Session } from './types'
 
 function run(phase: LivePhase, ...events: LiveEvent[]): LivePhase {
@@ -176,5 +193,71 @@ describe('serverClockOffset', () => {
     const fetchedLocal = Date.parse('2026-12-03T15:08:19.600Z') + skew
     const offset = serverClockOffset('Thu, 03 Dec 2026 15:08:19 GMT', fetchedLocal - 40, fetchedLocal + 40)
     expect(lastReplyOf(messages, sentAtLocal + offset - 2000)).toBe('네, 다시 테스트 답변입니다.')
+  })
+})
+
+describe('turnReplyOf·replyStepOf (Stop 훅이 답 줄보다 먼저 온다)', () => {
+  let id = 0
+  const at = (seconds: number) => `2026-12-08T00:00:${String(seconds).padStart(2, '0')}.000Z`
+  const msg = (role: ChatMessage['role'], text: string, seconds: number, extra: Partial<ChatMessage> = {}): ChatMessage => ({
+    id: String(++id),
+    role,
+    text,
+    timestamp: at(seconds),
+    toolUses: [],
+    ...extra,
+  })
+  const tool = { id: 't', name: 'mcp__pray__assistant_overview', input: {}, result: null }
+  const since = Date.parse(at(10))
+  const before = [msg('user', '앞 말', 1), msg('assistant', '앞 차례 답', 2)]
+
+  it('Stop 직후: 보낸 말만 있고 답이 아직 없으면 pending (앞 차례 답을 읽지 않는다)', () => {
+    expect(turnReplyOf([...before, msg('user', '새 말', 11)], since)).toEqual({ kind: 'pending' })
+  })
+  it('보낸 말도 아직 안 적혔으면(맨 끝이 앞 차례) pending', () => {
+    expect(turnReplyOf(before, since)).toEqual({ kind: 'pending' })
+  })
+  it('맨 끝 claude 메시지가 도구 호출로 끝나면 pending — 그 앞 중간 설명 글을 답으로 읽지 않는다', () => {
+    const messages = [...before, msg('user', '새 말', 11), msg('assistant', '확인해 볼게요', 12, { toolUses: [{ ...tool, result: '{}' }] })]
+    expect(turnReplyOf(messages, since)).toEqual({ kind: 'pending' })
+    expect(turnReplyOf([...messages, msg('assistant', '세 팀이 일하고 있어요.', 13)], since)).toEqual({ kind: 'reply', text: '세 팀이 일하고 있어요.' })
+  })
+  it('중지 줄로 끝난 차례는 none, 알림 system 글·대기 중 말은 건너뛴다', () => {
+    expect(turnReplyOf([...before, msg('user', '새 말', 11), msg('system', '[Request interrupted by user]', 12, { isInterrupt: true })], since)).toEqual({ kind: 'none' })
+    const messages = [...before, msg('user', '새 말', 11), msg('assistant', '답', 12), msg('system', '<task-notification>', 13), msg('user', '대기', 14, { isQueued: true })]
+    expect(turnReplyOf(messages, since)).toEqual({ kind: 'reply', text: '답' })
+  })
+  it('보낸 시각을 모르면(sinceMs null) 마지막 사람 말 뒤만 본다', () => {
+    expect(turnReplyOf(before)).toEqual({ kind: 'reply', text: '앞 차례 답' })
+    expect(turnReplyOf([...before, msg('user', '새 말', 11)])).toEqual({ kind: 'pending' })
+  })
+
+  it('pending·요청 실패면 REPLY_RETRY_LIMIT_MS 안에서는 다시 읽고, 답이 오면 읽는다', () => {
+    const pending = [...before, msg('user', '새 말', 11)]
+    expect(replyStepOf(pending, since, 0)).toEqual({ type: 'wait' })
+    expect(replyStepOf(null, since, REPLY_RETRY_LIMIT_MS - REPLY_RETRY_MS)).toEqual({ type: 'wait' })
+    expect(replyStepOf([...pending, msg('assistant', '네.', 12)], since, 260)).toEqual({ type: 'read', text: '네.' })
+  })
+  it('끝까지 없으면 포기 — 답 없음과 받기 실패를 가른다', () => {
+    const pending = [...before, msg('user', '새 말', 11)]
+    expect(replyStepOf(pending, since, REPLY_RETRY_LIMIT_MS)).toEqual({ type: 'give-up', reason: 'no-reply' })
+    expect(replyStepOf(null, since, REPLY_RETRY_LIMIT_MS)).toEqual({ type: 'give-up', reason: 'fetch-failed' })
+  })
+  it('끝까지 도구 호출로 끝나면 예전 규칙(lastReplyOf)으로 이번 차례 글을 읽는다', () => {
+    const messages = [...before, msg('user', '새 말', 11), msg('assistant', '확인해 볼게요', 12, { toolUses: [tool] })]
+    expect(replyStepOf(messages, since, 0)).toEqual({ type: 'wait' })
+    expect(replyStepOf(messages, since, REPLY_RETRY_LIMIT_MS)).toEqual({ type: 'read', text: '확인해 볼게요' })
+  })
+  it('중지로 끝난 차례는 기다리지 않고 알리지도 않는다', () => {
+    const messages = [...before, msg('user', '새 말', 11), msg('system', '[Request interrupted by user]', 12, { isInterrupt: true })]
+    expect(replyStepOf(messages, since, 0)).toEqual({ type: 'give-up', reason: 'stopped' })
+    expect(silentReasonText('stopped')).toBeNull()
+  })
+  it('소리로 못 낸 이유 글', () => {
+    expect(silentReasonText('no-reply')).toBe("Not read aloud · Couldn't find the reply")
+    expect(silentReasonText('fetch-failed')).toBe("Not read aloud · Couldn't load the reply")
+    expect(silentReasonText('empty')).toBe('Not read aloud · Nothing to read in the reply')
+    expect(notReadText('No on-device Korean voice', null)).toBe('Not read aloud · No on-device Korean voice')
+    expect(notReadText('No on-device Korean voice', "PC voice isn't downloaded")).toBe("Not read aloud · PC voice isn't downloaded · No on-device Korean voice")
   })
 })

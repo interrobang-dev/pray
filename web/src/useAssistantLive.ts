@@ -1,7 +1,20 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { withCaption, type CaptionLine } from './callStage'
 import { parseLiveShow, parseShowEnd, showEndText, type LiveShow } from './liveShow'
-import { assistantStateOf, lastReplyOf, LIVE_OFF, liveReducer, liveTargetOf, serverClockOffset, WAKE_TIMEOUT_MS, type AssistantState } from './assistantLive'
+import {
+  assistantStateOf,
+  LIVE_OFF,
+  liveReducer,
+  liveTargetOf,
+  notReadText,
+  REPLY_RETRY_MS,
+  replyStepOf,
+  serverClockOffset,
+  silentReasonText,
+  WAKE_TIMEOUT_MS,
+  type AssistantState,
+  type SilentReason,
+} from './assistantLive'
 import { primePcAudio } from './pcSpeech'
 import { submitInput } from './sessionInput'
 import { speak, type SpeechJob } from './speech'
@@ -16,10 +29,11 @@ import { liveKind, useLiveListen } from './voiceLiveInput'
  * 따라가기를 켜 두면 서버의 보내기 연출(show)을 받는다 (App 이 그 세션을 연다)
  */
 
-/** 통화 카드 알림 줄 (알림·오류. 꺼진 이유도). 6초 뒤 사라진다 */
+/** 통화 카드 알림 줄 (알림·오류. 꺼진 이유도). 6초 뒤 사라진다 — untilSpeech 면(답을 소리로 못 낸 이유·기기 음성으로 넘어감) 다음 말을 시작할 때까지 남는다 */
 export interface LiveDetail {
   kind: 'note' | 'error'
   text: string
+  untilSpeech?: boolean
 }
 
 const DETAIL_MS = 6000
@@ -60,7 +74,7 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
     if (detailTimer.current) clearTimeout(detailTimer.current)
     detailTimer.current = null
     setDetailState(next)
-    if (next && !isSticky) detailTimer.current = setTimeout(() => setDetailState(null), DETAIL_MS)
+    if (next && !isSticky && !next.untilSpeech) detailTimer.current = setTimeout(() => setDetailState(null), DETAIL_MS)
   }, [])
 
   useEffect(() => {
@@ -153,30 +167,63 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
   // 보낸 시각: 답을 고를 때 그 뒤 답만 (앞 차례 답을 다시 읽지 않게)
   const sentAtRef = useRef<number | null>(null)
 
-  // 차례 끝 → 마지막 답 받기
+  // 차례 끝 → 마지막 답 받기. 실제 claude 는 Stop 훅을 보낸 뒤 약 0.1초 뒤에 답 줄을 jsonl 에 쓰므로, 이번 차례 답이 아직 없으면(turnReplyOf pending)
+  // fetching("Getting the reply…") 그대로 REPLY_RETRY_MS 마다 REPLY_RETRY_LIMIT_MS 까지 다시 받는다 (replyStepOf). 단계를 떠나면(끄기·새 차례) 그만둔다
+  const silentNote = useCallback(
+    (reason: SilentReason) => {
+      const text = silentReasonText(reason)
+      if (text) setDetail({ kind: 'note', text, untilSpeech: true })
+    },
+    [setDetail],
+  )
   useEffect(() => {
     if (phase.kind !== 'fetching' || !assistantId) return
     let isCurrent = true
+    let timer: ReturnType<typeof setTimeout> | null = null
     const since = sentAtRef.current
-    const requestedAt = Date.now()
-    // 답 시각(jsonl)은 PC 시계라 보낸 시각도 서버 시계로 바꿔 비교한다 (폰 시계가 몇 초 빠르면 바로 온 답을 버렸다)
-    let offset = 0
-    fetch(`/api/sessions/${assistantId}/messages`, { cache: 'no-store' })
-      .then((response) => {
+    const startedAt = Date.now()
+    const attempt = async () => {
+      const requestedAt = Date.now()
+      let messages: ChatMessage[] | null = null
+      // 답 시각(jsonl)은 PC 시계라 보낸 시각도 서버 시계로 바꿔 비교한다 (폰 시계가 몇 초 빠르면 바로 온 답을 버렸다)
+      let offset = 0
+      try {
+        const response = await fetch(`/api/sessions/${assistantId}/messages`, { cache: 'no-store' })
         offset = serverClockOffset(response.headers.get('date'), requestedAt, Date.now())
-        return response.ok ? (response.json() as Promise<ChatMessage[]>) : []
-      })
-      .catch(() => [] as ChatMessage[])
-      .then((messages) => {
-        if (!isCurrent) return
-        const reply = lastReplyOf(Array.isArray(messages) ? messages : [], since === null ? null : since + offset - 2000)
-        const text = reply ? speakableText(reply) : ''
-        dispatch({ type: 'reply', text: text || null })
-      })
+        const body: unknown = response.ok ? await response.json() : null
+        messages = Array.isArray(body) ? (body as ChatMessage[]) : null
+      } catch {
+        messages = null
+      }
+      if (!isCurrent) return
+      const step = replyStepOf(messages, since === null ? null : since + offset - 2000, Date.now() - startedAt)
+      if (step.type === 'wait') {
+        timer = setTimeout(() => void attempt(), REPLY_RETRY_MS)
+        return
+      }
+      if (step.type === 'give-up') {
+        silentNote(step.reason)
+        dispatch({ type: 'reply', text: null })
+        return
+      }
+      const text = speakableText(step.text)
+      if (!text) silentNote('empty')
+      dispatch({ type: 'reply', text: text || null })
+    }
+    void attempt()
     return () => {
       isCurrent = false
+      if (timer) clearTimeout(timer)
     }
-  }, [phase.kind, assistantId])
+  }, [phase.kind, assistantId, silentNote])
+
+  // 답을 기다리는 동안 음소거하면 다시 읽기를 그만두고 (읽지 않고) 듣기 단계로 — 마이크는 음소거라 닫힌 채다
+  const isFetching = phase.kind === 'fetching'
+  const wasMutedRef = useRef(isMuted)
+  useEffect(() => {
+    if (isMuted && !wasMutedRef.current && isFetching) dispatch({ type: 'reply', text: null })
+    wasMutedRef.current = isMuted
+  }, [isMuted, isFetching])
 
   // 읽기: 읽는 동안 마이크는 닫혀 있다 (listening 이 아니라서). 단계를 떠나면 멈춘다
   const readingText = phase.kind === 'reading' ? phase.text : null
@@ -188,10 +235,10 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
       readingText,
       (result) => {
         speechRef.current = null
-        if (!result.ok) setDetail({ kind: 'note', text: `Not read aloud · ${result.reason}` })
+        if (!result.ok) setDetail({ kind: 'note', text: notReadText(result.reason, result.pcReason ?? null), untilSpeech: true })
         dispatch({ type: 'readEnd' })
       },
-      (note) => setDetail({ kind: 'note', text: note }),
+      (note) => setDetail({ kind: 'note', text: note, untilSpeech: true }),
     )
     speechRef.current = job
     return () => {
@@ -264,6 +311,13 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
     onNote: (text) => setDetail({ kind: 'note', text }),
     onFailure: (text) => turnOff(`Live turned off · ${text}`),
   })
+
+  // 다음 말을 시작하면 소리로 못 낸 이유·기기 음성 알림을 지운다 (계속 쌓이지 않게 — 알림 줄은 하나다)
+  const isHearing = listen.state === 'speaking'
+  useEffect(() => {
+    if (!isHearing) return
+    setDetailState((current) => (current?.untilSpeech ? null : current))
+  }, [isHearing])
 
   // 따라가는 화면: Live 가 켜져 있고 따라가기를 켠 동안만 연결을 열어 둔다 — 서버는 이 연결이 있을 때만 보내기 연출을 알리고 기다린다
   useEffect(() => {

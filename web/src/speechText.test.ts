@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { onDeviceKoreanVoices, pcSpeechChunks, pickSpeechVoice, speakableText, speechChunks } from './speechText'
+import { onDeviceKoreanVoices, pcSpeechChunks, pickSpeechVoice, speakableText, speechChunks, speechErrorText } from './speechText'
 
 describe('speakableText', () => {
   it('강조·제목·목록·인용 기호를 뗀다', () => {
@@ -104,5 +104,14 @@ describe('pickSpeechVoice', () => {
     expect(pickSpeechVoice(voices, 'Google 한국의')?.name).toBe('Heami')
     expect(pickSpeechVoice(voices, null)?.name).toBe('Heami')
     expect(pickSpeechVoice([voice('Google 한국의', 'ko-KR', false)], 'Google 한국의')).toBeNull()
+  })
+})
+
+describe('speechErrorText', () => {
+  it('Web Speech 오류 코드를 화면 이유로', () => {
+    expect(speechErrorText('not-allowed')).toBe('Audio is blocked by the browser')
+    expect(speechErrorText('audio-busy')).toBe('The speaker is busy or missing')
+    expect(speechErrorText('voice-unavailable')).toBe('The device voice failed')
+    expect(speechErrorText('weird')).toBe("Couldn't read aloud (weird)")
   })
 })

@@ -1801,16 +1801,26 @@ app.post('/api/voice/tts/download', (_req, res) => {
  */
 app.post('/api/voice/tts', async (req, res) => {
   const request = parseTtsRequest(req.body)
+  // 로그에는 글 길이만 남긴다 (답 글은 남기지 않는다)
+  const body = req.body as { text?: unknown } | undefined
+  const length = typeof body?.text === 'string' ? `${[...body.text].length}자` : '글 없음'
   if ('error' in request) {
+    console.log(`PC 목소리 거절 400 (${length}): ${request.error}`)
     res.status(400).json({ message: request.error })
     return
   }
-  if (refuseRelayLoop(req, res)) return
+  if (refuseRelayLoop(req, res)) {
+    console.log(`PC 목소리 거절 508 (${length}): 넘기기 고리`)
+    return
+  }
   if (voiceRemote) {
-    await sendRemoteReply(res, () => voiceRemote.synthesize(request, closeSignal(res)))
+    const result = await sendRemoteReply(res, () => voiceRemote.synthesize(request, closeSignal(res)))
+    if (!result) console.log(`PC 목소리 넘기기 ${res.headersSent ? `실패 ${res.statusCode}` : '건너뜀: 화면이 먼저 끊음'} (${length})`)
+    else if (result.status >= 400) console.log(`PC 목소리 넘기기 실패 ${result.status} (${length})`)
     return
   }
   if (!ttsModel.isReady()) {
+    console.log(`PC 목소리 거절 404 (${length}): 모델 없음`)
     res.status(404).json({ message: "PC voice isn't downloaded" })
     return
   }
@@ -1818,15 +1828,19 @@ app.post('/api/voice/tts', async (req, res) => {
   res.on('close', () => {
     isClosed = true
   })
+  const startedAt = Date.now()
   try {
-    const startedAt = Date.now()
     const wav = await tts.synthesize(request, () => isClosed)
-    if (wav === null) return
-    console.log(`PC 목소리 ${[...request.text].length}자 → ${((wav.length - 44) / 44100).toFixed(1)}초, ${Date.now() - startedAt}ms`)
+    if (wav === null) {
+      console.log(`PC 목소리 건너뜀 (${length}): 차례 전에 화면이 요청을 끊음`)
+      return
+    }
+    console.log(`PC 목소리 ${length} → ${((wav.length - 44) / 44100).toFixed(1)}초, ${Date.now() - startedAt}ms`)
     res.set('Cache-Control', 'no-store')
     res.type('audio/wav').send(wav)
   } catch (error) {
-    if (!(error instanceof TtsError)) console.error(`PC 목소리 실패: ${error}`)
+    if (error instanceof TtsError) console.log(`PC 목소리 실패 502 (${length}, ${Date.now() - startedAt}ms): ${error.message}`)
+    else console.error(`PC 목소리 실패 502 (${length}, ${Date.now() - startedAt}ms): ${error}`)
     res.status(502).json({ message: error instanceof TtsError ? error.message : "Couldn't make the PC voice" })
   }
 })

@@ -130,6 +130,83 @@ export function serverClockOffset(dateHeader: string | null, sentAt: number, rec
   return server + 500 - (sentAt + receivedAt) / 2
 }
 
+/** 차례 끝(Stop 훅) 뒤 답이 jsonl 에 아직 안 적혔을 때 다시 읽는 간격·최대 시간. 실제 claude 는 Stop 을 보낸 뒤 약 0.1초 뒤에 답 줄을 쓴다 */
+export const REPLY_RETRY_MS = 250
+export const REPLY_RETRY_LIMIT_MS = 3000
+
+/**
+ * 이번 차례 답의 상태 (순수):
+ * - reply: 이번 차례의 마지막 claude 글이 있다
+ * - pending: 이번 차례의 답이 아직 안 적혔다 — 사람 말이 맨 끝(보낸 말 뒤에 아무것도 없음), 보낸 말 자체가 아직 없음(맨 끝이 sinceMs 앞 줄),
+ *   또는 맨 끝 claude 메시지가 도구 호출로 끝남 (최종 답은 도구 결과 뒤에 오므로 그 앞의 중간 설명 글을 답으로 읽지 않는다)
+ * - none: 이번 차례가 중지(Esc)로 끝났다 — 기다려도 답이 오지 않는다
+ * 대기 중인 사람 말(isQueued)·그 밖의 system 글(알림 등)·글도 도구도 없는 claude 메시지는 건너뛴다.
+ * sinceMs 앞 메시지는 앞 차례 것이라 이번 차례 답으로 치지 않는다 (앞 차례 답을 다시 읽지 않게)
+ */
+export type TurnReply = { kind: 'reply'; text: string } | { kind: 'pending' } | { kind: 'none' }
+
+export function turnReplyOf(messages: readonly ChatMessage[], sinceMs: number | null = null): TurnReply {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]
+    if (message.role === 'user' && message.isQueued) continue
+    if (sinceMs !== null && !(Date.parse(message.timestamp) >= sinceMs)) return { kind: 'pending' }
+    if (message.role === 'user') return { kind: 'pending' }
+    if (message.role === 'system') {
+      if (message.isInterrupt) return { kind: 'none' }
+      continue
+    }
+    if (message.toolUses.length > 0) return { kind: 'pending' }
+    if (message.text.trim()) return { kind: 'reply', text: message.text }
+  }
+  return { kind: 'pending' }
+}
+
+/** 답 받기 한 번의 결과로 다음 할 일 (순수). failed = 그 요청이 실패(네트워크·ok 아님) */
+export type ReplyStep = { type: 'read'; text: string } | { type: 'wait' } | { type: 'give-up'; reason: SilentReason }
+
+/**
+ * pending·실패면 REPLY_RETRY_LIMIT_MS 까지 다시 읽는다(wait). 시간이 다 되면 예전 규칙(lastReplyOf — 마지막 사람 말 뒤 마지막 claude 글)으로
+ * 한 번 고르고 그것도 없으면 포기한다. elapsedMs = 첫 요청부터 지금까지
+ */
+export function replyStepOf(messages: readonly ChatMessage[] | null, sinceMs: number | null, elapsedMs: number): ReplyStep {
+  const turn = messages ? turnReplyOf(messages, sinceMs) : null
+  if (turn?.kind === 'reply') return { type: 'read', text: turn.text }
+  if (turn?.kind === 'none') return { type: 'give-up', reason: 'stopped' }
+  if (elapsedMs + REPLY_RETRY_MS <= REPLY_RETRY_LIMIT_MS) return { type: 'wait' }
+  const fallback = messages ? lastReplyOf(messages, sinceMs) : null
+  if (fallback) return { type: 'read', text: fallback }
+  return { type: 'give-up', reason: messages ? 'no-reply' : 'fetch-failed' }
+}
+
+/**
+ * Live 가 답을 소리로 내지 못한 이유 (카드 알림 줄).
+ * - no-reply: 다시 읽기 끝까지 이번 차례 답이 없음 · fetch-failed: 대화를 끝까지 못 받음 · stopped: 차례가 중지로 끝남(알리지 않는다)
+ * - empty: 답이 코드·표·링크뿐이라 읽을 글이 없음
+ */
+export type SilentReason = 'no-reply' | 'fetch-failed' | 'stopped' | 'empty'
+
+/** 이유 → 알림 글. null 이면 알리지 않는다 (사람이 멈춘 차례) */
+export function silentReasonText(reason: SilentReason): string | null {
+  switch (reason) {
+    case 'no-reply':
+      return "Not read aloud · Couldn't find the reply"
+    case 'fetch-failed':
+      return "Not read aloud · Couldn't load the reply"
+    case 'empty':
+      return 'Not read aloud · Nothing to read in the reply'
+    case 'stopped':
+      return null
+  }
+}
+
+/**
+ * 읽기 실패 알림 글. deviceReason = 기기 음성(마지막 엔진)의 실패 이유, pcReason = 그 전에 PC 목소리가 실패해 넘어온 이유(없으면 null).
+ * 둘 다 있으면 둘 다 보인다 (PC 목소리 이유를 덮어 잃지 않게)
+ */
+export function notReadText(deviceReason: string, pcReason: string | null): string {
+  return pcReason ? `Not read aloud · ${pcReason} · ${deviceReason}` : `Not read aloud · ${deviceReason}`
+}
+
 /**
  * 마지막 차례(마지막 사람 말 뒤)의 마지막 claude 글. sinceMs 가 있으면 그 시각 뒤에 쓴 답만 (오래된 답을 다시 읽지 않게).
  * 사람 말 = role user (대기 중인 것은 아직 차례가 아니라 건너뛴다). 없으면 null
