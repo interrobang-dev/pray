@@ -3,12 +3,17 @@ package dev.interrobang.pray
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.graphics.Typeface
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.Button
@@ -18,7 +23,7 @@ import androidx.core.content.ContextCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 
 /**
- * 랜딩 화면 (activity_main.xml 의 `landing`): 앱 업데이트 줄 · Tailscale 상태 · PC 카드(Pray 응답·알림 연결·마지막에 본 PC) · Add PC.
+ * 랜딩 화면 (activity_main.xml 의 `landing`): 앱 업데이트 줄 · Tailscale 상태 · PC 카드(Pray 응답·알림 연결·마지막에 본 PC·그 PC 의 Pray 버전) · Add PC.
  * 보이는 동안([start]~[stop])만 확인하고 네트워크·알림 상태 변화를 따라 다시 그린다. 판정·글자는 [Landing]
  */
 class LandingScreen(
@@ -38,6 +43,8 @@ class LandingScreen(
     /** PC 이름 → 이번 확인 결과. 확인을 다시 하면 새 회차(generation)가 되어 늦게 온 옛 답은 버린다 */
     private val probes = HashMap<String, ProbeState>()
     private var generation = 0
+    /** 이번 확인 회차에 받은 `/api/machines` 목록 (카드 버전 줄). 못 받았으면 null — 저장하지 않고 회차마다 비워 지난 버전을 지금 값처럼 보이지 않는다 */
+    private var listed: List<ListedMachine>? = null
     private var isActive = false
     private var isVpnOn = false
     private var lastNetwork: Network? = null
@@ -105,6 +112,7 @@ class LandingScreen(
         val round = ++generation
         isVpnOn = readVpn()
         probes.clear()
+        listed = null
         val machines = store.machines
         machines.forEach { probes[it.name] = ProbeState.CHECKING }
         refresh.isRefreshing = machines.isNotEmpty()
@@ -118,9 +126,16 @@ class LandingScreen(
             render()
         }, PROBE_DEADLINE_MS)
         Thread {
-            if (!PrayHttp.refreshMachines(store)) return@Thread
+            var received: List<ListedMachine>? = null
+            val isChanged = PrayHttp.refreshMachines(store) { received = it }
+            val answer = received ?: return@Thread
             handler.post {
                 if (round != generation) return@post
+                listed = answer
+                if (!isChanged) {
+                    render()
+                    return@post
+                }
                 onMachinesChanged()
                 // 새로 생긴 PC 만 묻는다
                 store.machines.filter { it.name !in probes }.forEach {
@@ -180,6 +195,8 @@ class LandingScreen(
         activity.findViewById<View>(R.id.landing_empty).visibility = if (machines.isEmpty()) View.VISIBLE else View.GONE
         val streams = AppState.streamStates
         val lastName = store.lastMachineName
+        val answer = listed
+        val highest = answer?.let { AppVersions.highest(it) }
         list.removeAllViews()
         val inflater = LayoutInflater.from(activity)
         machines.forEach { machine ->
@@ -192,11 +209,28 @@ class LandingScreen(
                 text = Landing.dot(probe)
                 setTextColor(color(if (probe == ProbeState.ANSWERS) R.color.landing_ok else R.color.landing_text_secondary))
             }
+            renderVersion(card.findViewById(R.id.machine_version), Landing.versionNote(answer?.firstOrNull { it.name == machine.name }, highest))
             card.findViewById<View>(R.id.machine_last).visibility = if (machine.name == lastName) View.VISIBLE else View.GONE
             // 답하지 않는 PC 도 연다 (Tailscale 이 늦게 잡힐 수 있다). 못 붙으면 "Can't reach" 화면
             card.setOnClickListener { onOpen(machine) }
             list.addView(card)
         }
+    }
+
+    /** 카드 버전 줄: 회색 버전 글 + 눈에 띄는 표시 (업데이트는 초록 굵게, 낮음·모름은 주의색). 둘 다 없으면 숨긴다 */
+    private fun renderVersion(view: TextView, note: VersionNote?) {
+        val text = SpannableStringBuilder()
+        note?.text?.let { text.append(it) }
+        note?.flag?.let { flag ->
+            if (text.isNotEmpty()) text.append(" · ")
+            val start = text.length
+            text.append(flag.label)
+            val colorId = if (flag.kind == VersionFlagKind.UPDATE) R.color.landing_ok else R.color.landing_warn
+            text.setSpan(ForegroundColorSpan(color(colorId)), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (flag.kind == VersionFlagKind.UPDATE) text.setSpan(StyleSpan(Typeface.BOLD), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        view.text = text
+        view.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
     }
 
     /** 새 버전이 있는 동안 맨 위 줄. 받는 중에는 버튼을 막는다 */

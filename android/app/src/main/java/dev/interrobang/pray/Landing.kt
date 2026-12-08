@@ -13,6 +13,14 @@ enum class TailscaleBanner(val title: String, val detail: String?, val hasButton
     NO_PC_ANSWERS("Connected, but no PC answers", "Check that Tailscale is on (not another VPN) and Pray is running", true),
 }
 
+/** 카드 버전 줄의 눈에 띄는 표시 (웹 PC 메뉴 `versionNote` 의 flag 와 같은 종류·글자) */
+enum class VersionFlagKind { UPDATE, OLDER, UNKNOWN }
+
+data class VersionFlag(val kind: VersionFlagKind, val label: String)
+
+/** 카드 버전 줄: text = 회색 "0.5.7"·"0.5.7 · repo" (모르면 null), flag = 눈에 띄는 표시 하나 (없으면 null) */
+data class VersionNote(val text: String?, val flag: VersionFlag?)
+
 /** 앱 화면 */
 enum class Screen { LANDING, SETUP, WEB }
 
@@ -68,6 +76,20 @@ object Landing {
 
     /** 카드 둘째 줄: "Pray answers · Notifications connected" */
     fun statusLine(probe: ProbeState, stream: StreamState?): String = "${probeLabel(probe)} · ${streamLabel(stream)}"
+
+    /**
+     * 카드 버전 줄 (웹 `web/src/machines.ts` 의 `versionNote` 와 같은 규칙). listed = 이번 확인에서 받은 `/api/machines` 의 그 PC 줄,
+     * highest = 그 응답의 [AppVersions.highest]. 그 PC 가 응답에 없거나(응답을 아직 못 받음 포함) Pray 가 없다고 왔으면 null — 줄을 숨긴다.
+     * flag 는 받아 둔 업데이트 → 가장 높은 지금 버전보다 낮음 → Pray 는 있는데 버전 모름 순으로 하나
+     */
+    fun versionNote(listed: ListedMachine?, highest: String?): VersionNote? {
+        if (listed == null || !listed.hasPray) return null
+        val info = listed.appVersion ?: return VersionNote(null, VersionFlag(VersionFlagKind.UNKNOWN, "Unknown version"))
+        val text = if (info.isRepo) "${info.version} · repo" else info.version
+        if (info.updateVersion != null) return VersionNote(text, VersionFlag(VersionFlagKind.UPDATE, "Update ready ${info.updateVersion}"))
+        if (highest != null && AppVersions.compare(info.version, highest) < 0) return VersionNote(text, VersionFlag(VersionFlagKind.OLDER, "Older version"))
+        return VersionNote(text, null)
+    }
 
     /** 뒤로: 랜딩이면 앱 닫기, 주소 입력·못 붙음 화면이면 랜딩, 웹은 기록이 있으면 뒤로 없으면 랜딩 */
     fun back(screen: Screen, isErrorShown: Boolean, canGoBack: Boolean): BackAction = when (screen) {

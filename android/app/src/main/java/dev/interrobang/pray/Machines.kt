@@ -6,8 +6,90 @@ import org.json.JSONObject
 /** Pray 가 도는 PC 하나. name = Tailscale 기기 이름, url = 끝 슬래시 없는 `http://이름:4710`, hostName = 그 PC 의 OS 이름(랜딩 카드에 작게. 주소를 손으로 넣은 PC 는 목록을 받기 전까지 null) */
 data class Machine(val name: String, val url: String, val hostName: String? = null)
 
-/** `GET /api/machines` 의 기기 하나 중 앱이 쓰는 칸 */
-data class ListedMachine(val name: String, val url: String?, val isSelf: Boolean, val hasPray: Boolean, val hostName: String? = null)
+/**
+ * `GET /api/machines` 의 기기 하나 중 앱이 쓰는 칸. appVersion = 그 PC 의 Pray 버전 (모름·Pray 없음은 null).
+ * appVersion 은 저장 목록([Machine])에 넣지 않는다 — 랜딩이 이번 확인에서 받은 응답으로만 보인다 (→ [AppVersions])
+ */
+data class ListedMachine(
+    val name: String,
+    val url: String?,
+    val isSelf: Boolean,
+    val hasPray: Boolean,
+    val hostName: String? = null,
+    val appVersion: AppVersion? = null,
+)
+
+/** 그 PC 의 Pray 버전 (`/api/machines` 의 appVersion, 서버 `host/src/appVersion.ts` 와 같은 꼴). updateVersion = 받아 두고 아직 적용하지 않은 새 버전 */
+data class AppVersion(val version: String, val isRepo: Boolean, val updateVersion: String?)
+
+/** 버전 검사·비교 (순수). 웹·서버가 같이 쓰는 `host/src/appVersion.ts` 를 옮긴 것이라 그쪽을 고치면 같이 고친다 */
+object AppVersions {
+    /** "0.5.7", "1.2.3-beta.1" 꼴. 다른 PC 가 준 값이라 길이·글자를 막는다 */
+    private val VERSION = Regex("""^\d{1,6}(\.\d{1,6}){0,3}(-[0-9A-Za-z.-]{1,20})?$""")
+
+    fun isVersion(value: Any?): Boolean = value is String && VERSION.matches(value)
+
+    /** 숫자 칸을 앞에서부터 (없는 칸은 0). 숫자가 같으면 `-` 뒤가 붙은 쪽이 낮다 (1.0.0-beta < 1.0.0). a 가 낮으면 음수 */
+    fun compare(a: String, b: String): Int {
+        val (aCore, aPre) = split(a)
+        val (bCore, bPre) = split(b)
+        for (i in 0 until maxOf(aCore.size, bCore.size)) {
+            val diff = aCore.getOrElse(i) { 0 }.compareTo(bCore.getOrElse(i) { 0 })
+            if (diff != 0) return diff
+        }
+        if (aPre == bPre) return 0
+        if (aPre == null) return 1
+        if (bPre == null) return -1
+        return comparePre(aPre, bPre)
+    }
+
+    private fun split(version: String): Pair<List<Int>, String?> {
+        val dash = version.indexOf('-')
+        val core = if (dash == -1) version else version.substring(0, dash)
+        return core.split('.').map { it.toIntOrNull() ?: 0 } to (if (dash == -1) null else version.substring(dash + 1))
+    }
+
+    private val CHUNK = Regex("""\d+|\D+""")
+
+    /** `-` 뒤 비교: 숫자 묶음은 수로, 나머지는 대소문자 무시 (웹 `localeCompare(…, { numeric: true })` 를 이 꼴의 글자 안에서 흉내 낸다) */
+    private fun comparePre(a: String, b: String): Int {
+        val aChunks = CHUNK.findAll(a).map { it.value }.toList()
+        val bChunks = CHUNK.findAll(b).map { it.value }.toList()
+        for (i in 0 until minOf(aChunks.size, bChunks.size)) {
+            val x = aChunks[i]
+            val y = bChunks[i]
+            val diff = if (x[0].isDigit() && y[0].isDigit()) {
+                x.trimStart('0').length.compareTo(y.trimStart('0').length).takeIf { it != 0 } ?: x.trimStart('0').compareTo(y.trimStart('0'))
+            } else {
+                x.compareTo(y, ignoreCase = true)
+            }
+            if (diff != 0) return diff
+        }
+        return aChunks.size.compareTo(bChunks.size).takeIf { it != 0 } ?: -a.compareTo(b)
+    }
+
+    /** 응답 속 appVersion. 꼴이 틀리면 null (모름). updateVersion 은 저장소 실행이 아니고 version 보다 높을 때만 남긴다 */
+    fun parse(value: Any?): AppVersion? {
+        if (value !is JSONObject) return null
+        val version = value.opt("version")
+        val isRepo = value.opt("isRepo")
+        if (!isVersion(version) || isRepo !is Boolean) return null
+        version as String
+        val updateVersion = value.opt("updateVersion")
+        val update = if (!isRepo && isVersion(updateVersion) && compare(updateVersion as String, version) > 0) updateVersion else null
+        return AppVersion(version, isRepo, update)
+    }
+
+    /** Pray 가 있는 PC 들 중 가장 높은 지금 버전 (받아 둔 업데이트는 넣지 않는다). 아는 버전이 없으면 null */
+    fun highest(machines: List<ListedMachine>): String? {
+        var highest: String? = null
+        for (machine in machines) {
+            val version = if (machine.hasPray) machine.appVersion?.version else null
+            if (version != null && (highest == null || compare(version, highest) > 0)) highest = version
+        }
+        return highest
+    }
+}
 
 /** 링크를 어디서 열지 */
 enum class LinkTarget { IN_APP, EXTERNAL }
@@ -63,7 +145,10 @@ object Machines {
             if (name.isEmpty()) return@mapNotNull null
             val url = if (item.isNull("url")) null else item.optString("url", "").trimEnd('/').ifEmpty { null }
             val hostName = if (item.isNull("hostName")) null else item.optString("hostName", "").ifEmpty { null }
-            ListedMachine(name, url, item.optBoolean("isSelf", false), item.optBoolean("hasPray", false), hostName)
+            val hasPray = item.optBoolean("hasPray", false)
+            // 옛 서버는 appVersion 칸이 없다. 꼴이 틀려도 그 PC 를 빼지 않고 버전만 모름으로. Pray 가 없는 PC 는 버전도 없다
+            val appVersion = if (hasPray) AppVersions.parse(item.opt("appVersion")) else null
+            ListedMachine(name, url, item.optBoolean("isSelf", false), hasPray, hostName, appVersion)
         }
     }
 

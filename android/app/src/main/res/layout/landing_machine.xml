@@ -69,4 +69,17 @@
         android:layout_marginTop="2dp"
         android:textColor="@color/landing_text_secondary"
         android:textSize="13sp" />
+
+    <!-- 그 PC 의 Pray 버전과 표시 하나 ("0.5.7 · Update ready 0.5.8"). 이번 확인에서 받은 목록에 없으면 숨긴다 (LandingScreen.renderVersion) -->
+    <TextView
+        android:id="@+id/machine_version"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="20dp"
+        android:layout_marginTop="2dp"
+        android:ellipsize="end"
+        android:singleLine="true"
+        android:textColor="@color/landing_text_secondary"
+        android:textSize="13sp"
+        android:visibility="gone" />
 </LinearLayout>

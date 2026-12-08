@@ -107,15 +107,16 @@ object PrayHttp {
 
     /**
      * 저장한 PC 들에 차례로 물어(마지막에 본 PC 먼저) 처음 답한 목록으로 저장 목록을 고친다. 바뀌었으면 true.
-     * 아무도 답하지 않으면 그대로 둔다
+     * 아무도 답하지 않으면 그대로 둔다. onListed 는 처음 답한 목록 그대로를 받는다 (랜딩 카드 버전 줄. 바뀌지 않았어도 부른다)
      */
-    fun refreshMachines(store: MachineStore): Boolean {
+    fun refreshMachines(store: MachineStore, onListed: ((List<ListedMachine>) -> Unit)? = null): Boolean {
         val previous = store.machines
         val last = store.lastMachine()
         val order = listOfNotNull(last) + previous.filter { it != last }
         for (machine in order) {
             val result = fetchMachines(machine.url)
             if (result !is MachinesResult.Ok) continue
+            onListed?.invoke(result.listed)
             val next = Machines.merge(previous, result.listed)
             if (next == previous) return false
             store.machines = next
