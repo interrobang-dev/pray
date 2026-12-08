@@ -1,6 +1,7 @@
 ---
 paths:
   - "scripts/shot.mjs"
+  - "server/src/rulesDocs.test.ts"
   - "server/src/*.test.ts"
   - "host/src/*.test.ts"
   - "mcp/src/*.test.ts"
@@ -31,6 +32,10 @@ npm run shot -- <url> --out a.png --steps steps.json                         # [
 ## 시험 서버·시험 호스트
 
 새 서버 API 는 실행 중인 서버를 재시작하지 않고 시험 서버로 확인한다: 임시 홈(`USERPROFILE`·`HOME`)과 가짜 호스트 pipe 로 다른 포트에 띄운다. **`index.ts` 의 PORT 는 고치지 않는다** (고친 사이 트레이가 서버를 재시작하면 그 포트로 뜬다) — preload(`--import`)로 `net.Server.prototype.listen` 의 4710 과 `net.connect` 의 `\\.\pipe\pray-host` 를 바꾼다. 시험 **호스트**를 띄울 때는 listen 하는 `\\.\pipe\pray-host` 와, 시작 때 connect 해 보는 옛 pipe `\\.\pipe\jk-corp-host` 도 가짜 이름으로 돌린다 — 안 돌리면 옛 이름의 실제 호스트가 떠 있을 때 거기에 붙어 "옛 호스트가 떠 있음" 으로 끝난다. 비교가 어긋나면 시험 서버가 실제 호스트에 붙으므로 가짜 pipe 에 연결된 것을 확인한 뒤 시작한다. **`net.connect` 를 바꾼 뒤 `syncBuiltinESMExports()`(`node:module`)를 불러야 한다** — `hostClient.ts` 는 `import { connect } from 'node:net'` 라 안 부르면 바꾼 것이 안 걸려 실제 호스트에 붙는다 (실제로 붙었다). 백슬래시가 든 스크립트는 Bash heredoc 으로 쓰지 않는다 (`\\` 가 `\` 로 줄어 pipe 이름이 깨진다). 화면에서 새 API 를 볼 때는 CDP `Fetch.continueRequest` 의 `url` 로 그 경로만 시험 서버로 돌린다
+
+## 규칙 문서 검사
+
+`server/src/rulesDocs.test.ts`(문서를 보지만 `npm test` 에 넣으려고 server 에 둔다): `.claude/rules/*.md` 가 4만 자 이하(CR 제외)·frontmatter `paths:` 가 있고 글롭마다 실제 파일에 닿음(node_modules·.git·dist·release·build·.gradle 은 안 훑는다)·CLAUDE.md 문서 지도 표 = 실제 rules 파일 목록·CLAUDE.md 와 rules 가 가리키는 rules 이름이 있음(가리킴 = 앞에 글자·숫자·`_`·`/`·역슬래시·`.`·`<`·`>`·`-` 가 없는 소문자 kebab `이름.md`, 자리표시 `xxx.md` 제외)을 본다. rules 를 나누거나 이름을 바꾸면 이 테스트로 확인한다
 
 ## 실제 claude 재기
 

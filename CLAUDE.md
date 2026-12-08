@@ -14,10 +14,11 @@
 
 | 파일 | 다루는 것 |
 |---|---|
-| `host.md` | 호스트(pipe·pty·resume·퇴근 기록)·`hq.json`(`hq.ts` 전문)·트레이 앱 코드(창·메뉴·알림·아이콘)·설정 폴더·훅 설치·알림 설정·알림 이벤트 스트림·팀 할 일 저장 규칙 |
+| `host.md` | 호스트(pipe·pty·resume·퇴근 기록)·`hq.json`(`hq.ts` 전문)·설정 폴더·훅 설치·알림 설정·알림 이벤트 스트림·팀 할 일 저장 규칙 |
+| `tray-app.md` | 트레이 앱 코드(`desktop/src`): 자식 띄우기·창·창 제목 띠·창 이동 허용(`main.ts`)·트레이 메뉴·세션 Windows 알림·토스트·아이콘·확인·오류 창 |
 | `tray.md` | 트레이 앱 띄우기·바로가기·메뉴 할 일·끄기, 서버·호스트 ↻ 때 사라지는 것, exe 브랜딩, 설치판·업데이트·릴리스, 작업 스케줄러 |
 | `session-state.md` | 세션 목록 순서·생존 판정·근무/휴식/퇴근·훅 상태·표시 상태(jsonl `turn`·turnEnd 규칙·Rest)·훅 전송 규칙 전문 |
-| `testing.md` | `npm run shot` 전체 사용법, 시험 서버·시험 호스트(임시 홈·가짜 pipe·preload), 실제 claude 를 node-pty 로 재기 |
+| `testing.md` | `npm run shot` 전체 사용법, 시험 서버·시험 호스트(임시 홈·가짜 pipe·preload), 실제 claude 를 node-pty 로 재기, 규칙 문서 검사(`rulesDocs.test.ts`) |
 | `team.md` | 팀·파트 판정, 팀장·파트장 지침·MCP 도구, task 상태, 팀원 이름·모델·effort, 근무 중 웹 세션의 모델·effort 바꾸기, worktree 파트 |
 | `security.md` | 인증(`auth.ts`)·Tailscale serve https 전용 리스너(`serveListener.ts`)·DNS rebinding 을 막는 Host 검사·CSRF 를 막는 Origin 검사(`requestGuard.ts`)·훅 경로와 파일 클립보드 복사(`fileClipboard.ts`)·팀 폴더 열기(`openFolder.ts`)·대화 .html 을 Chrome 으로 열기(`openInChrome.ts`)·대화 속 경로 열기(`openPath.ts`)·폴더 고르기·git init(`folderPicker.ts`) 이 PC 전용·`index.ts` 미들웨어 순서 |
 | `server-api.md` | 서버 API 경로 전부(`index.ts` 전문, 작업 파일·첨부·세션 cwd 파일 API 꼴 포함), AskUserQuestion, 세션 이름·역할·인물, 폴더 신뢰 |
@@ -33,7 +34,8 @@
 | `file-preview.md` | Files 탭 파일 미리보기(그림·SVG·HTML·PDF·동영상·소리, `filePreview.ts`)·그 raw 주소 `/file/raw?path=`·`/raw/<경로>`(경로 막기·HTML sandbox·JS 막기)·HTML Open in Chrome 버튼 |
 | `workspace.md` | 세션 패널 Files 탭(세션 cwd 트리·코드 보기·빠른 찾기·내용 찾기·줄 고르기·Add to chat·이 PC 에서만 되는 편집). 그 서버 API 는 `server-api.md`, 단 내용 찾기 API(`workspaceSearch.ts`)는 이 파일 |
 | `workspace-changes.md` | Files 탭 Changes(git/SVN 변경 목록·diff)·History(git 커밋 히스토리)와 그 서버 API(`workspaceChanges.ts`·`workspaceHistory.ts`) |
-| `web-app.md` | App.tsx(목록·패널·상태 표시줄·폰·사무실 숨기기), 응답 타입·공통 문구, 모달·메뉴, 팀 만들기 창·폴더 고르기, 팀 할 일 화면, 역할 칩, 모델 변경 창 |
+| `web-app.md` | App.tsx(목록·패널·폰·사무실 숨기기), 응답 타입·공통 문구, 모달·메뉴, 팀 만들기 창·폴더 고르기, 팀 할 일 화면, 역할 칩, 모델 변경 창 |
+| `status-bar.md` | 화면 아래 상태 표시줄(지금 PC 칩·PC 메뉴·Shift+F·Hooks missing·Needs approval·Shells·RAM·집계·Server/Host ↻)·끊김 띠(`reconnect.ts`) |
 | `web-loading.md` | 웹 첫 JS 나누기(사무실·터미널·Files·코드 강조 조각, `lazyPart.tsx`)·미리 받기·웹 업데이트 뒤 조각 실패 안내 |
 | `toolbar.md` | 목록 툴바(New Group·Reminders·Lead models·Today 줄)와 탭 줄(Sessions·Needs you·All TODOs 사이드바 보기), 팀장·파트장 모델 한꺼번에 바꾸기(Lead models 창), 헤더 돋보기·Ctrl+K 커맨드 팔레트 |
 | `office.md` | 사무실 캔버스(Office.tsx 전문), 배치·섬 밀기·그룹 크기, 고정 꾸미기, 라운지·라운지 휴식, 퇴근 거리 |
@@ -55,7 +57,7 @@
 - 기능을 끝내 달라진 것이 있으면 **그 영역의 rules 파일에서 그 줄을 고쳐 쓴다** (덧붙이지 않는다. 틀려진 것은 지운다). 이 파일은 어디서나 지킬 규칙·실행 방법·폴더 지도·문서 지도가 달라질 때만 고친다.
 - 새 모듈을 만들면 주 영역 rules 파일에 설명 전문을 쓰고 그 파일 `paths:` 에 경로를 더한다 (이 파일에 모듈 줄을 더하지 않는다. 새 폴더면 아래 "구조" 에 더한다). 새 영역이면 rules 파일을 새로 만들고 위 표에 더한다.
 - 확인하지 못한 것은 그 영역 rules 파일의 "확인하지 못한 것" 절에 쓰고, 확인하면 지운다.
-- rules 파일 하나는 **4만 자 이하**로 둔다 (나중에 읽히는 파일은 그보다 길면 앞부분만 읽힌다. `node -e "console.log(require('fs').readFileSync('<파일>','utf8').length)"`). 넘으면 주제로 나눈다. 이 파일은 2만 자 안팎으로 둔다 (모든 세션이 매 차례 읽는다). `@import` 는 쓰지 않는다 (같이 읽혀 줄지 않는다).
+- rules 파일 하나는 **4만 자 이하**로 둔다 (나중에 읽히는 파일은 그보다 길면 앞부분만 읽힌다. `node -e "console.log(require('fs').readFileSync('<파일>','utf8').length)"`). 넘으면 주제로 나눈다 (`server/src/rulesDocs.test.ts` 가 `npm test` 에서 한도·`paths:` 글롭·문서 지도 표·가리키는 rules 이름을 본다 → `testing.md`). 이 파일은 2만 자 안팎으로 둔다 (모든 세션이 매 차례 읽는다). `@import` 는 쓰지 않는다 (같이 읽혀 줄지 않는다).
 
 ## 실행·확인
 
@@ -92,14 +94,14 @@ npm run package           # 설치 파일 release/dist/Pray-Setup-<버전>.exe (
 
 ## 구조 (폴더 지도 — 모듈 설명은 rules)
 
-모듈 하나의 설명을 찾으려면 `.claude/rules` 에서 그 파일 이름을 Grep 한다. 어느 rules 의 `paths:` 에도 없어 저절로 읽히지 않는 파일: `web/src/questionKeys.ts`·`unknownCommand.ts` → `chat.md`, `web/src/systemMemory.ts` → `web-app.md`.
+모듈 하나의 설명을 찾으려면 `.claude/rules` 에서 그 파일 이름을 Grep 한다. 어느 rules 의 `paths:` 에도 없어 저절로 읽히지 않는 파일: `web/src/questionKeys.ts`·`unknownCommand.ts` → `chat.md`.
 
 - `host/src/` — named pipe `\\.\pipe\pray-host` 호스트: node-pty 로 `claude.exe` 실행·resume·퇴근 기록, `hq.json`, 설정 폴더 → `host.md`. 서버(일부는 화면도)가 `@pray/host/*` 로 같이 쓰는 규칙도 여기 있다: 팀 판정 `team.ts`(→ `team.md`), 인물 배정 `dotCharacter.ts`(→ `office-art.md`), `reminder.ts`·`scheduledMessage.ts`, 알림 판정 `sessionNotice.ts`, `notificationSettings.ts`·`dataDir.ts`(→ `host.md`)
-- `desktop/src/` — Electron 트레이 앱(CommonJS) → `host.md`·`tray.md`, Reminders·예약 실패 알림은 `reminders.md`·`scheduled-messages.md`. CommonJS 라 host·web 을 import 하지 못해 같은 규칙의 **사본**을 둔다 (`notify.ts`·`reminderNotice.ts`·`notificationSettings.ts`·`dataDir.ts`·`legacyHost.ts`·`dotCharacter.ts`·`recolor.ts`·`noticeFace.ts` 의 머리 자리 — 원본을 고치면 같이 고친다)
+- `desktop/src/` — Electron 트레이 앱(CommonJS) → `tray-app.md`·`tray.md`(사본 중 `dataDir.ts`·`legacyHost.ts`·`notificationSettings.ts` 는 `host.md`), Reminders·예약 실패 알림은 `reminders.md`·`scheduled-messages.md`. CommonJS 라 host·web 을 import 하지 못해 같은 규칙의 **사본**을 둔다 (`notify.ts`·`reminderNotice.ts`·`notificationSettings.ts`·`dataDir.ts`·`legacyHost.ts`·`dotCharacter.ts`·`recolor.ts`·`noticeFace.ts` 의 머리 자리 — 원본을 고치면 같이 고친다)
 - `server/src/` — Express 서버(4710): `index.ts` 가 모든 API·SSE·훅 수신 → `server-api.md`. 상태(`hookState`·`turnEnd`·`rest`·`sessions`·`transcript`) → `session-state.md`(모듈 설명·`shells`·`messageCache` → `session-list.md`), 작업 파일·cwd 읽기·저장·그림(`scratchpad`·`workspaceFiles`·`workspaceSave`·`chatImage`) → `server-files.md`, 리드·task·팀원·worktree → `team.md`, 인증·Host/Origin·이 PC 전용 API → `security.md`, 입력 제안·대기 취소·중지·btw → `queue-interrupt.md`, 사용량·계정 → `accounts.md`, `messages.ts` → `chat.md`, 작업 폴더 찾기 → `workspace.md`, 변경·히스토리 → `workspace-changes.md`, 오늘 한 일 → `daily.md`, 훅 설치·알림 설정·알림 스트림 → `host.md`, 예약 보내기 `scheduledSend.ts` → `scheduled-messages.md`
 - `mcp/src/` — 팀장·파트장·비서 claude 에 붙는 stdio MCP 서버 → `team.md`·`assistant.md`
 - `mod/` — 웹 세션 전용 Claude Code mod → `queue-interrupt.md`
-- `web/src/` — React 화면: 틀·목록·모달 → `web-app.md`, 첫 로딩·조각 나누기 → `web-loading.md`, 툴바·팔레트·Today → `toolbar.md`, 대화 → `chat.md`(·`chat-time.md`·`chat-links.md`·`chat-markdown.md`), 터미널·작업 파일·Shells → `chat-panes.md`, Files 탭 → `workspace.md`·`workspace-changes.md`·`file-preview.md`, PixiJS 사무실 → `office.md`, 인물 → `office-art.md`, 알림·예약 → `reminders.md`·`scheduled-messages.md`, 테마·설정 창 → `theme.md`, 사용량·계정 → `accounts.md`
+- `web/src/` — React 화면: 틀·목록·모달 → `web-app.md`, 상태 표시줄·끊김 띠 → `status-bar.md`, 첫 로딩·조각 나누기 → `web-loading.md`, 툴바·팔레트·Today → `toolbar.md`, 대화 → `chat.md`(·`chat-time.md`·`chat-links.md`·`chat-markdown.md`), 터미널·작업 파일·Shells → `chat-panes.md`, Files 탭 → `workspace.md`·`workspace-changes.md`·`file-preview.md`, PixiJS 사무실 → `office.md`, 인물 → `office-art.md`, 알림·예약 → `reminders.md`·`scheduled-messages.md`, 테마·설정 창 → `theme.md`, 사용량·계정 → `accounts.md`
 - `android/` — Kotlin 앱 (패키지 `dev.interrobang.pray`) · `scripts/release-android.mts` → `android.md`
 - `scripts/` — 트레이 실행·브랜딩·묶기·작업 스케줄러(`launch-hidden.vbs` 포함) → `tray.md`, `shot.mjs` → `testing.md` · `hooks/install.mts` — 훅 설치 명령 → `host.md` · `.github/workflows/release.yml` → `tray.md`
 - `tools/sprites/` — 스프라이트 파이프라인 · `web/public/office/` — 아틀라스 → `office-art.md`. `office-v5-down` 이나 `headRect.ts` 를 고치면 `node --import tsx tools/sprites/heads.mts` · `docs/plans/` — 설계 문서

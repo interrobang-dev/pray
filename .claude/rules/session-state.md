@@ -28,7 +28,7 @@ paths:
 - `sessions.ts`·`transcript.ts`·`hookState.ts`·`turnEnd.ts`·`shells.ts` 모듈 설명 → session-list.md
 - 작업 중지·대기 메시지 취소·승인 막대 → queue-interrupt.md
 - 인물 상태·라운지 판정(`dotState.ts`) → office.md
-- 알림 판정(`notify.ts`·`sessionNotice.ts`) → host.md
+- 알림 판정(`notify.ts` → tray-app.md, `sessionNotice.ts` → host.md)
 
 ## 핵심 개념
 
