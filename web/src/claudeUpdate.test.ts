@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { claudeUpdateNote } from './claudeUpdate'
+import { claudeUpdateNote, claudeUpdateRows } from './claudeUpdate'
 
 const update = { runningVersion: '2.1.336', installedVersion: '2.1.339' }
 
@@ -24,5 +24,29 @@ describe('claudeUpdateNote', () => {
     expect(claudeUpdateNote({ kind: 'web', attendance: 'present', claudeUpdate: null })).toBeNull()
     expect(claudeUpdateNote({ kind: 'web', attendance: 'present' })).toBeNull()
     expect(claudeUpdateNote({ kind: 'web', attendance: 'off', claudeUpdate: update })).toBeNull()
+  })
+})
+
+describe('claudeUpdateRows', () => {
+  const base = { attendance: 'present' as const, claudeUpdate: update, status: 'idle' as const, pendingTool: null, shells: [] }
+  it('lists outdated sessions in order with whether each can restart now', () => {
+    const rows = claudeUpdateRows(
+      [
+        { ...base, id: 'a', kind: 'web' },
+        { ...base, id: 'b', kind: 'web', status: 'working' },
+        { ...base, id: 'c', kind: 'external' },
+        { ...base, id: 'd', kind: 'web', claudeUpdate: null },
+        { ...base, id: 'e', kind: 'web', attendance: 'break' },
+        { ...base, id: 'f', kind: 'web' },
+      ],
+      'f',
+    )
+    expect(rows.map((row) => [row.sessionId, row.canRestart, row.reason])).toEqual([
+      ['a', true, null],
+      ['b', false, 'Wait until claude finishes'],
+      ['c', false, 'Restart it in its terminal'],
+      ['f', false, 'Cancel or wait for the queued message'],
+    ])
+    expect(rows[0]).toMatchObject({ runningVersion: '2.1.336', installedVersion: '2.1.339' })
   })
 })

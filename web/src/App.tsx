@@ -98,7 +98,8 @@ import { RemindersButton, RemindersModal } from './RemindersButton'
 import { CommandPalette } from './CommandPalette'
 import { isCommandPaletteShortcut, type CommandId, type SearchItem } from './commandPaletteItems'
 import { bannerOf, nextOutage, presentWebIds, type Outage, type RestartTarget } from './reconnect'
-import { claudeUpdateNote } from './claudeUpdate'
+import { claudeUpdateNote, claudeUpdateRows } from './claudeUpdate'
+import { ClaudeUpdateStatus } from './ClaudeUpdateStatus'
 
 interface Snapshot {
   isHostReachable: boolean
@@ -2191,17 +2192,24 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
     )
   }
 
+  /** POST /restart 한 번. 받아들이면 "Restarting…" 을 걸고 null, 아니면 화면에 보일 문구 (패널 한 줄·상태 표시줄 Claude update 창이 같이 쓴다) */
+  async function requestUpdateRestart(sessionId: string): Promise<string | null> {
+    try {
+      const response = await fetch(`/api/sessions/${sessionId}/restart`, { method: 'POST' })
+      if (response.ok) {
+        beginRestart(sessionId)
+        return null
+      }
+      return ((await response.json().catch(() => null)) as { message?: string } | null)?.message ?? `Failed (HTTP ${response.status})`
+    } catch {
+      return 'Network error'
+    }
+  }
+
   /** POST /restart (모델 변경과 같은 --resume 재시작). 받아들이면 "Restarting…" 을 모델 변경처럼 잠깐 보인다 */
   async function restartForUpdate(sessionId: string) {
     setUpdateRestart({ sessionId, isSending: true, error: null })
-    let error: string | null = null
-    try {
-      const response = await fetch(`/api/sessions/${sessionId}/restart`, { method: 'POST' })
-      if (response.ok) beginRestart(sessionId)
-      else error = ((await response.json().catch(() => null)) as { message?: string } | null)?.message ?? `Failed (HTTP ${response.status})`
-    } catch {
-      error = 'Network error'
-    }
+    const error = await requestUpdateRestart(sessionId)
     setUpdateRestart((previous) => (previous?.sessionId === sessionId ? { sessionId, isSending: false, error } : previous))
   }
 
@@ -2270,6 +2278,8 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   const offDutySessions = snapshot.sessions.filter((s) => attendanceOf(s) === 'off')
   /** footer 집계는 근무 세션만. 휴식·퇴근 세션은 훅 상태가 남아 있어도 세지 않는다 */
   const presentSessions = snapshot.sessions.filter((s) => attendanceOf(s) === 'present')
+  /** 상태 표시줄 "Claude update N": 옛 Claude Code 로 도는 근무 세션 (패널 한 줄과 같은 판정) */
+  const claudeUpdateRowList = claudeUpdateRows(snapshot.sessions, queuedSessionId)
   const workingCount = presentSessions.filter((s) => s.status === 'working' || s.status === 'waiting').length
   const approvalSessions = presentSessions.filter((s) => s.status === 'needs-approval')
   /** 오른쪽 패널(세션)이 열려 있는지 */
@@ -2855,6 +2865,15 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
               {approvalSessions.length}
             </button>
           )}
+          <ClaudeUpdateStatus
+            rows={claudeUpdateRowList}
+            nameOf={(sessionId) => {
+              const session = snapshot.sessions.find((s) => s.id === sessionId)
+              return session ? displayName(session) : sessionId.slice(0, 8)
+            }}
+            restartingIds={restartingIds}
+            onRestart={requestUpdateRestart}
+          />
           <ShellsStatus lines={shellLines(office, snapshot.sessions)} onOpen={openShell} />
           {memoryPercentShown !== null && systemMemory && (
             <span
