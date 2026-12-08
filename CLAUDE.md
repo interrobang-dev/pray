@@ -35,7 +35,7 @@
 | `workspace.md` | 세션 패널 Files 탭(세션 cwd 트리·코드 보기·빠른 찾기·내용 찾기·줄 고르기·Add to chat·이 PC 에서만 되는 편집). 그 서버 API 는 `server-api.md`, 단 내용 찾기 API(`workspaceSearch.ts`)는 이 파일 |
 | `workspace-changes.md` | Files 탭 Changes(git/SVN 변경 목록·diff)·History(git 커밋 히스토리)와 그 서버 API(`workspaceChanges.ts`·`workspaceHistory.ts`) |
 | `web-app.md` | App.tsx(목록·패널·폰·사무실 숨기기), 응답 타입·공통 문구, 모달·메뉴, 팀 만들기 창·폴더 고르기, 팀 할 일 화면, 역할 칩, 모델 변경 창 |
-| `status-bar.md` | 화면 아래 상태 표시줄(지금 PC 칩·PC 메뉴·Shift+F·Hooks missing·Needs approval·Shells·RAM·집계·Server/Host ↻)·끊김 띠(`reconnect.ts`) |
+| `status-bar.md` | 화면 아래 상태 표시줄(지금 PC 칩·PC 메뉴·Shift+F·Hooks missing·Needs approval·Claude update·Shells·RAM·집계·반영 안 된 코드 표시·Server/Host ↻)·끊김 띠(`reconnect.ts`) |
 | `web-loading.md` | 웹 첫 JS 나누기(사무실·터미널·Files·코드 강조 조각, `lazyPart.tsx`)·미리 받기·웹 업데이트 뒤 조각 실패 안내 |
 | `toolbar.md` | 목록 툴바(New Group·Reminders·Lead models·Today 줄)와 탭 줄(Sessions·Needs you·All TODOs 사이드바 보기), 팀장·파트장 모델 한꺼번에 바꾸기(Lead models 창), 헤더 돋보기·Ctrl+K 커맨드 팔레트 |
 | `office.md` | 사무실 캔버스(Office.tsx 전문), 배치·섬 밀기·그룹 크기, 고정 꾸미기, 라운지·라운지 휴식, 퇴근 거리 |

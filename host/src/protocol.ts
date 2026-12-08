@@ -31,7 +31,8 @@ export type ClientMessage =
   | { type: 'restart' }
 
 export type HostMessage =
-  | { type: 'sessions'; sessions: HostSession[] }
+  /** startedAt = 호스트 프로세스 시작 시각(ms). 서버가 "호스트 시작 뒤 코드가 바뀌었다" 판정에 쓴다 (sourceStatus.ts). 옛 호스트는 없다 */
+  | { type: 'sessions'; sessions: HostSession[]; startedAt?: number }
   | { type: 'snapshot'; sessionId: string; data: string }
   | { type: 'output'; sessionId: string; data: string }
   | { type: 'exit'; sessionId: string; exitCode: number }

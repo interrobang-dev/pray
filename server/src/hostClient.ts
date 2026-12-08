@@ -16,6 +16,8 @@ export class HostClient extends EventEmitter {
   private socket: Socket | null = null
   isReachable = false
   sessions: HostSession[] = []
+  /** 붙은 호스트의 시작 시각 (sessions 메시지의 startedAt). 모르면(옛 호스트·끊김) null */
+  startedAt: number | null = null
 
   start(): void {
     this.connectOnce()
@@ -38,7 +40,10 @@ export class HostClient extends EventEmitter {
     socket.on('data', (chunk: string) => {
       for (const raw of decoder.push(chunk)) {
         const message = raw as HostMessage
-        if (message.type === 'sessions') this.sessions = message.sessions
+        if (message.type === 'sessions') {
+          this.sessions = message.sessions
+          this.startedAt = message.startedAt ?? null
+        }
         this.emit('message', message)
       }
     })
@@ -48,6 +53,7 @@ export class HostClient extends EventEmitter {
       isDown = true
       if (this.socket === socket) this.socket = null
       this.sessions = []
+      this.startedAt = null
       this.setReachable(false)
       socket.destroy()
       setTimeout(() => this.connectOnce(), RECONNECT_MS)

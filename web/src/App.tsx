@@ -12,7 +12,7 @@ import {
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { lazyPart, PartLoading, preloadWhenIdle } from './lazyPart'
+import { lazyPart, PartLoading, preloadWhenIdle, reloadPage } from './lazyPart'
 import { loadCodeHighlight } from './codeHighlight'
 import { Chat, type Jump, type JumpTarget } from './Chat'
 import type { RowView } from './chatWindow'
@@ -100,6 +100,8 @@ import { isCommandPaletteShortcut, type CommandId, type SearchItem } from './com
 import { bannerOf, nextOutage, presentWebIds, type Outage, type RestartTarget } from './reconnect'
 import { claudeUpdateNote, claudeUpdateRows } from './claudeUpdate'
 import { ClaudeUpdateStatus } from './ClaudeUpdateStatus'
+import { freshnessNotes, parseSourceStatus, type SourceStatus } from './codeFreshness'
+import { isBuildReplaced } from './buildCheck'
 
 interface Snapshot {
   isHostReachable: boolean
@@ -407,6 +409,10 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   /** Pray 훅 확인 결과. 서버가 못 넣었을 때(failed)만 상태 표시줄에 경고 */
   const [hookStatus, setHookStatus] = useState<HookStatus | null>(null)
   const [isHookRetrying, setIsHookRetrying] = useState(false)
+  /** 저장소 실행에서 고친 코드가 아직 반영되지 않았는지 (상태 표시줄 ↻ 표시·Build web·Reload·Tray). 설치판·옛 서버면 null */
+  const [sourceStatus, setSourceStatus] = useState<SourceStatus | null>(null)
+  /** 서버의 index.html 이 이 화면과 다른 빌드 (빌드는 됐는데 새로고침 전) */
+  const [isPageOld, setIsPageOld] = useState(false)
   /** 상태 표시줄 RAM 사용률(%). 모르면 null 이라 칸을 숨긴다 */
   const memoryPercentShown = systemMemory ? memoryPercent(systemMemory) : null
   /**
@@ -561,6 +567,29 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
         if (!isStopped) setHookStatus(status)
       } catch {
         if (!isStopped) setHookStatus(null)
+      }
+    }
+    void load()
+    const timer = setInterval(() => void load(), 30_000)
+    return () => {
+      isStopped = true
+      clearInterval(timer)
+    }
+  }, [])
+
+  // 서버는 1분마다 파일 시각을 훑으므로 30초마다 받는다. 저장소 실행일 때만 이 화면이 옛 빌드인지도 본다 (GET /). 실패면 표시 없음
+  useEffect(() => {
+    let isStopped = false
+    async function load() {
+      try {
+        const response = await fetch('/api/source-status')
+        const status = response.ok ? parseSourceStatus(await response.json()) : null
+        const isOld = status ? await isBuildReplaced() : false
+        if (isStopped) return
+        setSourceStatus(status)
+        setIsPageOld(isOld)
+      } catch {
+        if (!isStopped) setSourceStatus(null)
       }
     }
     void load()
@@ -2280,6 +2309,8 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   const presentSessions = snapshot.sessions.filter((s) => attendanceOf(s) === 'present')
   /** 상태 표시줄 "Claude update N": 옛 Claude Code 로 도는 근무 세션 (패널 한 줄과 같은 판정) */
   const claudeUpdateRowList = claudeUpdateRows(snapshot.sessions, queuedSessionId)
+  /** 상태 표시줄의 반영 안 된 코드 표시 (저장소 실행만) */
+  const freshness = freshnessNotes(sourceStatus, isPageOld)
   const workingCount = presentSessions.filter((s) => s.status === 'working' || s.status === 'waiting').length
   const approvalSessions = presentSessions.filter((s) => s.status === 'needs-approval')
   /** 오른쪽 패널(세션)이 열려 있는지 */
@@ -2888,14 +2919,30 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
           <span className="status-counts">
             Working {workingCount} · On duty {presentSessions.length}
           </span>
+          {/* 저장소 실행에서 고친 코드가 아직 반영되지 않음 (codeFreshness.ts). 폰은 숨긴다 */}
+          {freshness.tray && (
+            <span className="status-stale" role="img" title={freshness.tray.title} aria-label={freshness.tray.title}>
+              {freshness.tray.label}
+            </span>
+          )}
+          {freshness.web?.kind === 'build' && (
+            <span className="status-stale" role="img" title={freshness.web.title} aria-label={freshness.web.title}>
+              {freshness.web.label}
+            </span>
+          )}
+          {freshness.web?.kind === 'reload' && (
+            <button className="status-stale" onClick={() => void reloadPage()} title={freshness.web.title}>
+              {freshness.web.label}
+            </button>
+          )}
           <span className="status-link" title={isConnected ? 'Server connected' : 'Server disconnected'}>
             <span className="status-link-label">Server</span>
             <span className={[isConnected ? 'dot on' : 'dot', isServerWaiting ? 'is-waiting' : ''].join(' ')} />
             <button
-              className={isServerWaiting ? 'is-spinning' : undefined}
+              className={[isServerWaiting ? 'is-spinning' : '', freshness.server ? 'is-stale' : ''].join(' ').trim() || undefined}
               onClick={() => void restartServer()}
               disabled={!isConnected}
-              title="Restart server (offline for a few seconds)"
+              title={freshness.server ?? 'Restart server (offline for a few seconds)'}
             >
               <span className="restart-glyph">↻</span>
             </button>
@@ -2904,10 +2951,10 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
             <span className="status-link-label">Host</span>
             <span className={[snapshot.isHostReachable ? 'dot on' : 'dot', isHostWaiting ? 'is-waiting' : ''].join(' ')} />
             <button
-              className={isHostWaiting ? 'is-spinning' : undefined}
+              className={[isHostWaiting ? 'is-spinning' : '', freshness.host ? 'is-stale' : ''].join(' ').trim() || undefined}
               onClick={() => void restartHost()}
               disabled={!snapshot.isHostReachable}
-              title="Restart host (web sessions disconnect)"
+              title={freshness.host ?? 'Restart host (web sessions disconnect)'}
             >
               <span className="restart-glyph">↻</span>
             </button>

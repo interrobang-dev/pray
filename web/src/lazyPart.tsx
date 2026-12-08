@@ -80,7 +80,7 @@ export function PartLoading() {
 }
 
 /** 사람이 누른 새로고침. 저장 안 한 편집이 있으면 막고(트레이 창은 beforeunload 확인 창이 안 떠 눌러도 반응이 없다), 입력칸에 쓰던 글이 있으면 묻는다 */
-async function reloadPage() {
+export async function reloadPage() {
   if (hasUnsavedEdit()) {
     await alertDialog('Save or discard your changes in Files first.', { title: 'Unsaved changes' })
     return

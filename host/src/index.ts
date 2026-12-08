@@ -34,12 +34,19 @@ pool.on('rename', ({ from, to }: { from: string; to: string }) => {
   console.log(`세션 ID 바뀜 (/clear) ${from} → ${to}`)
   broadcast({ type: 'rename', from, to })
 })
-pool.on('change', () => broadcast({ type: 'sessions', sessions: pool.list() }))
+/** 호스트 시작 시각. 서버가 "시작 뒤 호스트 코드가 바뀌었다" 표시에 쓴다 (server/src/sourceStatus.ts) */
+const STARTED_AT = Date.now() - process.uptime() * 1000
+
+function sessionsMessage(): HostMessage {
+  return { type: 'sessions', sessions: pool.list(), startedAt: STARTED_AT }
+}
+
+pool.on('change', () => broadcast(sessionsMessage()))
 
 function handle(socket: Socket, message: ClientMessage): void {
   switch (message.type) {
     case 'list':
-      send(socket, { type: 'sessions', sessions: pool.list() })
+      send(socket, sessionsMessage())
       return
     case 'spawn':
       try {
@@ -88,7 +95,7 @@ function handle(socket: Socket, message: ClientMessage): void {
         send(socket, { type: 'error', sessionId: message.sessionId, message: String(error) })
       }
       // 서버는 sessions 를 받으면 hq.json 을 다시 읽어 목록을 보낸다
-      broadcast({ type: 'sessions', sessions: pool.list() })
+      broadcast(sessionsMessage())
       return
     case 'restart':
       // 웹 세션은 호스트와 함께 끊기고, 다시 뜰 때 webSessions 를 --resume 한다
@@ -107,7 +114,7 @@ const server = createServer((socket) => {
   })
   socket.on('close', () => clients.delete(socket))
   socket.on('error', () => clients.delete(socket))
-  send(socket, { type: 'sessions', sessions: pool.list() })
+  send(socket, sessionsMessage())
 })
 
 /** 퇴근 기록의 cwd·extraArgs 그대로 --resume 하고 기록을 webSessions 로 되돌린다. 폴더·팀장 확인은 서버가 한다 */
@@ -194,7 +201,7 @@ function pruneExpiredOffDuty(): void {
   if (!expired.length) return
   console.log(`퇴근 기록 보관 기간 지남, 지움: ${expired.join(', ')}`)
   // 서버는 sessions 를 받으면 hq.json 을 다시 읽어 목록을 보낸다
-  broadcast({ type: 'sessions', sessions: pool.list() })
+  broadcast(sessionsMessage())
 }
 
 // 옛 이름의 호스트가 떠 있으면 뜨지 않는다 — pipe 이름이 달라 둘 다 떠서 같은 웹 세션을 두 번 resume 한다.

@@ -178,6 +178,9 @@ function findExe(name: string): string {
   }
 }
 
+/** 이 트레이 프로세스의 시작 시각 */
+const TRAY_STARTED_AT = Date.now() - process.uptime() * 1000
+
 /** 앱 자체가 Claude 세션 안에서 실행됐을 때 상속되는 변수를 지운다 (CLAUDE* 는 중첩 실행 종료, NO_COLOR 는 무색 렌더링) */
 function childEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {}
@@ -198,7 +201,12 @@ function createChildren(): { host: Child; server: Child } {
   mkdirSync(logDir, { recursive: true })
   const launch = childLaunch()
   const claude = findExe('claude')
-  const env = { ...childEnv(), ...launch.env }
+  // PRAY_TRAY_STARTED_AT: 서버가 "트레이 시작 뒤 desktop/dist 가 바뀌었다(다시 켜야 반영)" 를 판정한다 (server/src/sourceStatus.ts)
+  const env = {
+    ...childEnv(),
+    ...launch.env,
+    PRAY_TRAY_STARTED_AT: String(TRAY_STARTED_AT),
+  }
   const host = new Child(
     { name: 'host', ...launch.host, args: [`--log=${join(logDir, 'host.log')}`, `--claude=${claude}`] },
     launch.command,

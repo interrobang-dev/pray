@@ -266,6 +266,7 @@ import {
 import { answerBox, decideOutcome, judgeQueue, type QueueJudgement, type UnqueueProgress } from './unqueue.js'
 import { hasBusyWebSessions, switchImpact } from './switchImpact.js'
 import { BTW_TIMEOUT_MESSAGE, BTW_TIMEOUT_MS, BtwStore, parseBtwQuestion, parseBtwResult } from './btw.js'
+import { currentSourceStatus, startSourceWatch } from './sourceStatus.js'
 
 setupFileLog()
 const PORT = 4710
@@ -675,6 +676,13 @@ app.get('/api/machines', async (_req, res) => {
 app.get('/api/system/memory', (_req, res) => {
   res.set('Cache-Control', 'no-store')
   res.json({ totalBytes: totalmem(), freeBytes: freemem() })
+})
+
+/** 저장소 실행에서 고친 코드가 아직 반영되지 않았는지 (상태 표시줄). 설치판이면 { status: null }. 파일 시각은 1분마다 뒤에서 훑은 값 */
+startSourceWatch()
+app.get('/api/source-status', (_req, res) => {
+  res.set('Cache-Control', 'no-store')
+  res.json({ status: currentSourceStatus(host.startedAt) })
 })
 
 /** ~/.claude/settings.json. Pray 훅이 여기 있어야 상태·중지·대기 취소·승인 막대·질문 카드가 돈다 */
