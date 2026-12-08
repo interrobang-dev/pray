@@ -36,7 +36,7 @@ jsonl → 대화 메시지(서버 `messages.ts`), 대화 탭, 마크다운, 작�
 
 다른 파일에 있는 항목:
 - 핵심 개념 "보내기의 함정" → queue-interrupt.md
-- 대기 메시지 취소·작업 중지 규칙 → queue-interrupt.md
+- 대기 메시지 취소·지금 보내기(Ctrl+Enter·[Send now])·작업 중지 규칙 → queue-interrupt.md
 - AskUserQuestion 붙잡기·답 API → server-api.md
 - 점프·돌아가기·Shells 요청의 App 쪽 → web-app.md
 - 대화 모양(`ChatStyleTab.tsx`·`.chat-scope`) → theme.md

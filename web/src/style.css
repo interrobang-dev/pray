@@ -3665,8 +3665,9 @@ li.group.drop-after::after {
   line-height: 1;
   cursor: pointer;
 }
-/* 마지막 "대기 중" 말풍선의 [취소] (Chat.tsx). 라벨 옆 작은 버튼, 누르면 "취소 중…" */
-.queued-cancel {
+/* 마지막 "대기 중" 말풍선의 [취소]·[지금 보내기] (Chat.tsx). 라벨 옆 작은 버튼, 누르면 "취소 중…"·"보내는 중…" */
+.queued-cancel,
+.queued-send-now {
   padding: 0 8px;
   font-size: calc(11px * var(--font-scale));
   line-height: 16px;
@@ -10763,8 +10764,9 @@ button.machine-row:hover:not(:disabled) {
     flex: 1 1 0;
     min-height: 40px;
   }
-  /* 대기 메시지 [취소]: 손가락으로 누르기 쉽게 키운다 */
-  .queued-cancel {
+  /* 대기 메시지 [취소]·[지금 보내기]: 손가락으로 누르기 쉽게 키운다 */
+  .queued-cancel,
+  .queued-send-now {
     padding: 4px 10px;
     font-size: calc(12px * var(--font-scale));
   }

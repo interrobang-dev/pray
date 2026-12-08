@@ -82,8 +82,10 @@ interface Props {
   suggestion: string | null
   /** 입력칸이 비었는지 바뀔 때 (제안 표시 조건). 글자마다 부르지 않는다 */
   onEmptyChange: (isEmpty: boolean) => void
-  /** 보낼 글 (첨부 경로를 붙인 것). 입력칸·보낸 칩은 이미 비웠다 */
-  onSend: (text: string) => void
+  /** 보낼 글 (첨부 경로를 붙인 것). 입력칸·보낸 칩은 이미 비웠다. isNow = Ctrl+Enter (작업 중이면 대기열에 넣고 바로 지금 보내기) */
+  onSend: (text: string, isNow: boolean) => void
+  /** 보낼 것이 없는 입력칸의 Ctrl+Enter = 대기 메시지 지금 보내기 (CLI 의 Ctrl+X Ctrl+S). 지금 보낼 대기 메시지가 없으면 null */
+  onSendQueuedNow: (() => void) | null
   /** `/btw 질문` (질문) · `/btw` (null = 카드 다시 열기). claude 에게 보내지 않는다. 입력칸은 이미 비웠고 첨부 칩은 그대로 둔다 */
   onBtw: (question: string | null) => void
   /** 곁가지 질문 버튼: 카드를 열고 카드 입력칸에 포커스한다. 이 입력칸의 글은 건드리지 않는다 */
@@ -147,7 +149,7 @@ function VoiceNote({ state, startedAt, note }: { state: VoiceState; startedAt: n
  * 대화 입력 상자: 여러 줄 입력칸·첨부 칩·보내기. 글자 state 를 여기 두어 칠 때마다 대화(Chat)가 다시 그려지지 않는다.
  * 세션을 바꿔도 쓰던 글은 남고 첨부 칩은 비운다. 글·커서는 composerDraft 에도 적어 Files·터미널 탭을 다녀와도(언마운트) 되살린다
  */
-export function Composer({ ref, sessionId, isWritable, isAsking, isHandingOver, suggestion, onEmptyChange, onSend, onBtw, onOpenBtw, onGoQuote, onEmptyEnter, targetName, onScheduled, liveTyping }: Props) {
+export function Composer({ ref, sessionId, isWritable, isAsking, isHandingOver, suggestion, onEmptyChange, onSend, onSendQueuedNow, onBtw, onOpenBtw, onGoQuote, onEmptyEnter, targetName, onScheduled, liveTyping }: Props) {
   /** 입력칸·첨부·보내기를 막는다 (질문 중·인계 중. 회색 상자) */
   const isLocked = isAsking || isHandingOver
   const [draft, setDraft] = useState(() => composerDraft.text)
@@ -313,8 +315,8 @@ export function Composer({ ref, sessionId, isWritable, isAsking, isHandingOver, 
     if (!window.matchMedia(TOUCH_QUERY).matches) composerRef.current?.focus()
   }
 
-  /** 보내기 (➤·Enter). 보냈거나 곁가지 질문으로 넘겼으면 true */
-  function submit(event?: FormEvent): boolean {
+  /** 보내기 (➤·Enter, isNow = Ctrl+Enter). 보냈거나 곁가지 질문으로 넘겼으면 true */
+  function submit(event?: FormEvent, isNow = false): boolean {
     event?.preventDefault()
     // 곁가지 질문은 첨부를 붙이지 않는다 (도구 없이 답해 파일을 못 읽는다). 올리는 중이어도 된다
     const btw = parseBtwCommand(draft)
@@ -331,7 +333,7 @@ export function Composer({ ref, sessionId, isWritable, isAsking, isHandingOver, 
     setQuote(null)
     const sentIds = new Set(uploaded.map((attachment) => attachment.id))
     setAttachments((current) => current.filter((attachment) => !sentIds.has(attachment.id)))
-    onSend(text)
+    onSend(text, isNow)
     return true
   }
 
@@ -405,8 +407,16 @@ export function Composer({ ref, sessionId, isWritable, isAsking, isHandingOver, 
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
     // 폰(터치)은 키보드에 Shift+Enter 가 없어 Enter = 줄바꿈, 보내기는 ➤ 버튼만. 빈 입력칸 Enter 로 승인하지도 않는다 (실수 승인 막기)
     if (window.matchMedia(TOUCH_QUERY).matches) return
-    // 보낼 것이 없으면 Chat 에 넘긴다 (승인 막대 Enter). 막기 전에 불러 Chat 이 defaultPrevented 로 넘기지 않게 한다
     const isNothingToSend = !draft.trim() && attachments.length === 0 && !quote
+    // Ctrl+Enter = 지금 보내기 (CLI 의 Ctrl+X Ctrl+S — 웹 입력칸의 Ctrl+X 는 잘라내기라 가로채지 않는다). 글이 있으면 보내고 바로 지금 보내기,
+    // 없으면 대기 메시지만. 작업 중이 아니면 Chat 이 보통 보내기로 한다. 승인 막대 Enter 로 넘기지 않는다
+    if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+      event.preventDefault()
+      if (!isNothingToSend) submit(undefined, true)
+      else onSendQueuedNow?.()
+      return
+    }
+    // 보낼 것이 없으면 Chat 에 넘긴다 (승인 막대 Enter). 막기 전에 불러 Chat 이 defaultPrevented 로 넘기지 않게 한다
     if (isNothingToSend) onEmptyEnter(event.nativeEvent)
     event.preventDefault()
     if (!isNothingToSend) submit()

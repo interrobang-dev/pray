@@ -1016,6 +1016,8 @@ interface ChatRowViewProps {
   canCancelQueued: boolean
   /** [Cancel] 을 누른 대기 메시지 ID (대기 메시지 줄만) */
   cancellingId: string | null
+  /** [Send now] 를 눌러 서버 답을 기다리는 중인지 (대기 메시지 줄만) */
+  isSendingNow: boolean
   /** 이 줄의 claude 답·내 말·지시 말풍선에 붙일 보낸 시각 "14:05" (연속 메시지는 마지막 것에만. chatTime.ts). 없으면 null */
   time: string | null
   /** 이 줄의 claude 답·내 말 말풍선을 마크했는지 */
@@ -1030,6 +1032,8 @@ interface ChatRowViewProps {
   onToggleWork: (key: string, isOpen: boolean) => void
   onOpenRelay: (relay: Relay, rowKey: string) => void
   onCancelQueued: (message: ChatMessage) => void
+  /** 대기 메시지 [Send now] (Chat 이 고정해 넘긴다) */
+  onSendQueuedNow: () => void
   /** 말풍선 마크하기·풀기 (Chat 이 고정해 넘긴다) */
   onSetMark: (key: string, isMarked: boolean) => void
   /** 말풍선 인용 버튼 (근무 중인 웹 세션만. 아니면 null 이라 버튼이 없다) */
@@ -1086,6 +1090,7 @@ const ChatRowView = memo(function ChatRowView({
   memberOf,
   canCancelQueued,
   cancellingId,
+  isSendingNow,
   time,
   isMarked,
   isSentAsText,
@@ -1094,6 +1099,7 @@ const ChatRowView = memo(function ChatRowView({
   onToggleWork,
   onOpenRelay,
   onCancelQueued,
+  onSendQueuedNow,
   onSetMark,
   onQuote,
 }: ChatRowViewProps) {
@@ -1233,11 +1239,22 @@ const ChatRowView = memo(function ChatRowView({
             <button
               type="button"
               className="queued-cancel"
-              disabled={cancellingId !== null}
+              disabled={cancellingId !== null || isSendingNow}
               onClick={() => onCancelQueued(message)}
               title="Take this message out of the queue before claude gets it (Esc)"
             >
               {cancellingId === message.id ? 'Cancelling…' : 'Cancel'}
+            </button>
+          )}
+          {canCancelQueued && (
+            <button
+              type="button"
+              className="queued-send-now"
+              disabled={cancellingId !== null || isSendingNow}
+              onClick={onSendQueuedNow}
+              title="Send the queued messages now: claude gets them without waiting for its current step (Ctrl+Enter)"
+            >
+              {isSendingNow ? 'Sending…' : 'Send now'}
             </button>
           )}
         </div>
@@ -1263,6 +1280,7 @@ const MessageRows = memo(function MessageRows({
   lastQueuedId,
   canCancelQueued,
   cancellingId,
+  isSendingNow,
   markedKeys,
   sentAsText,
   onSendAsText,
@@ -1271,6 +1289,7 @@ const MessageRows = memo(function MessageRows({
   onToggleWork,
   onOpenRelay,
   onCancelQueued,
+  onSendQueuedNow,
   onSetMark,
   onQuote,
 }: {
@@ -1290,6 +1309,7 @@ const MessageRows = memo(function MessageRows({
   lastQueuedId: string | null
   canCancelQueued: boolean
   cancellingId: string | null
+  isSendingNow: boolean
   /** 마크한 말풍선 키 (줄에는 그 줄 것인지만 boolean 으로 넘긴다) */
   markedKeys: ReadonlySet<string>
   /** 이미 글로 다시 보낸 모르는 명령 메시지 ID (줄에는 그 줄 것인지만 boolean 으로 넘긴다) */
@@ -1301,6 +1321,7 @@ const MessageRows = memo(function MessageRows({
   onToggleWork: (key: string, isOpen: boolean) => void
   onOpenRelay: (relay: Relay, rowKey: string) => void
   onCancelQueued: (message: ChatMessage) => void
+  onSendQueuedNow: () => void
   onSetMark: (key: string, isMarked: boolean) => void
   onQuote: ((message: ChatMessage) => void) | null
 }) {
@@ -1322,6 +1343,7 @@ const MessageRows = memo(function MessageRows({
           memberOf={row.kind === 'message' ? memberOf : null}
           canCancelQueued={isQueuedRow && row.kind === 'message' && row.message.id === lastQueuedId && canCancelQueued}
           cancellingId={isQueuedRow ? cancellingId : null}
+          isSendingNow={isQueuedRow && isSendingNow}
           time={rowTime?.time ?? null}
           isMarked={(row.kind === 'text' || row.kind === 'message') && markedKeys.has(row.message.id)}
           isSentAsText={row.kind === 'message' && sentAsText.has(row.message.id)}
@@ -1330,6 +1352,7 @@ const MessageRows = memo(function MessageRows({
           onToggleWork={onToggleWork}
           onOpenRelay={onOpenRelay}
           onCancelQueued={onCancelQueued}
+          onSendQueuedNow={onSendQueuedNow}
           onSetMark={onSetMark}
           onQuote={onQuote}
         />
@@ -1466,6 +1489,12 @@ export function Chat({
     return () => onQueuedChange?.(sessionId, false)
   }, [sessionId, hasQueuedMessage, onQueuedChange])
   const canCancelQueued = isWritable && isWorking && !isApprovalNeeded && !isAsking
+  /** 대기 메시지 지금 보내기 (CLI 의 Ctrl+X Ctrl+S). [Cancel] 과 같은 조건 + 인계 중 아님 (서버도 다시 확인한다) */
+  const canSendNow = canCancelQueued && !isHandingOver
+  /** [Send now]·Ctrl+Enter 를 누른 뒤 서버 답을 기다리는 중 */
+  const [isSendingNow, setIsSendingNow] = useState(false)
+  /** 지금 보내기 결과·실패 한 줄. CANCEL_NOTICE_MS 뒤 사라진다 */
+  const [sendNowNotice, setSendNowNotice] = useState<string | null>(null)
   /** 작업 중 표시기 옆 [중지]. 대기 메시지 취소와 같은 조건 (승인 대기·질문 중 Esc 는 도구 거부·질문 거절이 된다. 서버도 다시 확인한다) */
   const canInterrupt = isWritable && isWorking && !isApprovalNeeded && !isAsking
   /** [중지] 를 누른 뒤 "중지 중…". 멈췄으면 표시기가 사라질 때까지 둔다 */
@@ -2038,7 +2067,7 @@ export function Chat({
   }
 
   /** 입력 상자가 보낸 글 (입력칸·보낸 첨부 칩은 입력 상자가 이미 비웠다) */
-  function send(text: string) {
+  function send(text: string, isNow = false) {
     // jsonl 에 남기까지(transcript 갱신 → 대화 전체 다시 받기) 기다리지 않고 내 말풍선을 바로 띄운다
     const pendingId = nextPendingIdRef.current++
     const knownIds = new Set(messages.map((message) => message.id))
@@ -2053,7 +2082,9 @@ export function Chat({
       try {
         if (!(await sendKeys(text)).ok) return markFailed()
         await new Promise((resolve) => setTimeout(resolve, SUBMIT_ENTER_DELAY_MS))
-        if (!(await sendKeys('\r')).ok) markFailed()
+        if (!(await sendKeys('\r')).ok) return markFailed()
+        // Ctrl+Enter: 대기열에 넣은 바로 뒤 지금 보내기 (CLI 에서 글을 쓰고 Ctrl+X Ctrl+S 와 같다). 다음 보내기가 그 사이 끼지 않게 줄 안에서 기다린다
+        if (isNow) await sendQueuedNowRef.current()
       } catch {
         markFailed()
       }
@@ -2147,7 +2178,7 @@ export function Chat({
    */
   const escapeRef = useRef<() => void>(() => {})
   escapeRef.current = () => {
-    if (cancellingId !== null) return
+    if (cancellingId !== null || isSendingNow) return
     const lastQueued = canCancelQueued && lastQueuedId ? messages.find((message) => message.id === lastQueuedId) : undefined
     if (lastQueued) void cancelQueued(lastQueued)
     else void interrupt()
@@ -2262,6 +2293,41 @@ export function Chat({
   }
 
   /**
+   * 대기 메시지를 지금 보낸다 (CLI 의 Ctrl+X Ctrl+S). 서버가 키를 보내고 claude 가 받아들였는지 jsonl 로 확인해 준다 (최대 몇 초).
+   * 대기 메시지는 전부 간다 (Claude Code 에 하나만 고르는 방법이 없다). 받았으면(sent) 말풍선이 사라지는 것으로 충분해 알리지 않는다
+   */
+  async function requestSendNow() {
+    const requestSessionId = sessionId
+    setIsSendingNow(true)
+    setSendNowNotice(null)
+    let notice: string | null
+    try {
+      const response = await fetch(`/api/sessions/${sessionId}/send-now`, { method: 'POST' })
+      const body = (await response.json().catch(() => ({}))) as { outcome?: string; message?: string }
+      notice = !response.ok
+        ? `Couldn't send now: ${body.message ?? `HTTP ${response.status}`}`
+        : body.outcome === 'sent'
+          ? null
+          : 'May not have been sent now: check the Terminal tab'
+    } catch {
+      notice = 'Send now failed: network error'
+    }
+    if (sessionIdRef.current !== requestSessionId) return
+    setIsSendingNow(false)
+    setSendNowNotice(notice)
+  }
+  /** 줄(memo)·보내기 줄이 부를 최신 requestSendNow */
+  const sendQueuedNowRef = useRef(requestSendNow)
+  sendQueuedNowRef.current = requestSendNow
+  const sendQueuedNow = useCallback(() => void sendQueuedNowRef.current(), [])
+
+  useEffect(() => {
+    if (!sendNowNotice) return
+    const timer = setTimeout(() => setSendNowNotice(null), CANCEL_NOTICE_MS)
+    return () => clearTimeout(timer)
+  }, [sendNowNotice])
+
+  /**
    * 마지막 대기 메시지를 Claude Code 대기열에서 뺀다. 서버가 ↑ 로 전부 꺼내고 나머지를 다시 넣은 뒤 결과를 준다 (몇 초 걸린다).
    * 뺐으면(cancelled) 그 글을 웹 입력칸에 넣는다
    */
@@ -2351,10 +2417,12 @@ export function Chat({
                 lastQueuedId={lastQueuedId}
                 canCancelQueued={canCancelQueued}
                 cancellingId={cancellingId}
+                isSendingNow={isSendingNow}
                 markedKeys={markedKeys}
                 onToggleWork={toggleWork}
                 onOpenRelay={openRelay}
                 onCancelQueued={cancelQueued}
+                onSendQueuedNow={sendQueuedNow}
                 onSetMark={setMark}
                 onQuote={isWritable ? quoteMessage : null}
                 sentAsText={sentAsText}
@@ -2384,10 +2452,12 @@ export function Chat({
                   lastQueuedId={lastQueuedId}
                   canCancelQueued={canCancelQueued}
                   cancellingId={cancellingId}
+                  isSendingNow={isSendingNow}
                   markedKeys={markedKeys}
                   onToggleWork={toggleWork}
                   onOpenRelay={openRelay}
                   onCancelQueued={cancelQueued}
+                  onSendQueuedNow={sendQueuedNow}
                   onSetMark={setMark}
                   onQuote={isWritable ? quoteMessage : null}
                   sentAsText={sentAsText}
@@ -2414,6 +2484,11 @@ export function Chat({
           {cancelNotice && (
             <div className="queue-notice" role="status">
               Queued message · {cancelNotice}
+            </div>
+          )}
+          {sendNowNotice && (
+            <div className="queue-notice" role="status">
+              {sendNowNotice}
             </div>
           )}
           {interruptNotice && (
@@ -2531,7 +2606,8 @@ export function Chat({
         isHandingOver={isHandingOver}
         suggestion={isSuggestionShown ? suggestion : null}
         onEmptyChange={setIsDraftEmpty}
-        onSend={send}
+        onSend={(text, isNow) => send(text, isNow && canSendNow)}
+        onSendQueuedNow={canSendNow && lastQueuedId !== null ? sendQueuedNow : null}
         onBtw={sendBtw}
         onOpenBtw={openBtwForInput}
         onGoQuote={goToMark}

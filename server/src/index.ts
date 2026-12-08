@@ -158,6 +158,7 @@ import {
 import { isOwnPeerAddress, selfHostNames, Tailscale } from './tailscale.js'
 import { makeSendCode } from './mail.js'
 import { applyApprovalAnswered, applyApprovalDenied, applyHook, applyInterrupted, applyQuestionDenied, type HookPayload, type HookState } from './hookState.js'
+import { judgeSendNow, SEND_NOW_KEYS, type SendNowJudgement } from './sendNow.js'
 import { answerInterruptBox, decideInterrupt, isAwaitingFirstResponse, judgeInterrupt, type InterruptBox, type InterruptJudgement } from './interrupt.js'
 import { findLiveSession, findTranscript, findTranscriptAnalysis, findTranscriptFile, findTranscriptSummary, isLiveSession, listLiveSessions, listSessions, projectsDir, sessionStatus } from './sessions.js'
 import { restConflict } from './rest.js'
@@ -2254,6 +2255,11 @@ app.post('/api/sessions/:id/queue/cancel-last', async (req, res) => {
     res.status(409).json({ message: SCHEDULED_TYPING_MESSAGE })
     return
   }
+  // 지금 보내기를 기다리는 동안 ↑ 가 들어가면 대기열이 이미 비어 이전 입력 기록을 불러올 수 있다
+  if (sendNows.has(sessionId)) {
+    res.status(409).json({ message: 'Sending queued messages now' })
+    return
+  }
   const queued = queuedPrompts(jsonl)
   if (queued.at(-1)?.text !== text) {
     res.status(409).json({ message: 'Not the last queued message (claude may have received it)' })
@@ -2396,6 +2402,77 @@ function interruptConflict(sessionId: string): string | null {
   if (heldQuestions.has(sessionId) || status === 'needs-approval') return "Can't stop while it needs approval or is asking a question (Esc would reject the tool or question)"
   if (status !== 'working') return 'Can only stop while claude is working'
   if (unqueues.has(sessionId)) return 'Cancelling a queued message'
+  if (btwTyping.has(sessionId)) return 'Sending a side question'
+  if (scheduledSender.isTyping(sessionId)) return SCHEDULED_TYPING_MESSAGE
+  return null
+}
+
+/** 지금 보내기 뒤 jsonl 에 받아들임이 적히기를 기다리는 시간 (실측 0~0.8초) */
+const SEND_NOW_RECORD_TIMEOUT_MS = 3_000
+/** 대기 글이 jsonl 에 아직 없을 때 기다리는 시간 (화면이 Enter 를 보낸 바로 뒤 지금 보내기를 부를 때) */
+const SEND_NOW_QUEUE_WAIT_MS = 1_000
+const SEND_NOW_POLL_MS = 100
+/** 지금 보내기가 진행 중인 세션 (키를 보내고 jsonl 결말을 기다리는 동안. 대기 취소의 ↑ 가 섞이지 않게) */
+const sendNows = new Set<string>()
+
+/**
+ * 대기 메시지 지금 보내기 (CLI 의 Ctrl+X Ctrl+S, sendNow.ts). 근무 중인 웹 세션이 working 이고 사람이 친 대기 메시지가 있을 때만
+ * pty 에 Ctrl+X Ctrl+S 를 보낸다 — claude 는 도는 Bash 를 백그라운드로 넘기거나 쓰던 응답을 잘라 대기 메시지를 전부 바로 받는다.
+ * 차례를 멈추지 않으므로 상태는 고치지 않는다 (다음 훅이 평소대로). 끝나면 { outcome: sent·unknown }
+ */
+app.post('/api/sessions/:id/send-now', async (req, res) => {
+  const sessionId = req.params.id
+  if (!host.sessions.some((s) => s.sessionId === sessionId)) {
+    res.status(404).json({ message: 'Not a web session' })
+    return
+  }
+  const conflict = sendNows.has(sessionId) ? 'Already sending now' : sendNowConflict(sessionId)
+  if (conflict) {
+    res.status(409).json({ message: conflict })
+    return
+  }
+  sendNows.add(sessionId)
+  try {
+    // 화면이 Enter 바로 뒤에 부르면 enqueue 줄이 아직 없을 수 있어 잠깐 기다린다
+    let jsonl = (await findTranscript(sessionId)) ?? ''
+    const queueDeadline = Date.now() + SEND_NOW_QUEUE_WAIT_MS
+    while (queuedPrompts(jsonl).length === 0 && Date.now() < queueDeadline) {
+      await sleep(SEND_NOW_POLL_MS)
+      jsonl = (await findTranscript(sessionId)) ?? ''
+    }
+    // 위 await 사이에 차례가 끝났거나 승인·질문·대기 취소가 시작됐을 수 있어 다시 본다
+    const lateConflict = sendNowConflict(sessionId) ?? (queuedPrompts(jsonl).length === 0 ? 'Nothing queued (claude may have taken it already)' : null)
+    if (lateConflict) {
+      res.status(409).json({ message: lateConflict })
+      return
+    }
+    // 마지막 조각이 쓰다 만 줄이면 그 줄부터 본다
+    const fromLine = jsonl.split('\n').length - 1
+    if (!host.send({ type: 'input', sessionId, data: SEND_NOW_KEYS })) {
+      res.status(503).json({ message: 'Not connected to session host' })
+      return
+    }
+    let judgement: SendNowJudgement = 'unknown'
+    const deadline = Date.now() + SEND_NOW_RECORD_TIMEOUT_MS
+    while (true) {
+      judgement = judgeSendNow((await findTranscript(sessionId)) ?? '', fromLine)
+      if (judgement !== 'unknown' || Date.now() >= deadline) break
+      await sleep(SEND_NOW_POLL_MS)
+    }
+    res.json({ outcome: judgement })
+  } finally {
+    sendNows.delete(sessionId)
+  }
+})
+
+/** 지금 보낼 수 없는 이유 (409 문구). 없으면 null. 승인·질문 화면에 Ctrl+X Ctrl+S 가 무엇을 하는지는 재지 않아 막는다 */
+function sendNowConflict(sessionId: string): string | null {
+  if (activeHandover(sessionId)) return HANDOVER_BLOCK_MESSAGE
+  const status = hookStates.get(sessionId)?.status
+  if (heldQuestions.has(sessionId) || status === 'needs-approval') return "Can't send now while claude needs approval or is asking a question"
+  if (status !== 'working') return 'Can only send now while claude is working'
+  if (unqueues.has(sessionId)) return 'Cancelling a queued message'
+  if (interrupts.has(sessionId)) return 'Stopping'
   if (btwTyping.has(sessionId)) return 'Sending a side question'
   if (scheduledSender.isTyping(sessionId)) return SCHEDULED_TYPING_MESSAGE
   return null
