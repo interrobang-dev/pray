@@ -91,6 +91,11 @@ export function nextLabel(session: Pick<Session, 'model' | 'effort' | 'modelSett
   return [nextModel ? aliasLabel(nextModel) : null, effort ?? effortChoice(session.effort)].filter(Boolean).join(' · ')
 }
 
+/** 목록 칩 글자: 모델·effort 를 바꿨으면 다음 응답을 기다리지 않고 바꾼 값("Sonnet · high" — 버전은 응답이 와야 안다), 아니면 지금 응답의 값 */
+export function listModelLabel(session: Pick<Session, 'model' | 'effort' | 'modelSetting'>): string | null {
+  return nextLabel(session) ?? modelLabel(session)
+}
+
 /** Apply 를 막는 이유 한 줄. 막을 이유가 없으면 null */
 export function blockReason(
   session: Pick<Session, 'status' | 'pendingTool' | 'shells'> & { question?: { questions: unknown[] } | null },

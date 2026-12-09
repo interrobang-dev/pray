@@ -42,7 +42,7 @@ import { Modal, Segmented } from './Modal'
 import { alertDialog, confirmDialog, promptDialog } from './Dialog'
 import { copyText } from './copyText'
 import { ModelSettingModal, useRestartingSessions } from './ModelSettingModal'
-import { blockReason, modelLabel, nextLabel } from './modelSetting'
+import { blockReason, listModelLabel, modelLabel, nextLabel } from './modelSetting'
 import { LeadModelsButton, LeadModelsModal } from './LeadModelsModal'
 import { DailyButton, DailyModal } from './DailyModal'
 import { sessionMenuEntries } from './sessionMenu'
@@ -2146,7 +2146,8 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
 
   function renderSession(session: Session, hasCwd: boolean, teamName?: string) {
     const elapsed = formatElapsed(session.lastAt, now)
-    const model = modelLabel(session)
+    const model = listModelLabel(session)
+    const isModelSwitched = nextLabel(session) !== null
     const attendance = attendanceOf(session)
     const isPresent = attendance === 'present'
     const offDuty = attendance === 'off' && session.offDuty ? offDutyLabel(session.offDuty, now) : null
@@ -2163,7 +2164,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
           {displayName(session)}
         </div>
         {model && (
-          <span className="model" title={session.model ?? undefined}>
+          <span className="model" title={isModelSwitched ? 'Switched. Shows the exact version after the next reply' : (session.model ?? undefined)}>
             {model}
           </span>
         )}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Shell } from './types'
-import { blockReason, initialChoice, isChanged, modelAlias, nextLabel, noticeLines } from './modelSetting'
+import { blockReason, initialChoice, isChanged, listModelLabel, modelAlias, nextLabel, noticeLines } from './modelSetting'
 
 const NOW = Date.parse('2026-10-26T12:00:00.000Z')
 const minutesAgo = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString()
@@ -90,5 +90,17 @@ describe('isChanged', () => {
   it('모델 또는 effort 가 다르면 true', () => {
     expect(isChanged({ model: 'opus', effort: 'auto' }, { model: 'opus', effort: 'auto' })).toBe(false)
     expect(isChanged({ model: 'opus', effort: 'auto' }, { model: 'opus', effort: 'low' })).toBe(true)
+  })
+})
+
+describe('listModelLabel', () => {
+  it('shows the switched model and effort before the next reply', () => {
+    expect(listModelLabel({ model: 'claude-opus-5-5', effort: 'high', modelSetting: { model: 'sonnet', effort: 'low' } })).toBe('Sonnet · low')
+    expect(listModelLabel({ model: 'claude-opus-5-5', effort: 'high', modelSetting: { model: 'sonnet', effort: null } })).toBe('Sonnet · high')
+  })
+  it('shows the reply model when nothing was switched', () => {
+    expect(listModelLabel({ model: 'claude-opus-5-5', effort: 'high', modelSetting: { model: 'opus', effort: 'high' } })).toBe('Opus 5.5 · high')
+    expect(listModelLabel({ model: 'claude-opus-5-5', effort: null, modelSetting: null })).toBe('Opus 5.5')
+    expect(listModelLabel({ model: null, effort: null, modelSetting: null })).toBeNull()
   })
 })
