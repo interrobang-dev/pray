@@ -17,13 +17,15 @@ const CLAUDE_COMMAND = getArg('claude') ?? process.env.PRAY_CLAUDE ?? 'claude.ex
 /** 웹 세션에만 불러오는 저장소의 mod (입력칸 제안을 서버로 보낸다). 절대 경로 */
 /** 웹 세션에 불러올 mod 폴더. 설치판 트레이는 앱 리소스의 mod 를 PRAY_APP_MOD_DIR 로 준다 (없으면 저장소 mod) */
 const MOD_DIR = process.env.PRAY_APP_MOD_DIR ?? join(import.meta.dirname, '..', '..', 'mod')
+/** 1 이면 claude 가 메모리가 모자랄 때 백그라운드 shell 을 거두지 않는다 (웹 세션 기록 isShellReapOff) */
+export const SHELL_REAP_OFF_ENV = 'CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP'
 
 /**
  * 호스트가 Claude 세션 안에서 실행됐을 때 상속되는 변수.
  * CLAUDE* 를 남겨두면 자식 claude 가 중첩 실행으로 판단해 종료하고, NO_COLOR 를 남겨두면 색 없이 렌더링한다.
- * mod 폴더(CLAUDE_CODE_PLUGIN_DIRS)는 CLAUDE* 를 지운 뒤에 넣는다
+ * mod 폴더(CLAUDE_CODE_PLUGIN_DIRS)·shell 거두기 끄기(isShellReapOff)는 CLAUDE* 를 지운 뒤에 넣는다 (호스트가 물려받은 같은 변수는 지워진다)
  */
-function childEnv(sessionId: string): Record<string, string> {
+function childEnv(sessionId: string, isShellReapOff: boolean): Record<string, string> {
   const env: Record<string, string> = {}
   for (const [key, value] of Object.entries(process.env)) {
     if (value === undefined) continue
@@ -34,6 +36,7 @@ function childEnv(sessionId: string): Record<string, string> {
   }
   env.PRAY_SESSION = sessionId
   env.CLAUDE_CODE_PLUGIN_DIRS = MOD_DIR
+  if (isShellReapOff) env[SHELL_REAP_OFF_ENV] = '1'
   return env
 }
 
@@ -101,6 +104,8 @@ interface Entry {
   killReason: KillReason | null
   /** 다시 띄우는 중(restart)이면 새 인자. onExit 가 퇴근으로 옮기지 않고 이 인자로 --resume 한다 (kill 요청이 오면 kill 이 이긴다) */
   restartArgs: string[] | null
+  /** 지금 띄운 값. restart 하면 다음에 띄울 값으로 바뀐다 */
+  isShellReapOff: boolean
 }
 
 export interface SpawnOptions {
@@ -113,6 +118,8 @@ export interface SpawnOptions {
   /** pty 크기. 다시 띄울 때(restart) 앞 pty 크기를 잇는다 — 화면 터미널 탭은 자기 크기가 바뀌기 전엔 resize 를 다시 보내지 않는다 */
   cols?: number
   rows?: number
+  /** env CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1 로 띄운다 (웹 세션 기록 isShellReapOff) */
+  isShellReapOff?: boolean
 }
 
 /** `/clear` 로 세션 ID 가 바뀐 것 하나 */
@@ -141,7 +148,7 @@ export class PtyPool extends EventEmitter {
     return this.entries.has(sessionId)
   }
 
-  spawn({ sessionId, cwd, prompt, resume, extraArgs = [], cols = 120, rows = 30 }: SpawnOptions): void {
+  spawn({ sessionId, cwd, prompt, resume, extraArgs = [], cols = 120, rows = 30, isShellReapOff = false }: SpawnOptions): void {
     if (this.entries.has(sessionId)) throw new Error(`Already running: ${sessionId}`)
     const args = resume ? ['--resume', sessionId] : ['--session-id', sessionId]
     // --mcp-config 는 값을 여러 개 받아서 첫 지시를 뒤에 두면 설정 파일 이름으로 읽고 claude 가 종료된다
@@ -153,13 +160,13 @@ export class PtyPool extends EventEmitter {
       cols,
       rows,
       cwd,
-      env: childEnv(sessionId),
+      env: childEnv(sessionId, isShellReapOff),
     })
     const ring = new RingBuffer(RING_LIMIT)
-    const entry: Entry = { sessionId, launchId: sessionId, pty: child, ring, cwd, killReason: null, restartArgs: null }
+    const entry: Entry = { sessionId, launchId: sessionId, pty: child, ring, cwd, killReason: null, restartArgs: null, isShellReapOff }
     this.entries.set(sessionId, entry)
     if (!resume) {
-      const record = { sessionId, cwd, createdAt: new Date().toISOString(), extraArgs: extraArgs.length ? extraArgs : undefined }
+      const record = { sessionId, cwd, createdAt: new Date().toISOString(), extraArgs: extraArgs.length ? extraArgs : undefined, isShellReapOff: isShellReapOff || undefined }
       updateHq(`추가 ${sessionId}`, () => addWebSession(record))
     }
 
@@ -220,15 +227,18 @@ export class PtyPool extends EventEmitter {
    * 근무 중인 웹 세션을 extraArgs 를 바꿔 다시 띄운다 (모델·effort 바꾸기). webSessions 기록을 먼저 바꾸고 claude 를 끄면
    * onExit 가 퇴근으로 옮기지 않고 그 인자로 --resume 한다. 프로세스가 없거나(휴식·퇴근) 끝나는 중이거나 기록이 없으면 던지고
    * 아무것도 바꾸지 않는다 (hq.json 을 못 쓰면 그 오류도 던진다 — 기록이 옛 인자인 채 끄면 다음 호스트가 옛 인자로 resume 한다).
-   * 다시 띄우는 중에 또 오면 기록·인자만 새것으로 바꾼다 (이미 끄는 중이다)
+   * 다시 띄우는 중에 또 오면 기록·인자만 새것으로 바꾼다 (이미 끄는 중이다).
+   * isShellReapOff 를 빼면(모델 바꾸기·그냥 다시 띄우기) 지금 값 그대로 다시 띄운다
    */
-  restart(sessionId: string, extraArgs: string[]): void {
+  restart(sessionId: string, extraArgs: string[], isShellReapOff?: boolean): void {
     const entry = this.entries.get(sessionId)
     if (!entry) throw new Error(`Not running: ${sessionId}`)
     if (entry.killReason) throw new Error(`Ending: ${sessionId}`)
-    if (!setWebSessionArgs(sessionId, extraArgs)) throw new Error(`No web session record: ${sessionId}`)
+    const nextShellReapOff = isShellReapOff ?? entry.isShellReapOff
+    if (!setWebSessionArgs(sessionId, extraArgs, nextShellReapOff)) throw new Error(`No web session record: ${sessionId}`)
     const isRestarting = entry.restartArgs !== null
     entry.restartArgs = extraArgs
+    entry.isShellReapOff = nextShellReapOff
     if (!isRestarting) entry.pty.kill()
   }
 
@@ -267,7 +277,7 @@ export class PtyPool extends EventEmitter {
   /** restart 로 끈 claude 를 같은 폴더·pty 크기·새 인자로 --resume 한다. 띄우지 못하면 claude 가 오류로 끝난 것과 같게 퇴근(error)으로 옮긴다 */
   private resumeAfterRestart(sessionId: string, entry: Entry, extraArgs: string[]): void {
     try {
-      this.spawn({ sessionId, cwd: entry.cwd, resume: true, extraArgs, cols: entry.pty.cols, rows: entry.pty.rows })
+      this.spawn({ sessionId, cwd: entry.cwd, resume: true, extraArgs, cols: entry.pty.cols, rows: entry.pty.rows, isShellReapOff: entry.isShellReapOff })
       console.log(`restart → resume ${sessionId}`)
     } catch (error) {
       console.error(`restart 뒤 resume 실패 ${sessionId}`, error)

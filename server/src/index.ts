@@ -2673,6 +2673,52 @@ app.put('/api/sessions/:id/model', async (req, res) => {
 })
 
 /**
+ * 근무 중인 웹 세션의 shell 거두기 끄기 `{ isOff }` — 켜면 claude 를 env CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1 로, 끄면 그 변수 없이
+ * 같은 extraArgs 로 --resume 해 다시 띄운다 (restart-session 의 isShellReapOff. 호스트가 hq 기록에 남겨 이후 resume 에도 그대로).
+ * 지금 기록 값과 같으면 { isRestarted: false }, 아니면 다시 뜨기를 기다리지 않고 { isRestarted: true }. 모델 변경과 같은 404·409·503
+ */
+app.put('/api/sessions/:id/shell-reap', async (req, res) => {
+  const sessionId = req.params.id
+  if (!isSessionId(sessionId)) {
+    res.status(400).json({ message: 'Invalid session ID' })
+    return
+  }
+  const { isOff } = (req.body ?? {}) as { isOff?: unknown }
+  if (typeof isOff !== 'boolean') {
+    res.status(400).json({ message: 'isOff (boolean) required' })
+    return
+  }
+  if (!host.isReachable) {
+    res.status(503).json({ message: 'Not connected to session host' })
+    return
+  }
+  if (!host.sessions.some((s) => s.sessionId === sessionId)) {
+    res.status(404).json({ message: 'Not an on-duty web session' })
+    return
+  }
+  const record = listWebSessions().find((r) => r.sessionId === sessionId)
+  if (!record) {
+    res.status(404).json({ message: 'No web session record' })
+    return
+  }
+  if ((record.isShellReapOff === true) === isOff) {
+    res.json({ isRestarted: false })
+    return
+  }
+  const jsonl = await findTranscript(sessionId)
+  const conflict = modelChangeConflict(sessionId, jsonl, 'restart')
+  if (conflict) {
+    res.status(409).json({ message: conflict })
+    return
+  }
+  if (!host.send({ type: 'restart-session', sessionId, extraArgs: record.extraArgs ?? [], isShellReapOff: isOff })) {
+    res.status(503).json({ message: 'Not connected to session host' })
+    return
+  }
+  res.json({ isRestarted: true })
+})
+
+/**
  * 근무 중인 웹 세션을 같은 extraArgs 로 끄고 --resume 으로 다시 띄운다 (restart-session. 화면은 Claude Code 업데이트 안내 줄의 [Restart] —
  * 다시 뜬 claude 는 지금 설치된 버전이다). 모델 변경과 같은 404·409·503 이고 다시 뜨기를 기다리지 않고 {}
  */

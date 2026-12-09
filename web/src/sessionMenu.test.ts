@@ -24,6 +24,13 @@ describe('sessionMenuEntries', () => {
     expect(sessionMenuEntries({ kind: 'web', attendance: 'break', isAlive: false, status, isAssistant: true })).toEqual([])
     expect(sessionMenuEntries({ kind: 'web', attendance: 'off', isAlive: false, status, isAssistant: true })).not.toContain('hand-over')
   })
+  it('isShellReapOff 를 주는 서버면 근무 중인 웹 세션만 모델 다음에 shell 거두기 항목', () => {
+    expect(sessionMenuEntries({ kind: 'web', attendance: 'present', isAlive: true, status, isShellReapOff: false })).toEqual(['rename', 'model', 'shell-reap', 'separator', 'end'])
+    expect(sessionMenuEntries({ kind: 'web', attendance: 'present', isAlive: true, status, isShellReapOff: true, isResting: false })).toEqual(['rename', 'model', 'shell-reap', 'rest', 'separator', 'end'])
+    expect(sessionMenuEntries({ kind: 'web', attendance: 'break', isAlive: false, status, isShellReapOff: true })).toEqual(['rename'])
+    expect(sessionMenuEntries({ kind: 'web', attendance: 'off', isAlive: false, status, isShellReapOff: true })).not.toContain('shell-reap')
+    expect(sessionMenuEntries({ kind: 'external', attendance: 'present', isAlive: true, status, isShellReapOff: false })).toEqual(['rename'])
+  })
   it('휴식 웹 세션은 이름만', () => {
     expect(sessionMenuEntries({ kind: 'web', attendance: 'break', isAlive: false, status })).toEqual(['rename'])
   })

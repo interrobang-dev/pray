@@ -22,9 +22,10 @@ export type ClientMessage =
   | { type: 'resume'; sessionId: string }
   /**
    * 근무 중인 웹 세션을 extraArgs 를 바꿔 다시 띄운다 (모델·effort 바꾸기): webSessions 기록을 바꾸고 claude 를 끈 뒤
-   * 퇴근으로 옮기지 않고 바로 --resume 한다. 프로세스·기록이 없으면 error 만 보내고 아무것도 바꾸지 않는다
+   * 퇴근으로 옮기지 않고 바로 --resume 한다. 프로세스·기록이 없으면 error 만 보내고 아무것도 바꾸지 않는다.
+   * isShellReapOff 를 주면 shell 거두기 끄기(env CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1)도 그 값으로 바꾸고, 빼면 지금 값 그대로 (옛 호스트는 무시한다)
    */
-  | { type: 'restart-session'; sessionId: string; extraArgs: string[] }
+  | { type: 'restart-session'; sessionId: string; extraArgs: string[]; isShellReapOff?: boolean }
   /** 퇴근 기록과 그 세션 이름을 지운다 */
   | { type: 'forget'; sessionId: string }
   /** 호스트 스스로 종료 (0 이 아닌 코드). 트레이 앱이 3초 뒤 새 코드로 다시 띄운다 */

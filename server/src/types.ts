@@ -59,6 +59,11 @@ export interface Session {
    * 모델은 마지막 응답의 모델, effort 는 사용자 전역 설정). 외부 세션은 null. 바꾸기는 PUT /api/sessions/:id/model
    */
   modelSetting: ModelSetting | null
+  /**
+   * 웹 세션(근무·휴식·퇴근)의 hq 기록이 shell 거두기 끄기(isShellReapOff)면 true — claude 를 env CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1 로
+   * 띄운다(띄울 것이다). 외부 세션은 false. 바꾸기는 PUT /api/sessions/:id/shell-reap
+   */
+  isShellReapOff: boolean
   /** 다음 차례에 다시 읽을 문맥 크기 (jsonl 마지막 claude 응답 usage. 압축 뒤 다음 응답까지·응답이 없으면 null). 모델을 바꾸면 다음 차례에 이만큼 캐시를 다시 쓴다 */
   contextTokens: number | null
   /** 마지막 차례(마지막 사람 입력 뒤) 주 대화 응답들의 입력 쪽 usage 합 — 화면 캐시율. 그 차례에 응답이 없으면 null (transcript.ts) */

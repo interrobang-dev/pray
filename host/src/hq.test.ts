@@ -283,6 +283,19 @@ describe('off duty records', () => {
     expect(listWebSessions()).toEqual([{ ...record, extraArgs: ['--name', '팀장', '--model', 'opus'] }, { ...record, sessionId: 'b' }])
   })
 
+  it('sets and clears isShellReapOff only when given, and carries it off duty and back', () => {
+    addWebSession(record)
+    expect(setWebSessionArgs('a', ['--model', 'opus'], true)).toBe(true)
+    expect(listWebSessions()[0]).toEqual({ ...record, extraArgs: ['--model', 'opus'], isShellReapOff: true })
+    setWebSessionArgs('a', ['--model', 'sonnet'])
+    expect(listWebSessions()[0].isShellReapOff).toBe(true)
+    moveToOffDuty('a', end)
+    expect(listOffDuty()[0].isShellReapOff).toBe(true)
+    expect(returnFromOffDuty('a')?.isShellReapOff).toBe(true)
+    setWebSessionArgs('a', ['--model', 'sonnet'], false)
+    expect(listWebSessions()[0]).toEqual({ ...record, extraArgs: ['--model', 'sonnet'] })
+  })
+
   it('does nothing for sessions without a record', () => {
     addGroup('개발')
     const before = readFileSync(hqPath, 'utf8')

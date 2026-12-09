@@ -467,6 +467,7 @@ export async function listSessions(
         model: transcript?.model ?? null,
         effort: transcript?.effort ?? null,
         modelSetting: isWeb ? modelSettingOf(record?.extraArgs ?? []) : null,
+        isShellReapOff: isWeb && record?.isShellReapOff === true,
         contextTokens: transcript?.contextTokens ?? null,
         turnUsage: transcript?.turnUsage ?? null,
         pendingTool: hook?.pendingTool ?? null,

@@ -69,6 +69,8 @@ export interface Session {
   gender?: 'male' | 'female' | null
   /** 웹 세션이 다음에 뜰 때 쓰는 모델·effort 설정. 칸이 null 이면 설정 없음, 외부 세션은 null. 옛 서버 응답에는 빠져 있다 (현재 모델 기준으로 본다) */
   modelSetting?: { model: string | null; effort: string | null } | null
+  /** 웹 세션이 메모리가 모자라도 백그라운드 shell 을 거두지 않게(env CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1) 떠 있거나 다음에 그렇게 뜬다. 외부 세션은 false, 옛 서버 응답에는 빠져 있다 (메뉴 항목이 없다) */
+  isShellReapOff?: boolean
   /** 다음 차례에 다시 읽을 문맥 크기 (토큰). 모르면 null, 옛 서버 응답에는 빠져 있다 */
   contextTokens?: number | null
   /** 마지막 차례(마지막 사람 입력 뒤) 응답들의 입력 쪽 usage 합 — 입력 상자 아래 캐시율. 그 차례에 응답이 없으면 null, 옛 서버 응답에는 빠져 있다 */

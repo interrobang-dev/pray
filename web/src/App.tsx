@@ -2087,6 +2087,8 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
           return restartingIds.has(session.id)
             ? { label: 'Model & effort…', onClick: () => undefined, isDisabled: true, title: 'Restarting…' }
             : { label: 'Model & effort…', onClick: () => setModelModalSessionId(session.id) }
+        case 'shell-reap':
+          return shellReapMenuItem(session)
         case 'rest':
           return restMenuItems(session)
         case 'hand-over':
@@ -2106,6 +2108,34 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
           return { label: 'Delete record', onClick: () => void deleteRecord(session.id) }
       }
     })
+  }
+
+  /** 세션 줄 ⋯ 메뉴의 shell 거두기 켜고 끄기. 끄면 사라지는 것이 있으면 모델 변경 창과 같은 이유로 막는다 */
+  function shellReapMenuItem(session: Session): MenuItem {
+    const label = session.isShellReapOff ? 'Restart with shell reaping on' : 'Restart with shell reaping off'
+    if (restartingIds.has(session.id)) return { label, onClick: () => undefined, isDisabled: true, title: 'Restarting…' }
+    const reason = blockReason(session, queuedSessionId === session.id)
+    if (reason) return { label, onClick: () => undefined, isDisabled: true, title: reason }
+    return { label, onClick: () => void setShellReapOff(session, !session.isShellReapOff) }
+  }
+
+  /** PUT /shell-reap: 확인 창 뒤 같은 대화로 다시 띄운다. 받아들이면 모델 변경처럼 "Restarting…" */
+  async function setShellReapOff(session: Session, isOff: boolean) {
+    const message = isOff
+      ? "Restart this session so background shells aren't reaped under memory pressure?\nIt resumes the same conversation in a few seconds."
+      : 'Restart this session with background shell reaping back on?\nIt resumes the same conversation in a few seconds.'
+    if (!(await confirmDialog(message, { title: displayName(session), confirmLabel: 'Restart' }))) return
+    try {
+      const response = await postJson(`/api/sessions/${session.id}/shell-reap`, 'PUT', { isOff })
+      const body = (await response.json().catch(() => ({}))) as { isRestarted?: boolean; message?: string }
+      if (response.ok) {
+        if (body.isRestarted) beginRestart(session.id)
+        return
+      }
+      void alertDialog(`Couldn't restart: ${body.message ?? `HTTP ${response.status}`}`)
+    } catch {
+      void alertDialog("Couldn't restart: Network error")
+    }
   }
 
   /**
@@ -2171,6 +2201,11 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
         <div className="meta">
           {isPresent && session.status === 'needs-approval' && <span className="badge needs-approval">{statusLabel[session.status]}</span>}
           {attendance === 'break' && <span className="badge">Break</span>}
+          {session.isShellReapOff && (
+            <span className="badge shell-reap-off" title="Background shells are not reaped under memory pressure">
+              No reap
+            </span>
+          )}
           {/* 시각(퇴근은 이유 · 시각)과 ⋯ 는 한 칸에 겹쳐 있어 줄 폭이 안 바뀐다. 마우스를 올리면 시각이 숨고 ⋯ 가 보인다 */}
           <SessionTail menuItems={!isNarrow && !isTouch ? sessionMenuItems(session) : null}>
             {offDuty ? (

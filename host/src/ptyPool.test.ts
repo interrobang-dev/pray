@@ -82,6 +82,32 @@ describe('PtyPool child env', () => {
   })
 })
 
+describe('PtyPool shell reaping off', () => {
+  function spawnedEnv(): Record<string, string> {
+    return vi.mocked(pty.spawn).mock.lastCall![2].env as Record<string, string>
+  }
+
+  it('sets CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1 only when asked, even though inherited CLAUDE* are dropped', () => {
+    vi.stubEnv('CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP', '1')
+    try {
+      new PtyPool().spawn({ sessionId: SESSION_ID, cwd: 'D:/repo' })
+      expect(spawnedEnv().CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP).toBeUndefined()
+      new PtyPool().spawn({ sessionId: SESSION_ID, cwd: 'D:/repo', resume: true, isShellReapOff: true })
+      expect(spawnedEnv().CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP).toBe('1')
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('records it on a new spawn only when on', () => {
+    vi.mocked(addWebSession).mockClear()
+    new PtyPool().spawn({ sessionId: SESSION_ID, cwd: 'D:/repo', isShellReapOff: true })
+    expect(addWebSession).toHaveBeenLastCalledWith(expect.objectContaining({ isShellReapOff: true }))
+    new PtyPool().spawn({ sessionId: SESSION_ID, cwd: 'D:/repo' })
+    expect(vi.mocked(addWebSession).mock.lastCall![0].isShellReapOff).toBeUndefined()
+  })
+})
+
 describe('PtyPool.resize', () => {
   it('does not throw when the pty has already exited', () => {
     const exitedPty = {
@@ -245,7 +271,7 @@ describe('PtyPool.restart', () => {
     pool.on('exit', () => events.push('exit'))
     pool.on('change', () => events.push('change'))
     pool.restart(SESSION_ID, NEW_ARGS)
-    expect(setWebSessionArgs).toHaveBeenCalledWith(SESSION_ID, NEW_ARGS)
+    expect(setWebSessionArgs).toHaveBeenCalledWith(SESSION_ID, NEW_ARGS, false)
     expect(spawned(0).kill).toHaveBeenCalledTimes(1)
 
     exit(spawned(0), 1)
@@ -311,9 +337,25 @@ describe('PtyPool.restart', () => {
     pool.restart(SESSION_ID, NEW_ARGS)
     pool.restart(SESSION_ID, latest)
     expect(spawned(0).kill).toHaveBeenCalledTimes(1)
-    expect(setWebSessionArgs).toHaveBeenLastCalledWith(SESSION_ID, latest)
+    expect(setWebSessionArgs).toHaveBeenLastCalledWith(SESSION_ID, latest, false)
     exit(spawned(0), 1)
     expect(vi.mocked(pty.spawn).mock.calls[1][1]).toEqual(['--resume', SESSION_ID, ...latest])
+  })
+
+  it('turns shell reaping off (and back on) with the same args, and keeps it when not given', () => {
+    const pool = startPool()
+    pool.restart(SESSION_ID, EXTRA_ARGS, true)
+    expect(setWebSessionArgs).toHaveBeenLastCalledWith(SESSION_ID, EXTRA_ARGS, true)
+    exit(spawned(0), 1)
+    expect((vi.mocked(pty.spawn).mock.calls[1][2].env as Record<string, string>).CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP).toBe('1')
+    // 모델 바꾸기는 값을 안 준다 → 그대로 켜 둔다
+    pool.restart(SESSION_ID, NEW_ARGS)
+    expect(setWebSessionArgs).toHaveBeenLastCalledWith(SESSION_ID, NEW_ARGS, true)
+    exit(spawned(1), 1)
+    expect((vi.mocked(pty.spawn).mock.calls[2][2].env as Record<string, string>).CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP).toBe('1')
+    pool.restart(SESSION_ID, NEW_ARGS, false)
+    exit(spawned(2), 1)
+    expect((vi.mocked(pty.spawn).mock.calls[3][2].env as Record<string, string>).CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP).toBeUndefined()
   })
 
   it('moves the session off duty as an error when it cannot be started again', () => {

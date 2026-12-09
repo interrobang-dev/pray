@@ -22,6 +22,7 @@ const session = (fields: Partial<Session>): Session => ({
   model: 'claude-sonnet-5-5',
   effort: 'high',
   modelSetting: null,
+  isShellReapOff: false,
   contextTokens: 123456,
   turnUsage: null,
   pendingTool: null,

@@ -39,9 +39,9 @@ describe('listSessions attendance', () => {
   it('sorts sessions into on duty, break and off duty, and leaves out ended external and hook-only sessions', async () => {
     const hooks = new Map<string, HookState>([['hook-only', { status: 'my-turn' } as HookState]])
     const hostList = new Map([['web-present', 'd:/repo']])
-    const recorded = [record('web-present'), record('web-break')]
+    const recorded = [{ ...record('web-present'), isShellReapOff: true }, record('web-break')]
     const offDuty = [
-      { ...record('web-off'), endedAt: '2026-10-31T01:00:00.000Z', reason: 'released' as const, exitCode: null },
+      { ...record('web-off'), isShellReapOff: true, endedAt: '2026-10-31T01:00:00.000Z', reason: 'released' as const, exitCode: null },
       { ...record('off-resumed-in-terminal'), endedAt: '2026-10-31T01:00:00.000Z', reason: 'exit' as const, exitCode: 0 },
     ]
     const sessions = await listSessions(hooks, hostList, [], {}, new Map(), new Map(), recorded, offDuty)
@@ -57,6 +57,8 @@ describe('listSessions attendance', () => {
     expect(view('external-live')).toEqual({ attendance: 'present', kind: 'external', isAlive: true, reason: null })
     // 터미널에서 직접 resume 한 퇴근 세션은 근무 중인 외부 세션
     expect(view('off-resumed-in-terminal')).toEqual({ attendance: 'present', kind: 'external', isAlive: true, reason: null })
+    // shell 거두기 끄기는 웹 세션 기록(근무·퇴근)에서 온다. 외부 세션이 된 퇴근 기록은 false
+    expect(['web-present', 'web-break', 'web-off', 'external-live'].map((id) => byId[id].isShellReapOff)).toEqual([true, false, true, false])
   })
 
   it('목록의 마지막 말은 앞부분이고 상태(끝 물음표)는 전문으로 판정한다', async () => {

@@ -80,7 +80,7 @@ function handle(socket: Socket, message: ClientMessage): void {
       return
     case 'restart-session':
       try {
-        pool.restart(message.sessionId, message.extraArgs)
+        pool.restart(message.sessionId, message.extraArgs, message.isShellReapOff)
         console.log(`restart-session ${message.sessionId}`)
       } catch (error) {
         console.error(`restart-session 실패 ${message.sessionId}`, error)
@@ -122,7 +122,7 @@ function resumeOffDuty(socket: Socket, sessionId: string): void {
   try {
     const record = listOffDuty().find((r) => r.sessionId === sessionId)
     if (!record) throw new Error('No off-duty record')
-    pool.spawn({ sessionId, cwd: record.cwd, resume: true, extraArgs: record.extraArgs })
+    pool.spawn({ sessionId, cwd: record.cwd, resume: true, extraArgs: record.extraArgs, isShellReapOff: record.isShellReapOff === true })
     console.log(`resume (퇴근 기록) ${sessionId} cwd=${record.cwd}`)
   } catch (error) {
     console.error(`resume 실패 ${sessionId}`, error)
@@ -161,7 +161,7 @@ function resumeWebSessions(): void {
     // 꺼져 있던 사이(옛 호스트 코드 때 포함) `/clear` 로 바뀐 ID 면 새 ID 로 resume 한다. 옛 ID 로 resume 하면 /clear 전 대화로 돌아간다
     const sessionId = followClearedId(record.sessionId, clearEdges)
     try {
-      pool.spawn({ sessionId, cwd: record.cwd, resume: true, extraArgs: record.extraArgs })
+      pool.spawn({ sessionId, cwd: record.cwd, resume: true, extraArgs: record.extraArgs, isShellReapOff: record.isShellReapOff === true })
       console.log(`resume ${sessionId} cwd=${record.cwd}`)
     } catch (error) {
       console.error(`resume 실패 ${record.sessionId}`, error)

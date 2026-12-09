@@ -17,6 +17,11 @@ export interface WebSessionRecord {
   createdAt: string
   /** spawn 때 claude 에 넘긴 추가 인자. resume 때 다시 넘긴다 (--name, --permission-mode, --append-system-prompt 등) */
   extraArgs?: string[]
+  /**
+   * true 면 claude 를 env CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1 로 띄운다 (메모리가 모자라도 백그라운드 shell 을 거두지 않는다).
+   * spawn·resume·restart 모두 이 값으로 띄우고 퇴근 기록으로 옮겨도 같이 간다. 없으면 끈 것
+   */
+  isShellReapOff?: boolean
   /** `/clear` 로 바뀌기 전의 세션 ID (오래된 것 먼저). 화면이 옛 ID 로 고른 패널을 새 ID 로 따라간다 (renameSessionId) */
   formerSessionIds?: string[]
 }
@@ -224,12 +229,17 @@ export function addWebSession(record: WebSessionRecord): void {
   writeHq(hq)
 }
 
-/** webSessions 기록의 extraArgs 를 바꾼다 (모델·effort 바꾸기). 기록이 없으면 아무것도 쓰지 않고 false */
-export function setWebSessionArgs(sessionId: string, extraArgs: string[]): boolean {
+/**
+ * webSessions 기록의 extraArgs 를 바꾼다 (모델·effort 바꾸기). isShellReapOff 를 주면 그것도 바꾼다 (false 는 칸을 지운다).
+ * 기록이 없으면 아무것도 쓰지 않고 false
+ */
+export function setWebSessionArgs(sessionId: string, extraArgs: string[], isShellReapOff?: boolean): boolean {
   const hq = readHq()
   const record = hq.webSessions.find((s) => s.sessionId === sessionId)
   if (!record) return false
   record.extraArgs = extraArgs
+  if (isShellReapOff === true) record.isShellReapOff = true
+  else if (isShellReapOff === false) delete record.isShellReapOff
   writeHq(hq)
   return true
 }
