@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { NotificationPatch, ToastDurationKey } from '@pray/host/notificationSettings'
+import type { NotificationPatch, ToastDurationKey, ToastPosition, ToastSize, ToastStyle } from '@pray/host/notificationSettings'
 import { Segmented } from './Modal'
 import {
   DURATION_OPTIONS,
@@ -114,20 +114,13 @@ export function NotificationsTab() {
       <section className="appearance-section">
         <NotificationRow label="Notifications" description={null} isOn={settings.enabled} isDisabled={false} onToggle={(value) => change({ enabled: value })} />
       </section>
-      <section className="appearance-section">
-        <span className="appearance-label">Style</span>
-        <Segmented value={settings.toastStyle} options={STYLE_OPTIONS} onChange={(toastStyle) => change({ toastStyle })} />
-      </section>
-      <section className={`appearance-section notifications-toast${isPray ? '' : ' is-off'}`}>
+      <section className="appearance-section notifications-toast">
+        <ToastPreview style={settings.toastStyle} size={settings.toastSize} position={settings.toastPosition} onChange={(toastPosition) => change({ toastPosition })} />
         <div className="appearance-section">
-          <span className="appearance-label">Position</span>
-          <Segmented
-            value={settings.toastPosition}
-            options={POSITION_OPTIONS.map((option) => ({ ...option, isDisabled: !isPray, hint: prayOnly }))}
-            onChange={(toastPosition) => change({ toastPosition })}
-          />
+          <span className="appearance-label">Style</span>
+          <Segmented value={settings.toastStyle} options={STYLE_OPTIONS} onChange={(toastStyle) => change({ toastStyle })} />
         </div>
-        <div className="appearance-section">
+        <div className={`appearance-section${isPray ? '' : ' is-off'}`}>
           <span className="appearance-label">Size</span>
           <Segmented
             value={settings.toastSize}
@@ -177,6 +170,114 @@ export function NotificationsTab() {
         </p>
       )}
     </div>
+  )
+}
+
+/**
+ * 미리보기 화면: 작업 표시줄이 있는 작은 화면에 지금 방식·크기·위치의 토스트를 그린다. Pray 토스트면 화면 위쪽을 4등분한 칸이
+ * 버튼이라 모서리를 눌러 위치를 고르고(고르지 않은 모서리는 점선 자리), Windows 알림이면 Windows 가 정하는 오른쪽 아래에
+ * Windows 모양으로 그리고 위치는 잠긴다 (골라 둔 값은 남는다)
+ */
+const POSITION_AT: Record<ToastPosition, { x: 0 | 1; y: 0 | 1 }> = {
+  'top-left': { x: 0, y: 0 },
+  'top-right': { x: 1, y: 0 },
+  'bottom-left': { x: 0, y: 1 },
+  'bottom-right': { x: 1, y: 1 },
+}
+
+function ToastPreview({
+  style,
+  size,
+  position,
+  onChange,
+}: {
+  style: ToastStyle
+  size: ToastSize
+  position: ToastPosition
+  onChange: (value: ToastPosition) => void
+}) {
+  const refs = useRef<Partial<Record<ToastPosition, HTMLButtonElement | null>>>({})
+  const isPray = style === 'pray'
+  /** 화살표 키: 라디오 묶음처럼 옆·위아래 모서리로 옮기고 바로 고른다 */
+  function move(event: React.KeyboardEvent, from: ToastPosition) {
+    const at = POSITION_AT[from]
+    const next = { ...at }
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') next.x = at.x === 0 ? 1 : 0
+    else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') next.y = at.y === 0 ? 1 : 0
+    else return
+    event.preventDefault()
+    const target = POSITION_OPTIONS.find((option) => POSITION_AT[option.value].x === next.x && POSITION_AT[option.value].y === next.y)
+    if (!target) return
+    onChange(target.value)
+    refs.current[target.value]?.focus()
+  }
+  const positionLabel = POSITION_OPTIONS.find((option) => option.value === position)?.label ?? ''
+  const sizeLabel = SIZE_OPTIONS.find((option) => option.value === size)?.label ?? ''
+  return (
+    <div className="toast-preview">
+      <div className={`toast-screen${isPray ? '' : ' is-windows'}`} role="radiogroup" aria-label="Position">
+        {POSITION_OPTIONS.map((option) => {
+          const isChecked = option.value === position
+          return (
+            <button
+              key={option.value}
+              ref={(element) => {
+                refs.current[option.value] = element
+              }}
+              type="button"
+              role="radio"
+              aria-checked={isChecked}
+              aria-label={option.label}
+              title={isPray ? option.label : 'Pray toast only'}
+              tabIndex={isChecked ? 0 : -1}
+              disabled={!isPray}
+              className={`toast-screen-corner is-${option.value}`}
+              onClick={() => onChange(option.value)}
+              onKeyDown={(event) => move(event, option.value)}
+            >
+              {isPray && (isChecked ? <MiniPrayToast size={size} /> : <span className={`toast-screen-slot is-${size}`} />)}
+            </button>
+          )
+        })}
+        {!isPray && <MiniWindowsToast />}
+        <span className="toast-screen-taskbar" aria-hidden="true" />
+      </div>
+      <span className="toast-preview-label">{isPray ? `${positionLabel} · ${sizeLabel}` : 'Windows decides the place and look'}</span>
+    </div>
+  )
+}
+
+/** Pray 토스트 축소판: 얼굴 · 제목 · 한 줄 (Standard 는 + 회색 팀 줄) · × */
+function MiniPrayToast({ size }: { size: ToastSize }) {
+  return (
+    <span className={`mini-toast is-${size}`} aria-hidden="true">
+      <span className="mini-toast-face" />
+      <span className="mini-toast-lines">
+        <span className="mini-toast-line is-title" />
+        <span className="mini-toast-line" />
+        {size === 'standard' && <span className="mini-toast-line is-muted" />}
+      </span>
+      <span className="mini-toast-close" />
+    </span>
+  )
+}
+
+/** Windows 알림 축소판: 앱 이름 줄 아래 얼굴 · 제목 · 한 줄, 늘 오른쪽 아래 */
+function MiniWindowsToast() {
+  return (
+    <span className="mini-toast is-windows" aria-hidden="true">
+      <span className="mini-toast-app">
+        <span className="mini-toast-logo" />
+        <span className="mini-toast-line is-muted" />
+      </span>
+      <span className="mini-toast-body">
+        <span className="mini-toast-face" />
+        <span className="mini-toast-lines">
+          <span className="mini-toast-line is-title" />
+          <span className="mini-toast-line" />
+        </span>
+      </span>
+    </span>
   )
 }
 

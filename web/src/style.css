@@ -3036,12 +3036,164 @@ li.group.drop-after::after {
 .notification-duration:disabled {
   opacity: 0.45;
 }
-/* Pray 토스트 위치·크기: Windows 알림을 고르면 흐리고 잠긴다 (골라 둔 값은 남는다) */
+/* 토스트 미리보기 + 방식·크기: Windows 알림을 고르면 크기가 흐리고 잠긴다 (골라 둔 값은 남는다) */
 .notifications-toast {
   gap: 12px;
 }
-.notifications-toast.is-off > .appearance-section {
+.notifications-toast > .appearance-section.is-off {
   opacity: 0.45;
+}
+/* 미리보기 화면 (NotificationsTab ToastPreview): 테두리 = 화면 베젤, 아래 줄 = 작업 표시줄. 위쪽 4칸이 위치 버튼 */
+.toast-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.toast-screen {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr 12px;
+  box-sizing: border-box;
+  width: min(100%, 320px);
+  aspect-ratio: 16 / 10;
+  border: 6px solid var(--surface-3);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  overflow: hidden;
+}
+.toast-screen-taskbar {
+  grid-column: 1 / -1;
+  background: var(--surface-2);
+}
+.toast-screen-corner {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 8px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.toast-screen-corner:focus-visible {
+  outline-offset: -2px;
+}
+.toast-screen-corner.is-top-right,
+.toast-screen-corner.is-bottom-right {
+  justify-content: flex-end;
+}
+.toast-screen-corner.is-bottom-left,
+.toast-screen-corner.is-bottom-right {
+  align-items: flex-end;
+}
+.toast-screen-corner:disabled {
+  cursor: default;
+}
+/* 고르지 않은 모서리: 토스트 크기의 점선 자리, 올리면 강조색 */
+.toast-screen-slot {
+  box-sizing: border-box;
+  width: 88%;
+  height: 33px;
+  border: 1px dashed var(--line);
+  border-radius: 4px;
+}
+.toast-screen-slot.is-compact {
+  width: 72%;
+  height: 24px;
+}
+.toast-screen-corner:hover .toast-screen-slot {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+/* 토스트 축소판: 떠 있는 면 + 얼굴 원 + 글 줄 막대 */
+.mini-toast {
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  width: 88%;
+  padding: 6px;
+  border-radius: 5px;
+  background: var(--pop-bg);
+  box-shadow: 0 0 0 1px var(--pop-ring), var(--shadow-pop);
+}
+.mini-toast.is-compact {
+  width: 72%;
+  padding: 5px;
+}
+.mini-toast-face {
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--ring-my-turn);
+  border-radius: 50%;
+  background: var(--surface-2);
+}
+.mini-toast.is-compact .mini-toast-face {
+  width: 14px;
+  height: 14px;
+}
+.mini-toast-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  padding-top: 1px;
+}
+.mini-toast-line {
+  height: 4px;
+  width: 90%;
+  border-radius: var(--radius-pill);
+  background: var(--muted);
+}
+.mini-toast-line.is-title {
+  width: 55%;
+  background: var(--text);
+}
+.mini-toast-line.is-muted {
+  width: 45%;
+  background: var(--line);
+}
+.mini-toast-close {
+  flex-shrink: 0;
+  width: 4px;
+  height: 4px;
+  border-radius: 1px;
+  background: var(--muted);
+}
+/* Windows 알림 축소판: 늘 오른쪽 아래(작업 표시줄 위), 위에 앱 이름 줄 */
+.mini-toast.is-windows {
+  position: absolute;
+  right: 6px;
+  bottom: 18px;
+  flex-direction: column;
+  gap: 5px;
+  width: 46%;
+}
+.mini-toast-app,
+.mini-toast-body {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+.mini-toast-body {
+  align-items: flex-start;
+  gap: 5px;
+}
+.mini-toast-logo {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+.toast-preview-label {
+  font-size: calc(12px * var(--font-scale));
+  color: var(--muted);
 }
 .notifications-test {
   display: flex;
@@ -10715,12 +10867,6 @@ button.machine-row:hover:not(:disabled) {
   .notification-duration,
   .notifications-test button {
     min-height: 40px;
-  }
-  /* 위치 넷은 2×2 (한 줄이면 360 폭에서 글이 잘린다) */
-  .notifications-toast .segmented:has(> button:nth-child(4)) {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    border-radius: var(--radius-lg);
   }
   .appearance-tabs button {
     min-height: 40px;
