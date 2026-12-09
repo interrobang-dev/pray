@@ -1,6 +1,6 @@
 {
   "name": "@pray/desktop",
-  "version": "0.5.7",
+  "version": "0.5.8",
   "description": "Pray tray app",
   "private": true,
   "main": "dist/main.js",
