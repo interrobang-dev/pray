@@ -422,6 +422,22 @@ export function Composer({ ref, sessionId, isWritable, isAsking, isHandingOver, 
     if (!isNothingToSend) submit()
   }
 
+  // 흐린 제안 글이 한 줄에서 잘렸을 때만 입력칸 툴팁으로 전체 글을 보인다 (다 보이면 툴팁이 같은 글을 되풀이할 뿐이다)
+  const ghostRef = useRef<HTMLSpanElement>(null)
+  const [isSuggestionCut, setIsSuggestionCut] = useState(false)
+  useLayoutEffect(() => {
+    const ghost = ghostRef.current
+    if (!ghost) {
+      setIsSuggestionCut(false)
+      return
+    }
+    const measure = () => setIsSuggestionCut(ghost.scrollWidth > ghost.clientWidth)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(ghost)
+    return () => observer.disconnect()
+  }, [suggestion, isWritable])
+
   if (!isWritable) return null
   return (
     <>
@@ -496,7 +512,7 @@ export function Composer({ ref, sessionId, isWritable, isAsking, isHandingOver, 
           <MicIcon />
         </button>
       )}
-      <div className="composer-field" title={suggestion ?? undefined}>
+      <div className="composer-field" title={isSuggestionCut && suggestion ? suggestion : undefined}>
         <textarea
           ref={composerRef}
           value={draft}
@@ -519,7 +535,7 @@ export function Composer({ ref, sessionId, isWritable, isAsking, isHandingOver, 
           autoFocus={!window.matchMedia(TOUCH_QUERY).matches}
         />
         {suggestion && (
-          <span className="composer-ghost" aria-hidden="true">
+          <span ref={ghostRef} className="composer-ghost" aria-hidden="true">
             {suggestion}
           </span>
         )}

@@ -7281,7 +7281,7 @@ li.group.drop-after::after {
   color: var(--red);
 }
 /* Claude Code 의 다음 입력 제안 (Composer.tsx): 빈 입력칸에 흐린 글(.composer-ghost, 입력칸과 같은 글꼴·padding 이라 첫 글자 자리가 같다.
-   한 줄 말줄임, 전체는 툴팁)을 겹쳐 그리고 보내기 앞에 작은 "Tab" 칩. 칩을 누르거나 빈 입력칸에서 Tab = 채우기 (보내지 않는다).
+   한 줄 말줄임, 잘렸을 때만 전체가 툴팁)을 겹쳐 그리고 보내기 앞에 작은 "Tab" 칩. 칩을 누르거나 빈 입력칸에서 Tab = 채우기 (보내지 않는다).
    글이 겹친 요소라 클릭은 입력칸으로 지나간다 */
 .composer-field {
   position: relative;
