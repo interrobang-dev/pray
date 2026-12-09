@@ -102,6 +102,8 @@ interface Props {
   onOpenRelay: (memberSessionId: string, target: JumpTarget, rowKey: string, view: RowView | null) => void
   /** 실행 중인 백그라운드 shell. 있으면 오른쪽 아래 버튼 묶음에 ">_" 버튼 */
   shells: Shell[]
+  /** 백그라운드 shell 거두기를 끄고 띄운 세션. ">_" 버튼에 표시 */
+  isShellReapOff: boolean
   /** 상태 표시줄 Shells 창에서 고른 이 세션의 shell. ShellsButton 이 그 shell 을 고른 채 모달을 열고 onShellRequestHandled 로 비운다 */
   shellRequest: ShellRequest | null
   onShellRequestHandled: () => void
@@ -1428,6 +1430,7 @@ export function Chat({
   onJumpHandled,
   onOpenRelay,
   shells,
+  isShellReapOff,
   shellRequest,
   onShellRequestHandled,
   onOpenInFiles,
@@ -2519,7 +2522,7 @@ export function Chat({
         {/* 오른쪽 아래 원 버튼 묶음. 화면에서는 아래부터 폴더 → 마크 → shell 로 쌓인다.
             자주 뜨고 숨는 것일수록 위에 둔다: shell 이 뜨고 끝나도 폴더는 그대로다 */}
         <div className="pane-buttons">
-          <ShellsButton key={`shells:${sessionId}`} sessionId={sessionId} shells={shells} request={shellRequest} onRequestHandled={onShellRequestHandled} />
+          <ShellsButton key={`shells:${sessionId}`} sessionId={sessionId} shells={shells} isReapOff={isShellReapOff} request={shellRequest} onRequestHandled={onShellRequestHandled} />
           <ArtifactsButton key={`artifacts:${sessionId}`} messages={messages} markedDeleted={markedDeleted} onGo={goToMark} onMarkDeleted={setArtifactDeleted} />
           <MarksButton key={`marks:${sessionId}`} marks={marks} messages={messages} onGo={goToMark} onSetMark={setMark} />
           <FilesButton key={sessionId} sessionId={sessionId} version={version} request={workFilesRequest} onRequestHandled={clearWorkFilesRequest} />

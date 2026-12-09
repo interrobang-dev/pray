@@ -3830,6 +3830,22 @@ li.group.drop-after::after {
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
+/* shell 거두기를 끈 세션: 원 왼쪽 아래의 작은 자물쇠 (개수 숫자와 같은 꼴) */
+.shells-button-reap {
+  position: absolute;
+  bottom: -3px;
+  left: -3px;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--panel);
+  border-radius: 50%;
+  background: var(--text);
+  color: var(--panel);
+}
 /* 마크 창 (MarksButton.tsx): 북마크 원 버튼 왼쪽 위로 뜬다. 줄 = [You·Claude · 첫 줄 · 시각] ×. 대화에 없는 말풍선은 흐리게 */
 .marks {
   position: relative;

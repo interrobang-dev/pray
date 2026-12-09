@@ -2201,11 +2201,6 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
         <div className="meta">
           {isPresent && session.status === 'needs-approval' && <span className="badge needs-approval">{statusLabel[session.status]}</span>}
           {attendance === 'break' && <span className="badge">Break</span>}
-          {session.isShellReapOff && (
-            <span className="badge shell-reap-off" title="Background shells are not reaped under memory pressure">
-              No reap
-            </span>
-          )}
           {/* 시각(퇴근은 이유 · 시각)과 ⋯ 는 한 칸에 겹쳐 있어 줄 폭이 안 바뀐다. 마우스를 올리면 시각이 숨고 ⋯ 가 보인다 */}
           <SessionTail menuItems={!isNarrow && !isTouch ? sessionMenuItems(session) : null}>
             {offDuty ? (
@@ -2846,6 +2841,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
                 onOpenRelay={openRelay}
                 // 서버는 근무 중이 아닌 세션에 [] 를 준다. 옛 서버 응답은 필드가 없다
                 shells={selected.shells ?? []}
+                isShellReapOff={selected.isShellReapOff === true}
                 shellRequest={shellRequest?.sessionId === selected.id ? shellRequest : null}
                 onShellRequestHandled={() => setShellRequest(null)}
                 onOpenInFiles={openInFilesTab}

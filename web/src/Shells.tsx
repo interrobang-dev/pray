@@ -112,11 +112,14 @@ interface OpenedModal {
 export function ShellsButton({
   sessionId,
   shells,
+  isReapOff,
   request,
   onRequestHandled,
 }: {
   sessionId: string
   shells: Shell[]
+  /** 거두기를 끄고 띄운 세션이면 버튼 왼쪽 아래 자물쇠 점과 툴팁 둘째 줄 */
+  isReapOff: boolean
   request: ShellRequest | null
   onRequestHandled: () => void
 }) {
@@ -133,7 +136,7 @@ export function ShellsButton({
     setOpened({ selectedId: window.matchMedia(NARROW_QUERY).matches ? null : (shells[0]?.id ?? null), ended: [] })
   }
 
-  const label = `${shells.length} running shell${shells.length === 1 ? '' : 's'}`
+  const label = `${shells.length} running shell${shells.length === 1 ? '' : 's'}${isReapOff ? ' · Not reaped under memory pressure' : ''}`
   return (
     <>
       {shells.length > 0 && (
@@ -144,6 +147,14 @@ export function ShellsButton({
           <span className="shells-button-count" aria-hidden="true">
             {shells.length}
           </span>
+          {isReapOff && (
+            <span className="shells-button-reap" aria-hidden="true">
+              <svg viewBox="0 0 10 10" width="8" height="8">
+                <path d="M3 4.5V3.2a2 2 0 0 1 4 0v1.3" fill="none" stroke="currentColor" strokeWidth="1.3" />
+                <rect x="2" y="4.5" width="6" height="4.5" rx="1" fill="currentColor" />
+              </svg>
+            </span>
+          )}
         </button>
       )}
       {opened && <ShellsModal sessionId={sessionId} shells={shells} opened={opened} onClose={() => setOpened(null)} />}
