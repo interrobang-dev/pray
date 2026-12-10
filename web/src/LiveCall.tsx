@@ -138,7 +138,7 @@ export function LiveCall({ live, faceUrl, name }: { live: AssistantLive; faceUrl
     )
   }
   const isShowing = showStage !== null && showStage !== 'done'
-  const stage = callStageOf({ phase, listenState: live.listen.state, isMuted: live.isMuted, showStage, targetName: show?.targetName ?? null })
+  const stage = callStageOf({ phase, listenState: live.listen.state, isMuted: live.isMuted, showStage, targetName: show?.targetName ?? null, canInterrupt: live.canInterrupt })
   const isReading = phase.kind === 'reading'
   const partial = phase.kind === 'listening' && live.listen.caption ? captionTail(live.listen.caption) : null
   return (

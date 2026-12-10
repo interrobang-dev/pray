@@ -24,9 +24,11 @@ export interface CallStageInput {
   /** 보내기 연출 중인 단계 (없으면 null) */
   showStage: ShowStage | null
   targetName: string | null
+  /** 읽는 중 말해서 끊을 수 있다 (끼어들기 — 마이크가 높은 문턱으로 열려 있다) */
+  canInterrupt?: boolean
 }
 
-export function callStageOf({ phase, listenState, isMuted, showStage, targetName }: CallStageInput): CallStage {
+export function callStageOf({ phase, listenState, isMuted, showStage, targetName, canInterrupt = false }: CallStageInput): CallStage {
   if (showStage && showStage !== 'done' && targetName) return { label: `Instructing ${targetName}`, wave: 'rest', isPaused: true }
   switch (phase.kind) {
     case 'off':
@@ -46,7 +48,7 @@ export function callStageOf({ phase, listenState, isMuted, showStage, targetName
     case 'fetching':
       return { label: 'Getting the reply…', wave: 'rest', isPaused: true }
     case 'reading':
-      return { label: 'Speaking', wave: 'speak', isPaused: false }
+      return { label: canInterrupt ? 'Speaking · Talk to interrupt' : 'Speaking', wave: 'speak', isPaused: false }
   }
 }
 

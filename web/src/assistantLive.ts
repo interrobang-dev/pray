@@ -1,6 +1,6 @@
 /**
  * 앱 전체 Live(비서와 말로 대화)의 순수 함수: 상태 전이 `liveReducer`, 비서 상태 줄이기 `assistantStateOf`, 차례의 마지막 답 `lastReplyOf`.
- * 듣기(마이크)는 listening 일 때만 연다 — 보낸 뒤·비서 작업 중·읽는 중에는 마이크를 닫는다 (스피커 소리가 다시 받아써지지 않게).
+ * 듣기(마이크)는 listening 일 때 연다 — 보낸 뒤·비서 작업 중에는 닫고, 읽는 중에는 끼어들기를 할 수 있을 때(canBargeIn)만 높은 문턱으로 연다.
  * 규칙 → .claude/rules/voice.md "앱 전체 Live". 마이크·요청·읽기는 useAssistantLive.ts
  */
 import { attendanceOf, type ChatMessage, type Session } from './types'
@@ -93,6 +93,24 @@ export function isListeningPhase(phase: LivePhase): boolean {
   return phase.kind === 'listening'
 }
 
+/**
+ * 읽는 중 끼어들기를 할 수 있나 (순수) — 그럴 때만 reading 에서도 마이크를 연다 (끼어들기 문턱으로). 셋 다 맞아야 한다:
+ * - 브라우저 경로(getUserMedia)이고 마지막으로 연 마이크에 에코 제거가 실제로 켜짐. 앱 경로는 VOICE_RECOGNITION 녹음이라 에코 제거가 없다
+ * - 엔진이 PC voice 이고 기기 음성으로 넘어가지 않음: PC voice 는 페이지의 AudioContext 로 나와 Chrome 에코 제거의 기준 소리에 들어가고,
+ *   기기 음성(speechSynthesis)은 OS 음성 엔진이 직접 틀어 기준 소리에 들어간다는 보장이 없다
+ * - 음소거 아님
+ */
+export function canBargeIn(input: {
+  listenKind: 'browser' | 'app' | null
+  hasEchoCancellation: boolean
+  engine: 'pc' | 'device'
+  /** 이번 읽기에서 PC voice 가 실패해 기기 음성으로 넘어갔다 */
+  isDeviceFallback: boolean
+  isMuted: boolean
+}): boolean {
+  return input.listenKind === 'browser' && input.hasEchoCancellation && input.engine === 'pc' && !input.isDeviceFallback && !input.isMuted
+}
+
 /** 세션 목록에서 그 비서의 상태. busy = 작업 중·승인 대기 (waiting·done·my-turn·unknown·idle 은 사람 차례) */
 export function assistantStateOf(sessions: readonly Session[], assistantId: string | null): AssistantState {
   const session = assistantId ? sessions.find((s) => s.id === assistantId) : undefined
@@ -140,17 +158,26 @@ export const REPLY_RETRY_LIMIT_MS = 3000
  * - pending: 이번 차례의 답이 아직 안 적혔다 — 사람 말이 맨 끝(보낸 말 뒤에 아무것도 없음), 보낸 말 자체가 아직 없음(맨 끝이 sinceMs 앞 줄),
  *   또는 맨 끝 claude 메시지가 도구 호출로 끝남 (최종 답은 도구 결과 뒤에 오므로 그 앞의 중간 설명 글을 답으로 읽지 않는다)
  * - none: 이번 차례가 중지(Esc)로 끝났다 — 기다려도 답이 오지 않는다
- * 대기 중인 사람 말(isQueued)·그 밖의 system 글(알림 등)·글도 도구도 없는 claude 메시지는 건너뛴다.
+ * 자동 보고 줄(isReportLine)은 사람 말과 같은 차례 경계다 (보고 뒤 답이 없으면 pending).
+ * 대기 중인 사람 말·보고(isQueued)·그 밖의 system 글(알림 등)·글도 도구도 없는 claude 메시지는 건너뛴다.
  * sinceMs 앞 메시지는 앞 차례 것이라 이번 차례 답으로 치지 않는다 (앞 차례 답을 다시 읽지 않게)
  */
 export type TurnReply = { kind: 'reply'; text: string } | { kind: 'pending' } | { kind: 'none' }
 
+/**
+ * 서버가 비서 입력으로 넣은 자동 보고 줄 (`<pray-report>…`, → assistant-tools.md). `<` 로 시작해 서버 messages 가 role system 으로 주지만
+ * 비서 차례를 시작한 입력이라 사람 말과 같은 차례 경계다 — 알림 system 글처럼 건너뛰면 보고 답이 Stop 보다 늦게 적히는 틈에 앞 차례 답을 이번 답으로 읽는다
+ */
+export function isReportLine(message: ChatMessage): boolean {
+  return (message.role === 'system' || message.role === 'user') && message.text.trimStart().startsWith('<pray-report')
+}
+
 export function turnReplyOf(messages: readonly ChatMessage[], sinceMs: number | null = null): TurnReply {
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]
-    if (message.role === 'user' && message.isQueued) continue
+    if (message.isQueued) continue
     if (sinceMs !== null && !(Date.parse(message.timestamp) >= sinceMs)) return { kind: 'pending' }
-    if (message.role === 'user') return { kind: 'pending' }
+    if (message.role === 'user' || isReportLine(message)) return { kind: 'pending' }
     if (message.role === 'system') {
       if (message.isInterrupt) return { kind: 'none' }
       continue
@@ -209,12 +236,12 @@ export function notReadText(deviceReason: string, pcReason: string | null): stri
 
 /**
  * 마지막 차례(마지막 사람 말 뒤)의 마지막 claude 글. sinceMs 가 있으면 그 시각 뒤에 쓴 답만 (오래된 답을 다시 읽지 않게).
- * 사람 말 = role user (대기 중인 것은 아직 차례가 아니라 건너뛴다). 없으면 null
+ * 사람 말 = role user 와 자동 보고 줄(isReportLine) (대기 중인 것은 아직 차례가 아니라 건너뛴다). 없으면 null
  */
 export function lastReplyOf(messages: readonly ChatMessage[], sinceMs: number | null = null): string | null {
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]
-    if (message.role === 'user') {
+    if (message.role === 'user' || isReportLine(message)) {
       if (message.isQueued) continue
       return null
     }

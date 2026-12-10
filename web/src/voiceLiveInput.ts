@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { micLevel } from './callStage'
 import { base64ToBytes, encodeWav, hasSpeech, resampleTo16k, toInt16 } from './voice'
 import { micFailure, openMicrophone, transcribe, type VoiceKind } from './voiceInput'
-import { isReadyToSend, LiveVad, shouldRequestPartial } from './voiceLive'
+import { BARGE_TAIL_GUARD_MS, isReadyToSend, LiveVad, shouldRequestPartial } from './voiceLive'
 
 /**
  * Live 듣기 엔진 (앱 전체 Live, useAssistantLive.ts 가 쓴다). 규칙 → .claude/rules/voice.md
@@ -17,8 +17,11 @@ export function liveKind(): VoiceKind | null {
   return null
 }
 
-/** 마이크 흐름이 알리는 것. pcm = 16kHz mono 16bit 조각 */
-type StreamEvent = { type: 'started' } | { type: 'pcm'; samples: Int16Array } | { type: 'denied' } | { type: 'error'; message: string }
+/**
+ * 마이크 흐름이 알리는 것. pcm = 16kHz mono 16bit 조각.
+ * started 의 echoCancellation = 브라우저가 실제로 에코 제거를 켰는지 (`track.getSettings()`. 앱 경로·알 수 없음은 false)
+ */
+type StreamEvent = { type: 'started'; echoCancellation: boolean } | { type: 'pcm'; samples: Int16Array } | { type: 'denied' } | { type: 'error'; message: string }
 
 interface Stream {
   stop(): void
@@ -57,7 +60,9 @@ function startBrowserStream(onEvent: (event: StreamEvent) => void): Stream {
       }
       source.connect(processor)
       processor.connect(context.destination)
-      onEvent({ type: 'started' })
+      // 요청(echoCancellation: true)이 받아들여졌는지 — 끼어들기는 이것이 true 일 때만 한다
+      const settings = stream.getAudioTracks()[0]?.getSettings?.()
+      onEvent({ type: 'started', echoCancellation: settings?.echoCancellation === true })
     } catch (error) {
       if (isDone) return
       isDone = true
@@ -86,7 +91,8 @@ function startAppStream(onEvent: (event: StreamEvent) => void): Stream {
     if (isDone) return
     const detail = (event as CustomEvent<{ type?: unknown; pcm?: unknown; message?: unknown }>).detail
     const type = detail?.type
-    if (type === 'started') onEvent({ type: 'started' })
+    // 앱은 VOICE_RECOGNITION 소스로 녹음해 에코 제거가 없다 (→ android.md)
+    if (type === 'started') onEvent({ type: 'started', echoCancellation: false })
     else if (type === 'pcm' && typeof detail.pcm === 'string') {
       let bytes: Uint8Array
       try {
@@ -145,6 +151,15 @@ export type ListenState = 'starting' | 'listening' | 'speaking' | 'transcribing'
 interface ListenOptions {
   /** 마이크를 연다. false 가 되면 닫고 기다리던 받아쓰기도 버린다 */
   isActive: boolean
+  /**
+   * 끼어들기 문턱 (비서 답을 읽는 중). true 면 말 시작을 BARGE_* 로 판정하고, false 가 된 뒤에도 BARGE_TAIL_GUARD_MS 동안은 그 문턱을 쓴다
+   * (읽기가 끝나도 마이크가 이어 열려 있어 스피커 꼬리를 말로 보지 않게). 말하는 중에 바뀌어도 그 말은 이어진다
+   */
+  isStrict?: boolean
+  /** 끼어들기 문턱으로 말 시작을 알아챘다 (부른 쪽이 읽기를 멈춘다). 그 말은 끊기지 않고 이어서 받아쓴다 */
+  onBargeIn?: () => void
+  /** 마이크가 열렸다. echoCancellation = 브라우저 에코 제거가 실제로 켜졌는지 (앱 경로는 false) */
+  onStarted?: (echoCancellation: boolean) => void
   /** 받아쓰기 힌트에 쓸 세션 (서버가 그 세션 정보로 힌트를 만든다) */
   sessionId: string | null
   /** 말과 받아쓰기가 다 끝난 한 번의 말 (끊어 받아쓴 긴 말은 이어 붙인다). 빈 글은 오지 않는다 */
@@ -156,12 +171,15 @@ interface ListenOptions {
 }
 
 /** Live 듣기: isActive 동안 마이크를 열고 말을 받아쓴다 */
-export function useLiveListen({ isActive, sessionId, onUtterance, onNote, onFailure }: ListenOptions) {
+export function useLiveListen({ isActive, isStrict = false, onBargeIn, onStarted, sessionId, onUtterance, onNote, onFailure }: ListenOptions) {
   const [kind] = useState(liveKind)
   const [state, setState] = useState<ListenState>('starting')
   const [caption, setCaption] = useState('')
-  const callbacks = useRef({ onUtterance, onNote, onFailure })
-  callbacks.current = { onUtterance, onNote, onFailure }
+  const callbacks = useRef({ onUtterance, onNote, onFailure, onBargeIn, onStarted })
+  callbacks.current = { onUtterance, onNote, onFailure, onBargeIn, onStarted }
+  /** 끼어들기 문턱을 쓸지: isStrict 이거나, isStrict 가 꺼진 지 BARGE_TAIL_GUARD_MS 안 */
+  const strictRef = useRef({ isOn: isStrict, until: 0 })
+  if (strictRef.current.isOn !== isStrict) strictRef.current = { isOn: isStrict, until: isStrict ? 0 : Date.now() + BARGE_TAIL_GUARD_MS }
   const sessionRef = useRef(sessionId)
   sessionRef.current = sessionId
   /** 마이크 레벨 0~1 (통화 카드 파형이 rAF 로 읽는다 — state 로 두면 조각마다 App 전체가 다시 그려진다) */
@@ -242,11 +260,15 @@ export function useLiveListen({ isActive, sessionId, onUtterance, onNote, onFail
     function onEvent(event: StreamEvent) {
       if (isStopped) return
       if (event.type === 'started') {
+        callbacks.current.onStarted?.(event.echoCancellation)
         setState('listening')
       } else if (event.type === 'pcm') {
         levelRef.current = micLevel(event.samples)
+        const strict = strictRef.current
+        vad.isStrict = strict.isOn || Date.now() < strict.until
         for (const vadEvent of vad.push(event.samples)) {
           if (vadEvent.type === 'start') {
+            if (strict.isOn) callbacks.current.onBargeIn?.()
             utteranceId += 1
             lastPartialAt = null
             setCaption('')

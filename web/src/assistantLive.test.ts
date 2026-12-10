@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  isReportLine,
+  canBargeIn,
   assistantStateOf,
   lastReplyOf,
   LIVE_OFF,
@@ -222,6 +224,40 @@ describe('turnReplyOf·replyStepOf (Stop 훅이 답 줄보다 먼저 온다)', (
     expect(turnReplyOf(messages, since)).toEqual({ kind: 'pending' })
     expect(turnReplyOf([...messages, msg('assistant', '세 팀이 일하고 있어요.', 13)], since)).toEqual({ kind: 'reply', text: '세 팀이 일하고 있어요.' })
   })
+  describe('자동 보고(<pray-report>)로 시작한 차례', () => {
+    // 서버 messages 는 '<' 로 시작하는 사람 줄을 role system 으로 준다
+    const report = (seconds: number, extra: Partial<ChatMessage> = {}) => msg('system', '<pray-report>비서가 지시한 세션 보고: Andrew 차례 끝</pray-report>', seconds, extra)
+    const spoke = [...before, msg('user', '새 말', 11), msg('assistant', '네, 보낼게요.', 12)]
+
+    it('보고 답이 아직 안 적혔으면 pending — 앞 차례 답을 이번 답으로 읽지 않는다', () => {
+      expect(turnReplyOf([...spoke, report(20)], since)).toEqual({ kind: 'pending' })
+      // Live 로 말한 적이 없어 보낸 시각이 없어도
+      expect(turnReplyOf([...spoke, report(20)], null)).toEqual({ kind: 'pending' })
+    })
+    it('보고 뒤 답이 적히면 그 답', () => {
+      const messages = [...spoke, report(20), msg('assistant', 'Andrew 가 끝냈어요.', 22)]
+      expect(turnReplyOf(messages, since)).toEqual({ kind: 'reply', text: 'Andrew 가 끝냈어요.' })
+      expect(turnReplyOf(messages, null)).toEqual({ kind: 'reply', text: 'Andrew 가 끝냈어요.' })
+    })
+    it('보고 뒤 도구 호출만 있으면 pending', () => {
+      expect(turnReplyOf([...spoke, report(20), msg('assistant', '읽어 볼게요', 21, { toolUses: [{ ...tool, result: '{}' }] })], null)).toEqual({ kind: 'pending' })
+    })
+    it('대기 중인 보고는 아직 차례가 아니라 건너뛴다 (앞 차례 답이 이번 답)', () => {
+      expect(turnReplyOf([...spoke, report(20, { isQueued: true })], since)).toEqual({ kind: 'reply', text: '네, 보낼게요.' })
+    })
+    it('다시 읽기가 끝나도 예전 규칙(lastReplyOf)이 보고 앞 답을 고르지 않는다', () => {
+      expect(lastReplyOf([...spoke, report(20)], null)).toBeNull()
+      expect(lastReplyOf([...spoke, report(20)], since)).toBeNull()
+      expect(replyStepOf([...spoke, report(20)], null, REPLY_RETRY_LIMIT_MS)).toEqual({ type: 'give-up', reason: 'no-reply' })
+      expect(replyStepOf([...spoke, report(20), msg('assistant', '끝냈어요.', 22)], null, 0)).toEqual({ type: 'read', text: '끝냈어요.' })
+    })
+    it('보고가 아닌 알림 system 글은 여전히 건너뛴다', () => {
+      expect(isReportLine(msg('system', '<task-notification>', 13))).toBe(false)
+      expect(isReportLine(report(20))).toBe(true)
+      expect(isReportLine(msg('user', '<pray-report>…</pray-report>', 20))).toBe(true)
+    })
+  })
+
   it('중지 줄로 끝난 차례는 none, 알림 system 글·대기 중 말은 건너뛴다', () => {
     expect(turnReplyOf([...before, msg('user', '새 말', 11), msg('system', '[Request interrupted by user]', 12, { isInterrupt: true })], since)).toEqual({ kind: 'none' })
     const messages = [...before, msg('user', '새 말', 11), msg('assistant', '답', 12), msg('system', '<task-notification>', 13), msg('user', '대기', 14, { isQueued: true })]
@@ -259,5 +295,22 @@ describe('turnReplyOf·replyStepOf (Stop 훅이 답 줄보다 먼저 온다)', (
     expect(silentReasonText('empty')).toBe('Not read aloud · Nothing to read in the reply')
     expect(notReadText('No on-device Korean voice', null)).toBe('Not read aloud · No on-device Korean voice')
     expect(notReadText('No on-device Korean voice', "PC voice isn't downloaded")).toBe("Not read aloud · PC voice isn't downloaded · No on-device Korean voice")
+  })
+})
+
+describe('canBargeIn (읽는 중 끼어들기)', () => {
+  const ok = { listenKind: 'browser' as const, hasEchoCancellation: true, engine: 'pc' as const, isDeviceFallback: false, isMuted: false }
+  it('브라우저 경로 + 에코 제거 켜짐 + PC voice 일 때만', () => {
+    expect(canBargeIn(ok)).toBe(true)
+  })
+  it('앱 경로(에코 제거 없는 녹음)·에코 제거가 꺼진 마이크는 하지 않는다', () => {
+    expect(canBargeIn({ ...ok, listenKind: 'app' })).toBe(false)
+    expect(canBargeIn({ ...ok, listenKind: null })).toBe(false)
+    expect(canBargeIn({ ...ok, hasEchoCancellation: false })).toBe(false)
+  })
+  it('기기 음성·기기 음성으로 넘어간 읽기·음소거는 하지 않는다', () => {
+    expect(canBargeIn({ ...ok, engine: 'device' })).toBe(false)
+    expect(canBargeIn({ ...ok, isDeviceFallback: true })).toBe(false)
+    expect(canBargeIn({ ...ok, isMuted: true })).toBe(false)
   })
 })

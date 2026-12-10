@@ -16,6 +16,12 @@ describe('callStageOf', () => {
     expect(callStageOf({ ...base, phase: { kind: 'reading', text: '네' } })).toEqual({ label: 'Speaking', wave: 'speak', isPaused: false })
   })
 
+  it('끼어들 수 있으면 읽는 중 글자에 알린다', () => {
+    const reading = { ...base, phase: { kind: 'reading', text: '네' } as const }
+    expect(callStageOf({ ...reading, canInterrupt: true })).toEqual({ label: 'Speaking · Talk to interrupt', wave: 'speak', isPaused: false })
+    expect(callStageOf({ ...base, canInterrupt: true }).label).toBe('Listening')
+  })
+
   it('음소거면 듣는 단계여도 마이크 파형이 아니다', () => {
     expect(callStageOf({ ...base, isMuted: true })).toEqual({ label: 'Muted · Unmute to talk', wave: 'rest', isPaused: true })
     // 읽는 중에는 음소거와 상관없이 읽는다

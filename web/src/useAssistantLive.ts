@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { withCaption, type CaptionLine } from './callStage'
 import { parseLiveShow, parseShowEnd, showEndText, type LiveShow } from './liveShow'
 import {
   assistantStateOf,
+  canBargeIn,
   LIVE_OFF,
   liveReducer,
   liveTargetOf,
@@ -18,9 +19,11 @@ import {
 import { primePcAudio } from './pcSpeech'
 import { submitInput } from './sessionInput'
 import { speak, type SpeechJob } from './speech'
+import { speechSettings } from './speechSettings'
 import { speakableText } from './speechText'
 import type { ChatMessage, Session } from './types'
 import { fetchVoiceAvailable, micFailure, openMicrophone } from './voiceInput'
+import { isEchoOfReply } from './voiceLive'
 import { liveKind, useLiveListen } from './voiceLiveInput'
 
 /**
@@ -225,12 +228,20 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
     wasMutedRef.current = isMuted
   }, [isMuted, isFetching])
 
-  // 읽기: 읽는 동안 마이크는 닫혀 있다 (listening 이 아니라서). 단계를 떠나면 멈춘다
+  // 읽기: 단계를 떠나면 멈춘다. 끼어들기를 할 수 있으면(canBargeIn) 읽는 동안에도 마이크를 높은 문턱으로 연다 (아래 듣기)
   const readingText = phase.kind === 'reading' ? phase.text : null
   const speechRef = useRef<SpeechJob | null>(null)
+  /** 이번 읽기의 엔진 (읽기를 시작할 때 speak 가 고르는 것과 같은 값) */
+  const readingEngine = useMemo(() => (readingText === null ? 'device' : speechSettings().engine), [readingText])
+  /** PC voice 가 실패해 기기 음성으로 넘어간 읽기의 글 — 그 읽기는 끼어들기를 그만둔다 */
+  const [fallbackText, setFallbackText] = useState<string | null>(null)
+  /** 끼어들어 멈춘 답 — 그 뒤 첫 받아쓴 말이 이 답의 되울림이면 보내지 않는다 */
+  const bargeReplyRef = useRef<string | null>(null)
   useEffect(() => {
     if (readingText === null) return
     addCaption('assistant', readingText)
+    bargeReplyRef.current = null
+    setFallbackText(null)
     const job = speak(
       readingText,
       (result) => {
@@ -238,7 +249,10 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
         if (!result.ok) setDetail({ kind: 'note', text: notReadText(result.reason, result.pcReason ?? null), untilSpeech: true })
         dispatch({ type: 'readEnd' })
       },
-      (note) => setDetail({ kind: 'note', text: note, untilSpeech: true }),
+      (note) => {
+        setFallbackText(readingText)
+        setDetail({ kind: 'note', text: note, untilSpeech: true })
+      },
     )
     speechRef.current = job
     return () => {
@@ -247,7 +261,7 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
     }
   }, [readingText, setDetail, addCaption])
 
-  /** 읽기 멈추기 (카드 Skip·Esc) → 바로 듣기 */
+  /** 읽기 멈추기 (카드 Skip·Esc·끼어들기) → 바로 듣기 */
   const stopReading = useCallback(() => {
     speechRef.current?.stop()
     speechRef.current = null
@@ -289,6 +303,13 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
     (text: string) => {
       const id = assistantId
       if (!id) return
+      // 끼어든 말이 읽던 답을 다시 받아쓴 것이면(에코 제거를 지난 스피커 소리) 보내지 않고 계속 듣는다
+      const interrupted = bargeReplyRef.current
+      bargeReplyRef.current = null
+      if (interrupted !== null && isEchoOfReply(text, interrupted)) {
+        setDetail({ kind: 'note', text: 'Not sent · It sounded like the reply being read' })
+        return
+      }
       const sentAt = Date.now()
       sentAtRef.current = sentAt
       dispatch({ type: 'sent', now: sentAt })
@@ -304,8 +325,24 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
     },
     [assistantId, setDetail, addCaption],
   )
+  // 끼어들기: 읽는 중 사람이 말하기 시작하면(높은 문턱) 읽기를 멈추고 그 말을 끊지 않고 이어 받아써 보통처럼 보낸다
+  const [listenKind] = useState(liveKind)
+  /** 마지막으로 연 마이크에 브라우저 에코 제거가 실제로 켜졌는지 */
+  const [hasEchoCancellation, setHasEchoCancellation] = useState(false)
+  const isBargeReady =
+    readingText !== null &&
+    canBargeIn({ listenKind, hasEchoCancellation, engine: readingEngine, isDeviceFallback: fallbackText === readingText, isMuted })
+  const onBargeIn = useCallback(() => {
+    const current = phaseRef.current
+    if (current.kind !== 'reading') return
+    bargeReplyRef.current = current.text
+    stopReading()
+  }, [stopReading])
   const listen = useLiveListen({
-    isActive: phase.kind === 'listening' && assistantId !== null && !isMuted,
+    isActive: (phase.kind === 'listening' || isBargeReady) && assistantId !== null && !isMuted,
+    isStrict: isBargeReady,
+    onBargeIn,
+    onStarted: setHasEchoCancellation,
     sessionId: assistantId,
     onUtterance,
     onNote: (text) => setDetail({ kind: 'note', text }),
@@ -346,7 +383,9 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
     isOn,
     phase,
     listen,
-    isMicOpen: phase.kind === 'listening' && !isMuted,
+    isMicOpen: (phase.kind === 'listening' && !isMuted) || isBargeReady,
+    /** 읽는 중 말해서 끊을 수 있다 (카드 단계 글자) */
+    canInterrupt: isBargeReady,
     isMuted,
     toggleMute: useCallback(() => setIsMuted((value) => !value), []),
     isFollowing,

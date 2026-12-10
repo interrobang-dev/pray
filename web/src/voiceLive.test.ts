@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { captionTail, frameRms, isReadyToSend, LIVE_FRAME_SAMPLES, LIVE_MAX_SECONDS, LiveVad, shouldRequestPartial, type VadEvent } from './voiceLive'
+import { BARGE_RMS, captionTail, frameRms, isEchoOfReply, isReadyToSend, LIVE_FRAME_SAMPLES, LIVE_MAX_SECONDS, LiveVad, shouldRequestPartial, type VadEvent } from './voiceLive'
 
 /** 50ms 칸 n개: 크기 amp(0~1) 사인파, 0 이면 무음 */
 function frames(count: number, amp: number): Int16Array {
@@ -116,5 +116,58 @@ describe('captionTail', () => {
   it('짧으면 그대로, 길면 끝부분', () => {
     expect(captionTail('승인')).toBe('승인')
     expect(captionTail('가'.repeat(100), 10)).toBe('…' + '가'.repeat(10))
+  })
+})
+
+describe('LiveVad 끼어들기 문턱 (isStrict)', () => {
+  // 보통 문턱(0.015)은 넘지만 끼어들기 문턱(0.03)은 못 넘는 크기 — 에코 제거 뒤 남은 스피커 소리 흉내
+  const echo = (n: number) => frames(n, 0.03) // RMS ≈ 0.021
+  const strictVad = () => {
+    const vad = new LiveVad()
+    vad.isStrict = true
+    return vad
+  }
+
+  it('보통 문턱이면 시작하는 작은 소리도 끼어들기 문턱이면 시작하지 않는다', () => {
+    expect(frameRms(echo(1))).toBeLessThan(BARGE_RMS)
+    expect(feed(new LiveVad(), quiet(20), echo(20)).map((e) => e.type)).toEqual(['start'])
+    expect(feed(strictVad(), quiet(20), echo(60))).toEqual([])
+  })
+
+  it('큰 칸 5개(250ms)로는 시작하지 않고 6개(300ms)면 시작한다', () => {
+    expect(feed(strictVad(), quiet(20), loud(5), quiet(30))).toEqual([])
+    expect(feed(strictVad(), quiet(20), loud(6), quiet(1)).map((e) => e.type)).toEqual(['start'])
+  })
+
+  it('앞 여유 500ms 는 끼어들기에서도 판정 칸(8칸) 앞에 붙는다', () => {
+    const vad = strictVad()
+    const events = feed(vad, quiet(40), loud(30), quiet(25))
+    expect(events.map((e) => e.type)).toEqual(['start', 'end'])
+    // 시작 판정 때 history = 조용 12 + 큰 6 (18칸) → 큰 24칸 더 → 뒤 여유 6칸
+    expect((events[1] as { samples: Int16Array }).samples.length / LIVE_FRAME_SAMPLES).toBe(12 + 30 + 6)
+  })
+
+  it('말하는 중에 문턱이 풀려도(읽기를 멈춤) 그 말은 이어진다', () => {
+    const vad = strictVad()
+    expect(feed(vad, quiet(20), loud(8)).map((e) => e.type)).toEqual(['start'])
+    vad.isStrict = false
+    const events = feed(vad, echo(10), loud(10), quiet(25))
+    expect(events.map((e) => e.type)).toEqual(['end'])
+  })
+})
+
+describe('isEchoOfReply', () => {
+  const reply = '네, 알겠습니다. 지금 바로 Andrew 에게 npm test 를 돌리라고 전할게요.'
+  it('읽던 답을 거의 그대로 받아쓴 것은 되울림', () => {
+    expect(isEchoOfReply('지금 바로 Andrew에게 npm test를 돌리라고', reply)).toBe(true)
+    expect(isEchoOfReply('알겠습니다 지금 바로', reply)).toBe(true)
+  })
+  it('사람이 끼어든 다른 말은 되울림이 아니다', () => {
+    expect(isEchoOfReply('잠깐 그거 말고 Benjamin 한테 빌드해 달라고 해', reply)).toBe(false)
+    expect(isEchoOfReply('아니 취소해', reply)).toBe(false)
+  })
+  it('4자 미만은 가르지 못해 되울림으로 보지 않는다', () => {
+    expect(isEchoOfReply('네', reply)).toBe(false)
+    expect(isEchoOfReply('알겠습', reply)).toBe(false)
   })
 })
