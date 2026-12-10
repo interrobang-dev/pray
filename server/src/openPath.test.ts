@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { decideOpenPath, locateOpenPath, splitLineSuffix } from './openPath.js'
+import { areasOf, decideOpenPath, locateOpenPath, splitLineSuffix, type OtherArea } from './openPath.js'
 
 describe('splitLineSuffix', () => {
   it('strips :line and :line:column', () => {
@@ -32,7 +32,7 @@ describe('splitLineSuffix', () => {
 describe('decideOpenPath', () => {
   const root = 'D:\\work\\app'
   const scratchpad = 'C:\\Temp\\claude\\p\\s\\scratchpad'
-  const base = { root, scratchpad, line: null, isLocal: true, isDirectory: false }
+  const base = { root, scratchpad, line: null, isLocal: true, isDirectory: false, others: [] as OtherArea[] }
 
   it('opens in Files inside the cwd with a / path and the line (files only)', () => {
     expect(decideOpenPath({ ...base, requested: `${root}\\web\\a.ts`, real: `${root}\\web\\a.ts`, line: 7 })).toEqual({
@@ -80,6 +80,44 @@ describe('decideOpenPath', () => {
     expect(decideOpenPath({ ...base, isLocal: false, requested: 'E:\\none', real: null })).toMatchObject({ status: 403 })
     expect(decideOpenPath({ ...base, root: null, requested: null, real: null })).toMatchObject({ status: 404 })
   })
+
+  describe('other sessions', () => {
+    const otherPad = 'C:\\Temp\\claude\\s\\222\\scratchpad'
+    const main = 'D:\\work'
+    const part = 'D:\\work\\.claude\\worktrees\\fe'
+    const others: OtherArea[] = [...areasOf('main-id', main, null), ...areasOf('part-id', part, otherPad)]
+
+    it('opens another session scratchpad in Work files with its session, also from another PC', () => {
+      expect(decideOpenPath({ ...base, others, isLocal: false, requested: `${otherPad}\\shot.png`, real: `${otherPad}\\shot.png` })).toEqual({
+        kind: 'open',
+        body: { target: 'work-files', sessionId: 'part-id', source: 'scratchpad', path: 'shot.png', isDirectory: false },
+      })
+    })
+
+    it('opens another session cwd with source cwd, choosing the deepest folder', () => {
+      expect(decideOpenPath({ ...base, others, requested: `${part}\\src`, real: `${part}\\src`, isDirectory: true, line: 3 })).toEqual({
+        kind: 'open',
+        body: { target: 'work-files', sessionId: 'part-id', source: 'cwd', path: 'src', isDirectory: true },
+      })
+      expect(decideOpenPath({ ...base, others, requested: `${main}\\b.md`, real: `${main}\\b.md` })).toMatchObject({ body: { sessionId: 'main-id', source: 'cwd', path: 'b.md' } })
+    })
+
+    it('ties go to the earlier session', () => {
+      const twins = [...areasOf('first', main, null), ...areasOf('second', main, null)]
+      expect(decideOpenPath({ ...base, others: twins, requested: `${main}\\a`, real: `${main}\\a` })).toMatchObject({ body: { sessionId: 'first' } })
+    })
+
+    it('the current session wins when another session folder holds it', () => {
+      const holding = areasOf('outer', 'D:\\', null)
+      expect(decideOpenPath({ ...base, others: holding, requested: `${root}\\a.ts`, real: `${root}\\a.ts` })).toMatchObject({ body: { target: 'files' } })
+      expect(decideOpenPath({ ...base, others: holding, requested: 'D:\\x.txt', real: 'D:\\x.txt' })).toMatchObject({ body: { sessionId: 'outer' } })
+    })
+
+    it('missing inside another session area is 404 from another PC', () => {
+      expect(decideOpenPath({ ...base, others, isLocal: false, requested: `${part}\\none`, real: null })).toMatchObject({ status: 404 })
+      expect(decideOpenPath({ ...base, others, isLocal: false, requested: 'E:\\none', real: null })).toMatchObject({ status: 403 })
+    })
+  })
 })
 
 describe('locateOpenPath (real folders)', () => {
@@ -119,6 +157,23 @@ describe('locateOpenPath (real folders)', () => {
   it('a junction out of the cwd goes to explorer locally and 403 from another PC', async () => {
     expect(await locateOpenPath('escape/secret.txt', null, { root, scratchpad, isLocal: true })).toEqual({ kind: 'explorer', real: join(outside, 'secret.txt'), isDirectory: false })
     expect(await locateOpenPath('escape', null, { root, scratchpad, isLocal: false })).toMatchObject({ kind: 'rejected', status: 403 })
+  })
+
+  it('asks for other sessions only outside the current session', async () => {
+    let calls = 0
+    const listOthers = async () => {
+      calls++
+      return areasOf('other', outside, null)
+    }
+    expect(await locateOpenPath('web/src/Chat.tsx', null, { root, scratchpad, isLocal: false, listOthers })).toMatchObject({ body: { target: 'files' } })
+    expect(calls).toBe(0)
+    expect(await locateOpenPath(join(outside, 'secret.txt'), null, { root, scratchpad, isLocal: false, listOthers })).toEqual({
+      kind: 'open',
+      body: { target: 'work-files', sessionId: 'other', source: 'cwd', path: 'secret.txt', isDirectory: false },
+    })
+    // cwd 안 junction 이 다른 세션 폴더를 가리키면 그 세션 것 (realpath 기준)
+    expect(await locateOpenPath('escape/secret.txt', null, { root, scratchpad, isLocal: false, listOthers })).toMatchObject({ body: { sessionId: 'other', path: 'secret.txt' } })
+    expect(calls).toBe(2)
   })
 
   it('missing paths and relative paths without a cwd are 404', async () => {

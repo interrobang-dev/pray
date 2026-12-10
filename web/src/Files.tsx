@@ -3,8 +3,10 @@ import { IsLocalPage } from './ChatPath'
 import { alertDialog } from './Dialog'
 import { MarkdownText } from './Markdown'
 import { Modal, Segmented } from './Modal'
-import type { WorkFilesOpenRequest } from './openPath'
-import { formatDateTime, type ScratchpadFile, type ScratchpadListing } from './types'
+import type { OtherWorkFiles, WorkFilesOpenRequest } from './openPath'
+import { PositionChip } from './PositionChip'
+import { formatDateTime, type ScratchpadFile, type ScratchpadListing, type WorkspaceFile, type WorkspaceFolder } from './types'
+import { treeContents, workFileDownloadUrl, workFileTextUrl, workFileUrl, type WorkFileKind, type WorkFilesView, type WorkFolder } from './workFilesSource'
 import { IMAGE_ZOOM_STEPS } from './zoomPan'
 import { ZoomStage } from './ZoomStage'
 
@@ -12,7 +14,7 @@ import { ZoomStage } from './ZoomStage'
 const TEXT_PREVIEW_BYTES = 256 * 1024
 const EMPTY_LISTING: ScratchpadListing = { files: [], isTruncated: false }
 
-type Kind = 'image' | 'markdown' | 'json' | 'code' | 'html' | 'pdf' | 'video' | 'audio' | 'other'
+type Kind = WorkFileKind
 
 const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'avif', 'svg'])
 const VIDEO_EXTENSIONS = new Set(['mp4', 'm4v', 'webm', 'ogv', 'mov'])
@@ -117,9 +119,6 @@ function fenced(text: string, language: string): string {
   return `${fence}${language}\n${text}\n${fence}`
 }
 
-const rawUrl = (sessionId: string, path: string, isDownload = false) =>
-  `/api/sessions/${sessionId}/files/raw?path=${encodeURIComponent(path)}${isDownload ? '&download=1' : ''}`
-
 async function fetchListing(sessionId: string): Promise<ScratchpadListing> {
   try {
     const response = await fetch(`/api/sessions/${sessionId}/files`)
@@ -129,18 +128,10 @@ async function fetchListing(sessionId: string): Promise<ScratchpadListing> {
   }
 }
 
-interface Folder {
-  name: string
-  path: string
-  fileCount: number
-  /** 안에 든 파일 중 가장 최근 */
-  modifiedAt: string
-}
-
-/** 평평한 파일 목록에서 한 폴더의 바로 아래 폴더·파일 */
-function folderContents(files: ScratchpadFile[], folder: string): { folders: Folder[]; files: ScratchpadFile[] } {
+/** 평평한 파일 목록에서 한 폴더의 바로 아래 폴더·파일 (폴더의 modifiedAt = 안에 든 파일 중 가장 최근) */
+function folderContents(files: ScratchpadFile[], folder: string): { folders: WorkFolder[]; files: ScratchpadFile[] } {
   const prefix = folder ? `${folder}/` : ''
-  const folders = new Map<string, Folder>()
+  const folders = new Map<string, { name: string; path: string; fileCount: number; modifiedAt: string }>()
   const direct: ScratchpadFile[] = []
   for (const file of files) {
     if (!file.path.startsWith(prefix)) continue
@@ -175,18 +166,29 @@ export function FilesButton({
   version,
   request,
   onRequestHandled,
+  ownerOf,
 }: {
   sessionId: string
   version: number
-  /** 대화 속 경로로 연 요청 (Chat). 그 폴더(파일이면 든 폴더 + 미리보기)로 창을 열고 onRequestHandled 로 비운다. 파일이 있는 것을 아직 못 봤어도 연다 */
+  /**
+   * 대화 속 경로로 연 요청 (Chat). 그 폴더(파일이면 든 폴더 + 미리보기)로 창을 열고 onRequestHandled 로 비운다. 파일이 있는 것을 아직 못 봤어도 연다.
+   * other 가 있으면 다른 세션의 scratchpad·cwd 를 이 창에 보인다 (세션은 옮기지 않는다)
+   */
   request: (WorkFilesOpenRequest & { id: number }) | null
   onRequestHandled: () => void
+  /** 다른 세션의 이름·역할 (창 머리) */
+  ownerOf: (sessionId: string) => { name: string; position: string | null }
 }) {
   const [listing, setListing] = useState<ScratchpadListing>(EMPTY_LISTING)
   const [isOpen, setIsOpen] = useState(false)
   const [isRefreshing, setIsRefreshing] = useState(false)
   /** 창을 열 때의 폴더·고른 파일. id 가 바뀌면 창을 새로 만든다 (열려 있어도 그 자리로) */
-  const [opened, setOpened] = useState<{ id: number; folder: string; selectedPath: string | null }>({ id: 0, folder: '', selectedPath: null })
+  const [opened, setOpened] = useState<{ id: number; folder: string; selectedPath: string | null; other: OtherWorkFiles | null }>({
+    id: 0,
+    folder: '',
+    selectedPath: null,
+    other: null,
+  })
   const hasFiles = listing.files.length > 0
 
   useEffect(() => {
@@ -207,7 +209,7 @@ export function FilesButton({
   }
 
   function open() {
-    setOpened((previous) => ({ id: previous.id + 1, folder: '', selectedPath: null }))
+    setOpened((previous) => ({ id: previous.id + 1, folder: '', selectedPath: null, other: null }))
     setIsOpen(true)
     void refresh()
   }
@@ -220,9 +222,10 @@ export function FilesButton({
       id: previous.id + 1,
       folder: request.isDirectory ? request.path : parent,
       selectedPath: request.isDirectory ? null : request.path,
+      other: request.other ?? null,
     }))
     setIsOpen(true)
-    void refresh()
+    if (!request.other) void refresh()
   }, [request, onRequestHandled])
 
   if (!hasFiles && !isOpen) return null
@@ -251,6 +254,9 @@ export function FilesButton({
           isRefreshing={isRefreshing}
           onRefresh={() => void refresh()}
           onClose={() => setIsOpen(false)}
+          other={opened.other}
+          owner={opened.other ? ownerOf(opened.other.sessionId) : null}
+          onShowOwn={open}
         />
       )}
     </>
@@ -266,20 +272,63 @@ interface FilesModalProps {
   isRefreshing: boolean
   onRefresh: () => void
   onClose: () => void
+  /** 다른 세션의 자리를 보일 때 (없으면 이 세션 scratchpad = listing) */
+  other: OtherWorkFiles | null
+  owner: { name: string; position: string | null } | null
+  /** 이 세션 작업 파일로 돌아가기 */
+  onShowOwn: () => void
+}
+
+/** 다른 세션 자리의 목록: scratchpad 는 전체 목록 한 번, cwd 는 지금 폴더 한 단계 (`/tree`). 못 받으면 error */
+function useOtherListing(other: OtherWorkFiles | null, folder: string, reloadId: number) {
+  const [state, setState] = useState<{ key: string; listing: ScratchpadListing | null; tree: WorkspaceFolder | null; error: string | null } | null>(null)
+  const key = other ? `${other.sessionId}:${other.source}:${other.source === 'cwd' ? folder : ''}:${reloadId}` : ''
+  useEffect(() => {
+    if (!other) return
+    let isCancelled = false
+    const url =
+      other.source === 'scratchpad'
+        ? `/api/sessions/${encodeURIComponent(other.sessionId)}/files`
+        : `/api/sessions/${encodeURIComponent(other.sessionId)}/tree?${new URLSearchParams(folder ? { path: folder } : {})}`
+    fetch(url, { cache: 'no-store' })
+      .then(async (response) => {
+        const body = (await response.json().catch(() => null)) as { message?: string } | null
+        if (!response.ok) throw new Error(body?.message ?? `HTTP ${response.status}`)
+        return body
+      })
+      .then(
+        (body) => {
+          if (isCancelled) return
+          if (other.source === 'scratchpad') setState({ key, listing: body as unknown as ScratchpadListing, tree: null, error: null })
+          else setState({ key, listing: null, tree: body as unknown as WorkspaceFolder, error: null })
+        },
+        (reason: Error) => !isCancelled && setState({ key, listing: null, tree: null, error: reason.message }),
+      )
+    return () => {
+      isCancelled = true
+    }
+  }, [key]) // eslint-disable-line react-hooks/exhaustive-deps -- key 가 other·folder·reloadId 를 다 담는다
+  return state?.key === key ? state : null
 }
 
 /** 폴더 탐색기 느낌의 모달: 왼쪽 목록(경로 표시줄·폴더·파일), 오른쪽 미리보기. 폰은 화면 전체를 쓰고 목록 → 미리보기 → ← 로 오간다 */
-function FilesModal({ sessionId, listing, initialFolder, initialSelectedPath, isRefreshing, onRefresh, onClose }: FilesModalProps) {
+function FilesModal({ sessionId, listing, initialFolder, initialSelectedPath, isRefreshing, onRefresh, onClose, other, owner, onShowOwn }: FilesModalProps) {
   const [folder, setFolder] = useState(initialFolder)
   const [sortOrder, setSortOrder] = useState<SortOrder>('recent')
   const [selectedPath, setSelectedPath] = useState<string | null>(initialSelectedPath)
-  const selected = listing.files.find((file) => file.path === selectedPath) ?? null
+  const [reloadId, setReloadId] = useState(0)
+  const otherListing = useOtherListing(other, folder, reloadId)
+  const view: WorkFilesView = other ?? { sessionId, source: 'scratchpad' }
+  const isCwd = view.source === 'cwd'
+  const shownListing = other ? (otherListing?.listing ?? EMPTY_LISTING) : listing
+  /** cwd 는 지금 폴더 목록에 없는 파일도 고른 채 둔다 (다른 폴더로 가도 미리보기가 남게) */
+  const [cwdSelected, setCwdSelected] = useState<ScratchpadFile | null>(null)
   const isLocal = useContext(IsLocalPage)
 
   /** 경로 표시줄의 지금 폴더를 이 PC 의 탐색기로 연다 (서버가 연다. 이 PC 에서 연 화면에만 버튼이 있다) */
   async function openFolder() {
     try {
-      const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/files/open-folder`, {
+      const response = await fetch(`/api/sessions/${encodeURIComponent(view.sessionId)}/files/open-folder`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ path: folder }),
@@ -293,7 +342,11 @@ function FilesModal({ sessionId, listing, initialFolder, initialSelectedPath, is
   }
 
   const contents = useMemo(() => {
-    const { folders, files } = folderContents(listing.files, folder)
+    const { folders, files } = isCwd
+      ? otherListing?.tree
+        ? treeContents(otherListing.tree, folder)
+        : { folders: [] as WorkFolder[], files: [] as ScratchpadFile[] }
+      : folderContents(shownListing.files, folder)
     if (sortOrder === 'name') {
       folders.sort((a, b) => compareName(a.name, b.name))
       files.sort((a, b) => compareName(nameOf(a.path), nameOf(b.path)))
@@ -302,16 +355,39 @@ function FilesModal({ sessionId, listing, initialFolder, initialSelectedPath, is
       files.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt))
     }
     return { folders, files }
-  }, [listing, folder, sortOrder])
+  }, [isCwd, otherListing, shownListing, folder, sortOrder])
 
+  const fromFolder = contents.files.find((file) => file.path === selectedPath) ?? null
+  const selected = isCwd ? (fromFolder ?? (cwdSelected?.path === selectedPath ? cwdSelected : null)) : (shownListing.files.find((file) => file.path === selectedPath) ?? null)
+  // 고른 cwd 파일의 크기·시각은 그 폴더 목록에서 온다 (대화 속 경로로 열면 목록이 온 뒤)
+  useEffect(() => {
+    if (isCwd && fromFolder && fromFolder !== cwdSelected) setCwdSelected(fromFolder)
+  }, [isCwd, fromFolder, cwdSelected])
+
+  const isLoading = other !== null && otherListing === null
   const crumbs = folder ? folder.split('/') : []
 
+  function refresh() {
+    if (other) setReloadId((id) => id + 1)
+    else onRefresh()
+  }
+
   return (
-    <Modal title="Work files" onClose={onClose} className={`files-modal${selected ? ' has-preview' : ''}`} hasCloseButton={false}>
+    <Modal title={isCwd ? 'Session folder' : 'Work files'} onClose={onClose} className={`files-modal${selected ? ' has-preview' : ''}`} hasCloseButton={false}>
+      {owner && (
+        <div className="files-owner">
+          <span className="files-owner-name">
+            From <PositionChip position={owner.position} /> {owner.name}
+          </span>
+          <button type="button" className="files-owner-back" onClick={onShowOwn} title="Show this session's work files">
+            Back to this session
+          </button>
+        </div>
+      )}
       <div className="files-toolbar">
         <nav className="files-crumbs" aria-label="Path">
           <button type="button" onClick={() => setFolder('')} className={crumbs.length === 0 ? 'on' : ''}>
-            scratchpad
+            {isCwd ? 'cwd' : 'scratchpad'}
           </button>
           {crumbs.map((name, i) => (
             <span key={i} className="files-crumb">
@@ -330,7 +406,7 @@ function FilesModal({ sessionId, listing, initialFolder, initialSelectedPath, is
             { value: 'name', label: 'Name' },
           ]}
         />
-        {isLocal && (
+        {isLocal && !isCwd && (
           <button type="button" className="files-icon-button" onClick={() => void openFolder()} title="Open folder" aria-label="Open folder">
             <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
               <path
@@ -343,7 +419,7 @@ function FilesModal({ sessionId, listing, initialFolder, initialSelectedPath, is
             </svg>
           </button>
         )}
-        <button type="button" className="files-icon-button" onClick={onRefresh} disabled={isRefreshing} title="Reload" aria-label="Reload">
+        <button type="button" className="files-icon-button" onClick={refresh} disabled={other ? isLoading : isRefreshing} title="Reload" aria-label="Reload">
           ↻
         </button>
         <button type="button" className="files-icon-button" onClick={onClose} title="Close (Esc)" aria-label="Close">
@@ -359,7 +435,8 @@ function FilesModal({ sessionId, listing, initialFolder, initialSelectedPath, is
               </span>
               <span className="files-item-name">{item.name}</span>
               <span className="files-item-meta" title={formatDateTime(item.modifiedAt)}>
-                {item.fileCount} {item.fileCount === 1 ? 'file' : 'files'} · {formatTime(item.modifiedAt)}
+                {item.fileCount !== null && `${item.fileCount} ${item.fileCount === 1 ? 'file' : 'files'} · `}
+                {formatTime(item.modifiedAt)}
               </span>
             </button>
           ))}
@@ -368,7 +445,10 @@ function FilesModal({ sessionId, listing, initialFolder, initialSelectedPath, is
               key={file.path}
               type="button"
               className={`files-item${file.path === selectedPath ? ' selected' : ''}`}
-              onClick={() => setSelectedPath(file.path)}
+              onClick={() => {
+                setSelectedPath(file.path)
+                if (isCwd) setCwdSelected(file)
+              }}
             >
               <span className="files-item-icon" aria-hidden="true">
                 {KIND_ICONS[kindOf(file.path)]}
@@ -379,12 +459,19 @@ function FilesModal({ sessionId, listing, initialFolder, initialSelectedPath, is
               </span>
             </button>
           ))}
-          {contents.folders.length === 0 && contents.files.length === 0 && <p className="hint">No files</p>}
-          {listing.isTruncated && <p className="files-note">Too many files: showing the first {listing.files.length} (shallow folders first)</p>}
+          {otherListing?.error ? (
+            <p className="hint">Couldn't read the files ({otherListing.error})</p>
+          ) : isLoading ? (
+            <p className="hint">Loading…</p>
+          ) : (
+            contents.folders.length === 0 && contents.files.length === 0 && <p className="hint">No files</p>
+          )}
+          {!isCwd && shownListing.isTruncated && <p className="files-note">Too many files: showing the first {shownListing.files.length} (shallow folders first)</p>}
+          {isCwd && otherListing?.tree?.isTruncated && <p className="files-note">Too many files: showing the first {otherListing.tree.entries.length}</p>}
         </div>
         <div className="files-preview">
           {selected ? (
-            <FilePreview key={`${selected.path}:${selected.modifiedAt}`} sessionId={sessionId} file={selected} onBack={() => setSelectedPath(null)} />
+            <FilePreview key={`${view.sessionId}:${view.source}:${selected.path}:${selected.modifiedAt}:${reloadId}`} view={view} file={selected} onBack={() => setSelectedPath(null)} />
           ) : (
             <p className="hint">Select a file to preview it</p>
           )}
@@ -394,9 +481,10 @@ function FilesModal({ sessionId, listing, initialFolder, initialSelectedPath, is
   )
 }
 
-function FilePreview({ sessionId, file, onBack }: { sessionId: string; file: ScratchpadFile; onBack: () => void }) {
+function FilePreview({ view, file, onBack }: { view: WorkFilesView; file: ScratchpadFile; onBack: () => void }) {
   const kind = kindOf(file.path)
-  const url = rawUrl(sessionId, file.path)
+  const url = workFileUrl(view, file.path, kind)
+  const downloadHref = workFileDownloadUrl(view, file.path)
   const name = nameOf(file.path)
   return (
     <>
@@ -410,29 +498,31 @@ function FilePreview({ sessionId, file, onBack }: { sessionId: string; file: Scr
             {formatSize(file.size)} · {formatDateTime(file.modifiedAt)}
           </span>
         </div>
-        <a className="files-action" href={url} target="_blank" rel="noreferrer">
-          Open in new tab
-        </a>
-        <a className="files-action" href={rawUrl(sessionId, file.path, true)}>
+        {url && (
+          <a className="files-action" href={url} target="_blank" rel="noreferrer">
+            Open in new tab
+          </a>
+        )}
+        <a className="files-action" href={downloadHref}>
           Download
         </a>
       </div>
       <div className={`files-preview-body ${kind}`}>
-        {kind === 'image' && (
+        {kind === 'image' && url && (
           <ZoomStage steps={IMAGE_ZOOM_STEPS} resetKey={url} className="ws-image">
             {() => <img src={url} alt={name} draggable={false} />}
           </ZoomStage>
         )}
         {/* allow-scripts 를 넣지 않는다 (서버도 CSP sandbox 로 내보낸다). 로컬 접속은 무인증이라 스크립트가 API 를 부를 수 있게 되면 안 된다 */}
-        {kind === 'html' && <iframe src={url} sandbox="" title={name} />}
-        {kind === 'pdf' && <iframe src={url} title={name} />}
-        {kind === 'video' && <video src={url} controls />}
-        {kind === 'audio' && <audio src={url} controls />}
-        {(kind === 'markdown' || kind === 'json' || kind === 'code') && <TextPreview url={url} file={file} kind={kind} />}
+        {kind === 'html' && url && <iframe src={url} sandbox="" title={name} />}
+        {kind === 'pdf' && url && <iframe src={url} title={name} />}
+        {kind === 'video' && url && <video src={url} controls />}
+        {kind === 'audio' && url && <audio src={url} controls />}
+        {(kind === 'markdown' || kind === 'json' || kind === 'code') && <TextPreview view={view} file={file} kind={kind} />}
         {kind === 'other' && (
           <div className="files-other">
             <p className="hint">No preview for this file type</p>
-            <a className="files-action primary" href={rawUrl(sessionId, file.path, true)}>
+            <a className="files-action primary" href={downloadHref}>
               Download
             </a>
           </div>
@@ -442,11 +532,16 @@ function FilePreview({ sessionId, file, onBack }: { sessionId: string; file: Scr
   )
 }
 
-/** 마크다운은 대화와 같은 렌더러로, JSON 은 정리해서, 코드·텍스트는 문법 강조 코드 블록으로. 큰 파일은 앞부분만 받는다 */
-function TextPreview({ url, file, kind }: { url: string; file: ScratchpadFile; kind: 'markdown' | 'json' | 'code' }) {
+/**
+ * 마크다운은 대화와 같은 렌더러로, JSON 은 정리해서, 코드·텍스트는 문법 강조 코드 블록으로. 큰 파일은 앞부분만 받는다.
+ * cwd 파일은 `/file` JSON 으로 받는다 (1MB 넘음·바이너리는 글이 없어 그 안내)
+ */
+function TextPreview({ view, file, kind }: { view: WorkFilesView; file: ScratchpadFile; kind: 'markdown' | 'json' | 'code' }) {
   const [text, setText] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const isCut = file.size > TEXT_PREVIEW_BYTES
+  const isCwd = view.source === 'cwd'
+  const isCut = !isCwd && file.size > TEXT_PREVIEW_BYTES
+  const url = workFileTextUrl(view, file.path)
 
   useEffect(() => {
     let isCancelled = false
@@ -455,7 +550,10 @@ function TextPreview({ url, file, kind }: { url: string; file: ScratchpadFile; k
     fetch(url, { cache: 'no-store', headers: isCut ? { Range: `bytes=0-${TEXT_PREVIEW_BYTES - 1}` } : undefined })
       .then(async (response) => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`)
-        return new TextDecoder().decode(await response.arrayBuffer())
+        if (!isCwd) return new TextDecoder().decode(await response.arrayBuffer())
+        const body = (await response.json()) as WorkspaceFile
+        if (body.kind === 'text') return body.text
+        throw new Error(body.kind === 'too-large' ? `too large to show, ${formatSize(body.size)}` : 'binary file')
       })
       .then(
         (decoded) => !isCancelled && setText(decoded),
@@ -464,7 +562,7 @@ function TextPreview({ url, file, kind }: { url: string; file: ScratchpadFile; k
     return () => {
       isCancelled = true
     }
-  }, [url, isCut])
+  }, [url, isCut, isCwd])
 
   const markdown = useMemo(() => {
     if (text === null) return null

@@ -209,7 +209,7 @@ import {
   teamNameMap,
 } from './folderPicker.js'
 import { openFolderRejection, openInExplorer, revealFileRejection, selectInExplorer } from './openFolder.js'
-import { locateOpenPath, splitLineSuffix } from './openPath.js'
+import { areasOf, locateOpenPath, splitLineSuffix, type OtherArea } from './openPath.js'
 import { copyFileRejection, copyFileToClipboard } from './fileClipboard.js'
 import { attachInstructions, queuedPrompts, restoredPromptId, withoutQueued, type ChatMessage } from './messages.js'
 import { InstructionLogCache, MessageVersions, messageJsons, TranscriptMessageCache } from './messageCache.js'
@@ -1166,7 +1166,11 @@ async function sessionCwdOf(sessionId: string): Promise<string | undefined> {
  */
 async function workspaceRootOf(sessionId: string): Promise<string | null> {
   const cwd = await sessionCwdOf(sessionId)
-  if (!cwd) return null
+  return cwd ? realFolderOf(cwd) : null
+}
+
+/** 폴더의 realpath. 없거나 폴더가 아니면 null */
+async function realFolderOf(cwd: string): Promise<string | null> {
   try {
     const root = await realpath(cwd)
     return (await stat(root)).isDirectory() ? root : null
@@ -1453,6 +1457,29 @@ app.post('/api/sessions/:id/open-in-chrome', async (req, res) => {
  * realpath 가 세션 cwd 안이면 Files 탭, scratchpad 안이면 작업 파일 창으로 열 자리를 돌려주고 (다른 PC 도 — 읽기 화면을 여는 것뿐),
  * 그 밖은 이 PC 접속일 때만 탐색기를 띄운다 (폴더는 그 폴더, 파일은 고른 채). 규칙은 openPath.ts, Origin 검사는 전역 미들웨어
  */
+/**
+ * 경로 열기의 다른 세션 자리: 세션 목록(근무·휴식·퇴근·외부)의 지금 세션 밖 세션마다 scratchpad·cwd 의 realpath (목록 순서).
+ * cwd 는 목록의 cwd — workspaceRootOf 와 같은 순서로 정한 값이다. 목록을 못 만들면 [] (탐색기·403 으로 간다)
+ */
+async function otherSessionAreas(sessionId: string): Promise<OtherArea[]> {
+  const sessions = await snapshotPayload().then(
+    (payload) => payload.sessions,
+    (error: unknown) => {
+      console.error('경로 열기: 세션 목록 실패', error)
+      return []
+    },
+  )
+  const areas = await Promise.all(
+    sessions
+      .filter((session) => session.id !== sessionId)
+      .map(async (session) => {
+        const [root, scratchpad] = await Promise.all([session.cwd ? realFolderOf(session.cwd) : null, findScratchpad(session.id)])
+        return areasOf(session.id, root, scratchpad)
+      }),
+  )
+  return areas.flat()
+}
+
 app.post('/api/sessions/:id/open-path', async (req, res) => {
   const input: unknown = req.body?.path
   const { path, line } = typeof input === 'string' ? splitLineSuffix(input) : { path: '', line: null }
@@ -1465,7 +1492,7 @@ app.post('/api/sessions/:id/open-path', async (req, res) => {
     res.status(404).json({ message: 'Session not found' })
     return
   }
-  const decision = await locateOpenPath(path, line, { root, scratchpad, isLocal: isThisPcRequest(req) })
+  const decision = await locateOpenPath(path, line, { root, scratchpad, isLocal: isThisPcRequest(req), listOthers: () => otherSessionAreas(req.params.id) })
   if (decision.kind === 'rejected') {
     res.status(decision.status).json({ message: decision.message })
     return

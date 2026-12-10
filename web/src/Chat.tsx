@@ -2525,7 +2525,14 @@ export function Chat({
           <ShellsButton key={`shells:${sessionId}`} sessionId={sessionId} shells={shells} isReapOff={isShellReapOff} request={shellRequest} onRequestHandled={onShellRequestHandled} />
           <ArtifactsButton key={`artifacts:${sessionId}`} messages={messages} markedDeleted={markedDeleted} onGo={goToMark} onMarkDeleted={setArtifactDeleted} />
           <MarksButton key={`marks:${sessionId}`} marks={marks} messages={messages} onGo={goToMark} onSetMark={setMark} />
-          <FilesButton key={sessionId} sessionId={sessionId} version={version} request={workFilesRequest} onRequestHandled={clearWorkFilesRequest} />
+          <FilesButton
+            key={sessionId}
+            sessionId={sessionId}
+            version={version}
+            request={workFilesRequest}
+            onRequestHandled={clearWorkFilesRequest}
+            ownerOf={memberOf}
+          />
         </div>
       </div>
       {isWritable && question?.questions.length ? (

@@ -3,7 +3,7 @@ import { alertDialog } from './Dialog'
 
 /**
  * 대화 속 경로 열기 (ChatPath.tsx 가 부른다). 서버 `POST /api/sessions/:id/open-path` 가 어디서 열지 정하고
- * (세션 cwd 안 → Files 탭, scratchpad 안 → 작업 파일 창, 그 밖 → 이 PC 의 탐색기), 화면은 그 답대로 연다
+ * (세션 cwd 안 → Files 탭, scratchpad 안 → 작업 파일 창, 다른 세션 scratchpad·cwd 안 → 작업 파일 창이 그 세션 것을, 그 밖 → 이 PC 의 탐색기), 화면은 그 답대로 연다
  */
 
 /** Files 탭에 열 것 (cwd 기준 상대 경로 `/` 구분, '' 은 cwd 자신) */
@@ -13,10 +13,17 @@ export interface FilesOpenRequest {
   isDirectory: boolean
 }
 
-/** 작업 파일 창에 열 것 (scratchpad 기준 상대 경로, '' 은 scratchpad 자신) */
+/** 작업 파일 창이 보일 다른 세션의 자리. scratchpad = 그 세션 작업 파일, cwd = 그 세션 작업 폴더 */
+export interface OtherWorkFiles {
+  sessionId: string
+  source: 'scratchpad' | 'cwd'
+}
+
+/** 작업 파일 창에 열 것 (scratchpad 기준 상대 경로, '' 은 scratchpad 자신). other 가 있으면 그 세션 자리 기준 */
 export interface WorkFilesOpenRequest {
   path: string
   isDirectory: boolean
+  other?: OtherWorkFiles
 }
 
 export type OpenPathAction =
@@ -40,7 +47,12 @@ export function openPathAction(status: number, body: unknown): OpenPathAction {
       const line = typeof value.line === 'number' && Number.isInteger(value.line) && value.line >= 1 && !isDirectory ? value.line : null
       return { kind: 'files', request: { path: value.path, line, isDirectory } }
     }
-    if (value.target === 'work-files' && typeof value.path === 'string') return { kind: 'work-files', request: { path: value.path, isDirectory } }
+    if (value.target === 'work-files' && typeof value.path === 'string') {
+      if (value.sessionId === undefined) return { kind: 'work-files', request: { path: value.path, isDirectory } }
+      if (typeof value.sessionId === 'string' && value.sessionId !== '' && (value.source === 'scratchpad' || value.source === 'cwd')) {
+        return { kind: 'work-files', request: { path: value.path, isDirectory, other: { sessionId: value.sessionId, source: value.source } } }
+      }
+    }
     if (value.target === 'explorer') return { kind: 'none' }
     return { kind: 'alert', message: "Couldn't open: Unexpected response" }
   }

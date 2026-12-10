@@ -20,6 +20,18 @@ describe('openPathAction', () => {
     expect(openPathAction(200, { target: 'explorer' })).toEqual({ kind: 'none' })
   })
 
+  it('work files of another session carry its session and source', () => {
+    expect(openPathAction(200, { target: 'work-files', sessionId: 'abc', source: 'cwd', path: 'src', isDirectory: true })).toEqual({
+      kind: 'work-files',
+      request: { path: 'src', isDirectory: true, other: { sessionId: 'abc', source: 'cwd' } },
+    })
+    expect(openPathAction(200, { target: 'work-files', sessionId: 'abc', source: 'scratchpad', path: 'a.png', isDirectory: false })).toMatchObject({
+      request: { other: { sessionId: 'abc', source: 'scratchpad' } },
+    })
+    expect(openPathAction(200, { target: 'work-files', sessionId: 'abc', source: 'tmp', path: 'a' })).toMatchObject({ kind: 'alert' })
+    expect(openPathAction(200, { target: 'work-files', sessionId: '', source: 'cwd', path: 'a' })).toMatchObject({ kind: 'alert' })
+  })
+
   it('another PC outside the session folders copies the path; other errors alert with the server message', () => {
     expect(openPathAction(403, { message: 'Opens only on this PC' })).toEqual({ kind: 'copy' })
     expect(openPathAction(403, { message: 'Cross-site request blocked' })).toEqual({ kind: 'alert', message: "Couldn't open: Cross-site request blocked" })
