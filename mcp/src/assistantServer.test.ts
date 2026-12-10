@@ -42,19 +42,32 @@ describe('sendAtOf', () => {
 })
 
 describe('createAssistantServer', () => {
-  it('비서 도구 열한 개만 있고 팀장 도구는 없다', async () => {
+  it('비서 도구 스물네 개만 있고 팀장 도구는 없다', async () => {
     const client = await connect(new AssistantApi('http://x', 't'))
     const { tools } = await client.listTools()
     expect(tools.map((t) => t.name).sort()).toEqual([
+      'assistant_confirm_answer',
+      'assistant_confirm_approval',
       'assistant_confirm_create_team',
+      'assistant_confirm_end_session',
       'assistant_confirm_focus_session',
+      'assistant_confirm_model',
       'assistant_confirm_send',
+      'assistant_confirm_start_session',
+      'assistant_confirm_stop',
       'assistant_daily',
       'assistant_end_focus_session',
+      'assistant_open_session',
       'assistant_overview',
+      'assistant_prepare_answer',
+      'assistant_prepare_approval',
       'assistant_prepare_create_team',
+      'assistant_prepare_end_session',
       'assistant_prepare_focus_session',
+      'assistant_prepare_model',
       'assistant_prepare_send',
+      'assistant_prepare_start_session',
+      'assistant_prepare_stop',
       'assistant_read_session',
       'assistant_remind',
     ])
@@ -85,11 +98,14 @@ describe('createAssistantServer', () => {
     await client.callTool({ name: 'assistant_prepare_create_team', arguments: { name: 'snack-pop' } })
     await client.callTool({ name: 'assistant_prepare_create_team', arguments: { name: 'x', folder: 'D:/x', group: 'project', gitInit: false, startLead: false } })
     await client.callTool({ name: 'assistant_confirm_create_team', arguments: { confirmId: 'abc' } })
+    await client.callTool({ name: 'assistant_prepare_create_team', arguments: { name: 'y', leadPrompt: '구조부터 잡아 줘' } })
     expect(calls.map((c) => [c.init.method, c.url])).toEqual([
       ['POST', 'http://x/api/assistant/tools/teams'],
       ['POST', 'http://x/api/assistant/tools/teams'],
       ['POST', 'http://x/api/assistant/tools/teams/abc/confirm'],
+      ['POST', 'http://x/api/assistant/tools/teams'],
     ])
+    expect(JSON.parse(calls[3].init.body as string)).toEqual({ name: 'y', leadPrompt: '구조부터 잡아 줘' })
     for (const call of calls) expect((call.init.headers as Record<string, string>)['X-Pray-Assistant-Token']).toBe('secret')
     expect(JSON.parse(calls[0].init.body as string)).toEqual({ name: 'snack-pop' })
     expect(JSON.parse(calls[1].init.body as string)).toEqual({ name: 'x', folder: 'D:/x', group: 'project', gitInit: false, startLead: false })
@@ -112,6 +128,54 @@ describe('createAssistantServer', () => {
     for (const call of calls) expect((call.init.headers as Record<string, string>)['X-Pray-Assistant-Token']).toBe('secret')
     expect(JSON.parse(calls[0].init.body as string)).toEqual({ prompt: '로그 정리해 줘' })
     expect(JSON.parse(calls[1].init.body as string)).toEqual({ prompt: 'x', name: 'Temp', role: 'QA' })
+    await client.close()
+  })
+
+  it('화면 대신 하는 일들의 두 단계 경로·본문과 화면 열기', async () => {
+    const { calls, impl } = fakeFetch(() => ({ status: 200, body: { ok: true } }))
+    const client = await connect(new AssistantApi('http://x', 'secret', impl))
+    const steps: [string, Record<string, unknown>][] = [
+      ['assistant_prepare_approval', { sessionId: 's1', decision: 'deny' }],
+      ['assistant_confirm_approval', { confirmId: 'a1' }],
+      ['assistant_prepare_answer', { sessionId: 's1', answers: { 'DB?': 'Postgres', '기능?': ['A', 'B'] } }],
+      ['assistant_confirm_answer', { confirmId: 'a2' }],
+      ['assistant_prepare_start_session', { team: 'pray', prompt: '테스트 돌려 줘' }],
+      ['assistant_confirm_start_session', { confirmId: 'a3' }],
+      ['assistant_prepare_end_session', { sessionId: 's1' }],
+      ['assistant_confirm_end_session', { confirmId: 'a4' }],
+      ['assistant_prepare_stop', { sessionId: 's1' }],
+      ['assistant_confirm_stop', { confirmId: 'a5' }],
+      ['assistant_prepare_model', { sessionId: 's1', model: 'sonnet' }],
+      ['assistant_confirm_model', { confirmId: 'a6' }],
+      ['assistant_open_session', { sessionId: 's1' }],
+    ]
+    for (const [name, args] of steps) {
+      const result = (await client.callTool({ name, arguments: args })) as { isError?: boolean }
+      expect(result.isError, name).toBeFalsy()
+    }
+    const base = 'http://x/api/assistant/tools'
+    expect(calls.map((c) => c.url)).toEqual([
+      `${base}/approvals`,
+      `${base}/approvals/a1/confirm`,
+      `${base}/answers`,
+      `${base}/answers/a2/confirm`,
+      `${base}/team-sessions`,
+      `${base}/team-sessions/a3/confirm`,
+      `${base}/session-ends`,
+      `${base}/session-ends/a4/confirm`,
+      `${base}/stops`,
+      `${base}/stops/a5/confirm`,
+      `${base}/models`,
+      `${base}/models/a6/confirm`,
+      `${base}/open-session`,
+    ])
+    for (const call of calls) {
+      expect(call.init.method).toBe('POST')
+      expect((call.init.headers as Record<string, string>)['X-Pray-Assistant-Token']).toBe('secret')
+    }
+    expect(JSON.parse(calls[2].init.body as string)).toEqual({ sessionId: 's1', answers: { 'DB?': 'Postgres', '기능?': ['A', 'B'] } })
+    expect(JSON.parse(calls[4].init.body as string)).toEqual({ team: 'pray', prompt: '테스트 돌려 줘' })
+    expect(JSON.parse(calls[10].init.body as string)).toEqual({ sessionId: 's1', model: 'sonnet' })
     await client.close()
   })
 

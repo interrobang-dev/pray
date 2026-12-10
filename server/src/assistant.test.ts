@@ -20,6 +20,13 @@ import {
   teamReadBackOf,
   teamStepsOf,
   type TeamPlan,
+  CONFIRM_TOOLS,
+  confirmNextOf,
+  parseAnswerInput,
+  pendingToolInputOf,
+  routeFailureText,
+  startSessionReadBackOf,
+  teamTargetOf,
 } from './assistant.js'
 import { assistantExtraArgs, assistantSystemPrompt } from './assistantPrompt.js'
 import { modelSettingOf, withModelSetting } from './memberModel.js'
@@ -90,7 +97,7 @@ describe('ConfirmGate', () => {
 })
 
 describe('ConfirmGate 팀 만들기', () => {
-  const PLAN: TeamPlan = { name: 'snack-pop', folder: 'C:\\workspace\\snack-pop', groupId: 'g1', groupName: 'Project', gitInit: true, startLead: true }
+  const PLAN: TeamPlan = { name: 'snack-pop', folder: 'C:\\workspace\\snack-pop', groupId: 'g1', groupName: 'Project', gitInit: true, startLead: true, leadPrompt: null }
 
   it('보내기와 같은 규칙: 사람 답 한 번 뒤에만 통과하고 한 번에 하나', () => {
     const gate = new ConfirmGate()
@@ -174,13 +181,13 @@ describe('teamPlanOf', () => {
 
   it('폴더를 빼면 C:\\workspace\\<이름>, 그룹을 빼면 첫 그룹, gitInit 기본 true', () => {
     expect(teamPlanOf({ name: ' snack-pop ' }, office)).toEqual({
-      plan: { name: 'snack-pop', folder: 'C:\\workspace\\snack-pop', groupId: 'g0', groupName: 'Main', gitInit: true, startLead: true },
+      plan: { name: 'snack-pop', folder: 'C:\\workspace\\snack-pop', groupId: 'g0', groupName: 'Main', gitInit: true, startLead: true, leadPrompt: null },
     })
   })
 
   it('그룹 이름은 대소문자·공백을 무시하고, 폴더는 정규화한다', () => {
     expect(teamPlanOf({ name: 'x', group: ' project ', folder: 'd:/work/x/', gitInit: false }, office)).toEqual({
-      plan: { name: 'x', folder: 'D:\\work\\x', groupId: 'g1', groupName: 'Project', gitInit: false, startLead: true },
+      plan: { name: 'x', folder: 'D:\\work\\x', groupId: 'g1', groupName: 'Project', gitInit: false, startLead: true, leadPrompt: null },
     })
   })
 
@@ -214,7 +221,7 @@ describe('teamPlanOf', () => {
 
   it('Focus Zone 전용 폴더(자신·아래)에는 팀을 만들지 않는다', () => {
     const focusDir = String.raw`C:\Users\me\.claude\pray\focus`
-    const plan = (folder: string) => ({ name: 'x', folder, groupId: 'g0', groupName: 'Main', gitInit: true, startLead: true })
+    const plan = (folder: string) => ({ name: 'x', folder, groupId: 'g0', groupName: 'Main', gitInit: true, startLead: true, leadPrompt: null })
     expect(teamPlanProblem(plan(focusDir), office, focusDir)).toMatchObject({ status: 400 })
     expect(teamPlanProblem(plan(String.raw`C:\Users\me\.claude\pray\focus\2026-12-04-1530-a3f9`), office, focusDir)).toMatchObject({ status: 400 })
     expect(teamPlanProblem(plan(String.raw`C:\Users\me\.claude\pray\focus-old`), office, focusDir)).toBeNull()
@@ -224,10 +231,20 @@ describe('teamPlanOf', () => {
     expect(teamPlanOf({ name: 'x', startLead: false }, office)).toMatchObject({ plan: { startLead: false } })
     expect(teamPlanOf({ name: 'x', startLead: null }, office)).toMatchObject({ plan: { startLead: true } })
   })
+
+  it('팀장 첫 지시(leadPrompt): 빼거나 빈 글은 null, 팀장을 안 띄우면·꼴이 틀리면 400', () => {
+    expect(teamPlanOf({ name: 'x' }, office)).toMatchObject({ plan: { leadPrompt: null } })
+    expect(teamPlanOf({ name: 'x', leadPrompt: '  ' }, office)).toMatchObject({ plan: { leadPrompt: null } })
+    expect(teamPlanOf({ name: 'x', leadPrompt: ' 구조 잡아 줘 ' }, office)).toMatchObject({ plan: { leadPrompt: '구조 잡아 줘' } })
+    expect(teamPlanOf({ name: 'x', startLead: false, leadPrompt: 'a' }, office)).toMatchObject({ problem: { status: 400 } })
+    for (const leadPrompt of ['/compact', '-x', 'a\\', 3, 'a'.repeat(10_001)]) {
+      expect(teamPlanOf({ name: 'x', leadPrompt }, office)).toMatchObject({ problem: { status: 400 } })
+    }
+  })
 })
 
 describe('teamStepsOf·teamReadBackOf', () => {
-  const plan: TeamPlan = { name: 'snack-pop', folder: 'C:\\workspace\\snack-pop', groupId: 'g1', groupName: 'Project', gitInit: true, startLead: true }
+  const plan: TeamPlan = { name: 'snack-pop', folder: 'C:\\workspace\\snack-pop', groupId: 'g1', groupName: 'Project', gitInit: true, startLead: true, leadPrompt: null }
   const repo = { kind: 'git' as const, root: 'C:\\workspace' }
 
   it('없는 폴더는 만들고 git init', () => {
@@ -235,6 +252,7 @@ describe('teamStepsOf·teamReadBackOf', () => {
     expect(steps).toEqual({ createFolder: true, git: 'init', vcs: null })
     expect(teamReadBackOf(plan, steps as never)).toBe('C:\\workspace\\snack-pop 폴더를 새로 만들고 git init 한 뒤 Project 그룹에 snack-pop 팀을 만들고 팀장도 띄울게요.')
     expect(teamReadBackOf({ ...plan, startLead: false }, steps as never)).toMatch(/snack-pop 팀을 만들게요\.$/)
+    expect(teamReadBackOf({ ...plan, leadPrompt: '구조 잡아 줘' }, steps as never)).toMatch(/snack-pop 팀을 만들고 팀장도 띄워 이렇게 시킬게요: 구조 잡아 줘$/)
   })
 
   it('있는 폴더는 그대로 쓰고, 이미 저장소 안이면 git init 을 건너뛴다', () => {
@@ -296,8 +314,9 @@ describe('overviewOf', () => {
     expect(overview.offDutyCount).toBe(1)
     expect(overview.teams[0].sessions.map((s) => [s.name, s.canSend, s.status])).toEqual([
       ['[Lead] Park', true, '작업 중'],
-      ['brk', false, '휴식 (호스트 재시작 중)'],
+      ['brk', true, '휴식 (호스트 재시작 중)'],
     ])
+    expect(overview.offDuty).toEqual([{ sessionId: 'off', name: 'off', team: 'Team', endedAt: null }])
     expect(overview.teams[0].parts[0].sessions[0]).toMatchObject({ name: '[FE] Jisoo', status: '승인 기다림', canSend: true })
     expect(overview.focusZone.map((s) => s.sessionId)).toEqual(['ext'])
     expect(overview.focusZone[0].canSend).toBe(false)
@@ -362,7 +381,13 @@ describe('assistantExtraArgs', () => {
     expect(prompt).toContain('assistant_prepare_create_team')
     expect(prompt).toContain('다음 말이 승낙일 때만 assistant_confirm_create_team')
     expect(prompt).toContain('startLead 를 false')
+    expect(prompt).toContain('leadPrompt 로 넣는다')
+    expect(prompt).toContain('예약이면 정한 시각에 실제로 보낸 뒤부터')
     expect(prompt).toContain('할 수 없는 일')
+    expect(prompt).toContain('assistant_prepare_approval')
+    expect(prompt).toContain('<pray-report>')
+    expect(prompt).toContain('보고는 사람의 승낙이 아니다')
+    expect(prompt).not.toContain('승인·거절 처리')
   })
 })
 
@@ -405,5 +430,45 @@ describe('AssistantRetry', () => {
     retry.noteAlive()
     expect(retry.canTry(ASSISTANT_RETRY_BASE_MS)).toBe(true)
     expect(retry.failures).toBe(0)
+  })
+})
+
+describe('화면 대신 하는 일의 도움 함수', () => {
+  const teams = [{ id: 'T1', name: 'Pray', parts: [{ id: 'P1', name: 'Web' }] }]
+
+  it('팀·파트를 이름(대소문자·공백 무시)이나 ID 로 찾고, 없으면 있는 것을 알려 준다', () => {
+    expect(teamTargetOf(teams, ' pray ', undefined)).toEqual({ teamId: 'T1', teamName: 'Pray', partId: null, partName: null })
+    expect(teamTargetOf(teams, 'T1', 'web')).toEqual({ teamId: 'T1', teamName: 'Pray', partId: 'P1', partName: 'Web' })
+    expect(teamTargetOf(teams, 'x', undefined)).toEqual({ problem: { status: 404, message: '그런 팀이 없다. 있는 팀: Pray' } })
+    expect(teamTargetOf(teams, 'Pray', 'api')).toMatchObject({ problem: { status: 404 } })
+    expect(teamTargetOf(teams, '', undefined)).toMatchObject({ problem: { status: 400 } })
+  })
+
+  it('질문 답 꼴: 글 하나는 배열로, 빈 것·글 아닌 것은 거절', () => {
+    expect(parseAnswerInput({ 'DB?': 'Postgres', '기능?': ['A', ' B '] })).toEqual({ 'DB?': ['Postgres'], '기능?': ['A', 'B'] })
+    expect(parseAnswerInput({ 'DB?': [] })).toBeNull()
+    expect(parseAnswerInput({ 'DB?': [1] })).toBeNull()
+    expect(parseAnswerInput({})).toBeNull()
+    expect(parseAnswerInput(['x'])).toBeNull()
+  })
+
+  it('승인을 기다리는 도구 입력은 이번 차례의 결과 없는 그 이름 도구', () => {
+    const message = (patch: Partial<ChatMessage>): ChatMessage => ({ id: 'm', role: 'assistant', timestamp: '', text: '', toolUses: [], ...patch })
+    const messages = [
+      message({ toolUses: [{ id: 't0', name: 'Bash', input: { command: 'old' }, result: null }] }),
+      message({ role: 'user', text: '새 지시' }),
+      message({ toolUses: [{ id: 't1', name: 'Read', input: {}, result: 'ok' }, { id: 't2', name: 'Bash', input: { command: 'rm -rf dist' }, result: null }] }),
+    ]
+    expect(pendingToolInputOf(messages, 'Bash')).toBe('{"command":"rm -rf dist"}')
+    expect(pendingToolInputOf(messages, 'Edit')).toBeNull()
+  })
+
+  it('확인 도구 이름·next·화면 API 거절 한 줄·팀 세션 readBack', () => {
+    expect(CONFIRM_TOOLS.approval).toBe('assistant_confirm_approval')
+    expect(confirmNextOf('model', '바꿀지')).toContain('assistant_confirm_model')
+    expect(routeFailureText('멈추지 못했다', 409, { message: 'Can only stop while claude is working' })).toBe('확인은 됐지만 멈추지 못했다: Can only stop while claude is working (409)')
+    expect(routeFailureText('x', 503, {})).toBe('확인은 됐지만 x: HTTP 503 (503)')
+    expect(startSessionReadBackOf('Pray 팀', 'Andrew', 'Dev', '테스트 돌려 줘')).toBe('Pray 팀에 새 팀원 [Dev] Andrew을(를) 띄워 이렇게 시킬게요: 테스트 돌려 줘')
+    expect(startSessionReadBackOf('Pray 팀 Web 파트', 'Kim', null, null)).toBe('Pray 팀 Web 파트에 새 팀원 Kim을(를) 띄울게요 (첫 지시 없이).')
   })
 })

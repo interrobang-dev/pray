@@ -117,6 +117,8 @@ function harness(initial: Partial<ScheduledMessage>[], contextPatch: Partial<Sen
     submitted: [] as { sessionId: string; text: string; blockedBy: string | null }[],
     changes: 0,
     logs: [] as string[],
+    /** onSubmitting·onSettled 를 부른 순서 */
+    hooks: [] as string[],
   }
   const sender = new ScheduledSender({
     now: () => new Date(clock),
@@ -152,6 +154,12 @@ function harness(initial: Partial<ScheduledMessage>[], contextPatch: Partial<Sen
     lastPromptAt: () => (state.lastPromptAt !== null && Date.parse(state.lastPromptAt) <= clock ? state.lastPromptAt : null),
     onChange: () => {
       state.changes++
+    },
+    onSubmitting: (message) => {
+      state.hooks.push(`submitting ${message.id} written=${state.submitted.length}`)
+    },
+    onSettled: (message, outcome) => {
+      state.hooks.push(`settled ${message.id} ${outcome}`)
     },
     log: (line) => state.logs.push(line),
     logError: (line) => state.logs.push(`ERROR ${line}`),
@@ -238,6 +246,64 @@ describe('ScheduledSender', () => {
     await h.tick()
     expect(h.state.submitted[0].blockedBy).toBe('needs-approval')
     expect(h.messages()[0]).toMatchObject({ status: 'failed', failure: { code: 'blocked-mid-send', detail: 'needs-approval' } })
+  })
+
+  it('sendText types a one-off text the same way, locks typing meanwhile and is busy while another send is in flight', async () => {
+    const h = harness([{}])
+    const pending = h.sender.sendText('s2', '<pray-report>보고</pray-report>')
+    expect(h.sender.isTyping('s2')).toBe(true)
+    expect(await h.sender.sendText('s2', 'again')).toEqual({ kind: 'busy' })
+    expect(await pending).toEqual({ kind: 'entered' })
+    expect(h.sender.isTyping('s2')).toBe(false)
+    expect(h.state.submitted).toEqual([{ sessionId: 's2', text: '<pray-report>보고</pray-report>', blockedBy: null }])
+    expect(h.messages()[0].status).toBe('pending')
+    h.state.enter = { ...h.state.enter, hookStatus: 'needs-approval' }
+    expect(await h.sender.sendText('s2', 'x')).toEqual({ kind: 'blocked', reason: 'needs-approval' })
+  })
+
+  it('calls onSubmitting just before writing and onSettled with how the try ended', async () => {
+    const sent = harness([{}])
+    sent.setClock(after(1000))
+    await sent.tick()
+    expect(sent.state.hooks).toEqual(['submitting m1 written=0', 'settled m1 entered'])
+
+    const unconfirmed = harness([{}])
+    unconfirmed.state.promptDelayMs = null
+    unconfirmed.setClock(after(1000))
+    await unconfirmed.tick()
+    expect(unconfirmed.state.hooks).toEqual(['submitting m1 written=0', 'settled m1 entered'])
+
+    const blocked = harness([{}])
+    blocked.state.enter = { ...blocked.state.enter, hookStatus: 'needs-approval' }
+    blocked.setClock(after(1000))
+    await blocked.tick()
+    expect(blocked.state.hooks).toEqual(['submitting m1 written=0', 'settled m1 failed'])
+
+    const retry = harness([{}])
+    retry.state.submitOutcome = { kind: 'not-written' }
+    retry.setClock(after(1000))
+    await retry.tick()
+    expect(retry.state.hooks).toEqual(['submitting m1 written=0', 'settled m1 retry'])
+
+    // 보내지 않고 끝나는 것(퇴근 실패·시각 전)은 부르지 않는다
+    const offDuty = harness([{}], { attendance: 'off' })
+    offDuty.setClock(after(1000))
+    await offDuty.tick()
+    expect(offDuty.state.hooks).toEqual([])
+  })
+
+  it('keeps sending when an onSubmitting or onSettled callback throws', async () => {
+    const h = harness([{}])
+    ;(h.sender as unknown as { deps: { onSubmitting: () => void; onSettled: () => void } }).deps.onSubmitting = () => {
+      throw new Error('boom')
+    }
+    ;(h.sender as unknown as { deps: { onSubmitting: () => void; onSettled: () => void } }).deps.onSettled = () => {
+      throw new Error('boom2')
+    }
+    h.setClock(after(1000))
+    await h.tick()
+    expect(h.messages()[0].status).toBe('sent')
+    expect(h.state.logs.filter((line) => line.startsWith('ERROR'))).toHaveLength(2)
   })
 
   it('goes back to pending when the text could not be written', async () => {

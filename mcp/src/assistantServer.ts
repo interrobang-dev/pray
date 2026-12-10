@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import type { AssistantApi } from './assistantApi.js'
+import type { AssistantApi, AssistantConfirmPath } from './assistantApi.js'
 import { localTimeText, reminderAtOf } from './teamServer.js'
 
 /** 비서 모드 env: PRAY_ASSISTANT_TOKEN(서버가 비서를 만들 때 넣는다)·PRAY_SERVER. 없으면 null */
@@ -23,7 +23,7 @@ export function sendAtOf(at: string | undefined, inMinutes: number | undefined, 
   return reminderAtOf(at, inMinutes, now)
 }
 
-/** 비서 도구 11개. 설명은 비서 claude 가 읽는다 (한국어) */
+/** 비서 도구 24개. 설명은 비서 claude 가 읽는다 (한국어) */
 export function createAssistantServer(api: AssistantApi): McpServer {
   const server = new McpServer({ name: 'pray', version: '0.1.0' })
   const run = async (work: () => Promise<unknown>) => {
@@ -38,7 +38,7 @@ export function createAssistantServer(api: AssistantApi): McpServer {
     'assistant_overview',
     {
       description:
-        'Pray 의 모든 팀·파트·Focus Zone 세션 상태를 본다 (근무·휴식 세션만, 퇴근은 수만). 세션마다 sessionId·name(역할 + 이름, 사람에게 말할 때 이것으로 부른다)·role(lead 팀장·파트장, member 팀원)·status·canSend(지시를 보낼 수 있는지)·createdByAssistant(비서가 만든 Focus Zone 임시 세션 — assistant_end_focus_session 으로 끝낼 수 있다)·lastText(마지막 말 앞부분). 상태는 계속 바뀌니 답하기 전에 다시 불러라.',
+        'Pray 의 모든 팀·파트·Focus Zone 세션 상태를 본다 (근무·휴식 세션, 그리고 offDuty 에 최근 퇴근한 웹 세션 10개). 세션마다 sessionId·name(역할 + 이름, 사람에게 말할 때 이것으로 부른다)·role(lead 팀장·파트장, member 팀원)·status·canSend(지시를 보낼 수 있는지 — 웹 세션이면 true, 휴식이면 돌아온 뒤 보낸다)·createdByAssistant(비서가 만든 Focus Zone 임시 세션 — assistant_end_focus_session 으로 끝낼 수 있다)·lastText(마지막 말 앞부분). 상태는 계속 바뀌니 답하기 전에 다시 불러라.',
       inputSchema: {},
     },
     () => run(() => api.overview()),
@@ -47,7 +47,8 @@ export function createAssistantServer(api: AssistantApi): McpServer {
   server.registerTool(
     'assistant_read_session',
     {
-      description: '한 세션의 최근 대화(사람·claude 글만, 도구 호출 제외)를 본다. 마지막 답을 알고 싶을 때 쓴다. 글은 앞 1,500자까지.',
+      description:
+        '한 세션의 최근 대화(사람·claude 글만, 도구 호출 제외)를 본다. 마지막 답을 알고 싶을 때 쓴다. 글은 앞 1,500자까지. waiting 은 지금 기다리는 것: approval(tool·input — 무엇을 승인하는지), question(questions 마다 question·options·multiSelect), 없으면 null.',
       inputSchema: {
         sessionId: z.string().describe('assistant_overview 의 sessionId'),
         count: z.number().int().min(1).max(20).optional().describe('최근 몇 개 (기본 6, 최대 20)'),
@@ -91,7 +92,7 @@ export function createAssistantServer(api: AssistantApi): McpServer {
     'assistant_prepare_send',
     {
       description:
-        '다른 세션에 지시를 보내기 위한 1단계 (아직 아무것도 보내지 않는다). 받는 세션은 assistant_overview 에서 canSend 가 true 인 웹 세션만. at·inMinutes 를 주면 그 시각에 보내는 예약, 빼면 확인 뒤 바로 보낸다. 결과의 readBack 을 사람에게 그대로 읽어 주고 보낼지 물은 뒤 차례를 끝내라. 같은 차례에 assistant_confirm_send 를 부르면 서버가 거절한다.',
+        '다른 세션에 지시를 보내기 위한 1단계 (아직 아무것도 보내지 않는다). 받는 세션은 assistant_overview 에서 canSend 가 true 인 웹 세션이나 offDuty 의 퇴근 세션(확인하면 다시 출근시킨 뒤 보낸다. 예약은 안 된다). 외부 세션은 안 된다. at·inMinutes 를 주면 그 시각에 보내는 예약, 빼면 확인 뒤 바로 보낸다. 바로 보낸 지시는 그 차례가 끝나거나 승인·질문을 기다리면 <pray-report> 로 알림이 온다. 결과의 readBack 을 사람에게 그대로 읽어 주고 보낼지 물은 뒤 차례를 끝내라. 같은 차례에 assistant_confirm_send 를 부르면 서버가 거절한다.',
       inputSchema: {
         sessionId: z.string().describe('받는 세션 (assistant_overview 의 sessionId)'),
         text: z.string().describe('보낼 글 (1~10,000자, / 로 시작하면 안 된다). 사람의 뜻을 정리하되 말하지 않은 지시를 보태지 않는다'),
@@ -120,16 +121,17 @@ export function createAssistantServer(api: AssistantApi): McpServer {
     'assistant_prepare_create_team',
     {
       description:
-        '새 팀을 만들기 위한 1단계 (아직 아무것도 만들지 않는다). 폴더를 빼면 C:\\workspace\\<팀 이름>, 그룹을 빼면 첫 그룹, gitInit 기본 true. 폴더가 없으면 위 폴더 안에 하나만 만들고(위 폴더는 있어야 한다), 이미 있으면 그대로 쓰고, 이미 저장소 안이면 git init 은 건너뛴다. 같은 폴더의 팀이 있거나 그룹을 못 찾으면 거절한다 (그룹 목록을 알려 준다). 결과의 readBack 을 사람에게 그대로 읽어 주고 만들지 물은 뒤 차례를 끝내라. 같은 차례에 assistant_confirm_create_team 을 부르면 서버가 거절한다. startLead 기본 true 면 확인 뒤 팀장(리드)도 띄운다 (readBack 에 들어 있다).',
+        '새 팀을 만들기 위한 1단계 (아직 아무것도 만들지 않는다). 폴더를 빼면 C:\\workspace\\<팀 이름>, 그룹을 빼면 첫 그룹, gitInit 기본 true. 폴더가 없으면 위 폴더 안에 하나만 만들고(위 폴더는 있어야 한다), 이미 있으면 그대로 쓰고, 이미 저장소 안이면 git init 은 건너뛴다. 같은 폴더의 팀이 있거나 그룹을 못 찾으면 거절한다 (그룹 목록을 알려 준다). 결과의 readBack 을 사람에게 그대로 읽어 주고 만들지 물은 뒤 차례를 끝내라. 같은 차례에 assistant_confirm_create_team 을 부르면 서버가 거절한다. startLead 기본 true 면 확인 뒤 팀장(리드)도 띄운다 (readBack 에 들어 있다). 사람이 팀장에게 시킬 일을 함께 말했으면 leadPrompt 로 넘긴다 — 팀장이 뜨면서 바로 받고, 그 차례가 끝나면 <pray-report> 로 알림이 온다.',
       inputSchema: {
         name: z.string().describe('팀 이름 (1~100자). 폴더를 빼면 폴더 이름으로도 쓴다'),
         folder: z.string().optional().describe('팀 폴더 절대 경로 (예: D:\\work\\foo). 사람이 말하지 않았으면 뺀다'),
         group: z.string().optional().describe('넣을 그룹 이름 (대소문자 무시). 사람이 말하지 않았으면 뺀다'),
         gitInit: z.boolean().optional().describe('git init 할지 (기본 true). 사람이 하지 말라고 했을 때만 false'),
         startLead: z.boolean().optional().describe('팀을 만든 뒤 팀장도 띄울지 (기본 true). 사람이 팀장은 띄우지 말라고 했을 때만 false'),
+        leadPrompt: z.string().optional().describe('띄운 팀장의 첫 지시 (1~10,000자, / 나 - 로 시작하면 안 된다). 사람이 팀장에게 시킬 일을 말하지 않았으면 뺀다'),
       },
     },
-    ({ name, folder, group, gitInit, startLead }) => run(() => api.prepareCreateTeam({ name, folder, group, gitInit, startLead })),
+    ({ name, folder, group, gitInit, startLead, leadPrompt }) => run(() => api.prepareCreateTeam({ name, folder, group, gitInit, startLead, leadPrompt })),
   )
 
   server.registerTool(
@@ -174,6 +176,104 @@ export function createAssistantServer(api: AssistantApi): McpServer {
       inputSchema: { sessionId: z.string().describe('끝낼 세션 (assistant_confirm_focus_session 결과나 assistant_overview 의 sessionId)') },
     },
     ({ sessionId }) => run(() => api.endFocusSession(sessionId)),
+  )
+
+  const confirmTool = (name: string, path: AssistantConfirmPath, prepareName: string, what: string, result: string) =>
+    server.registerTool(
+      name,
+      {
+        description: `${what} 2단계: 사람이 readBack 을 듣고 바로 다음 말로 분명히 승낙했을 때만 부른다. 보내기와 같은 규칙으로 서버가 막는다 (prepare 뒤 사람이 정확히 한 번 말했을 때만, 5분 안). ${result}`,
+        inputSchema: { confirmId: z.string().describe(`${prepareName} 결과의 confirmId`) },
+      },
+      ({ confirmId }) => run(() => api.confirm(path, confirmId)),
+    )
+  const PREPARE_TAIL = '결과의 readBack 을 사람에게 그대로 읽어 주고 할지 물은 뒤 차례를 끝내라. 같은 차례에 확인 도구를 부르면 서버가 거절한다.'
+
+  server.registerTool(
+    'assistant_prepare_approval',
+    {
+      description: `승인을 기다리는 세션의 승인 막대에 답하기 위한 1단계 (아직 답하지 않는다). 먼저 assistant_read_session 의 waiting(approval)으로 무엇을 승인하는지 보고 사람에게 말한 뒤, 사람이 승인·거절을 말했을 때 부른다. 거절하면 그 차례가 멈춘다. 질문 카드는 assistant_prepare_answer. ${PREPARE_TAIL}`,
+      inputSchema: {
+        sessionId: z.string().describe('승인을 기다리는 세션'),
+        decision: z.enum(['approve', 'deny']).describe('approve 승인, deny 거절'),
+      },
+    },
+    ({ sessionId, decision }) => run(() => api.prepare('approvals', { sessionId, decision })),
+  )
+  confirmTool('assistant_confirm_approval', 'approvals', 'assistant_prepare_approval', '승인 막대 답하기', '결과 outcome: approved, denied(stopped: 그 차례가 멈췄는지).')
+
+  server.registerTool(
+    'assistant_prepare_answer',
+    {
+      description: `질문 카드(claude 가 선택지로 묻는 것)에 답하기 위한 1단계 (아직 답하지 않는다). 먼저 assistant_read_session 의 waiting(question)으로 질문과 선택지를 사람에게 말하고, 사람이 고른 답으로 부른다. 모든 질문에 답해야 한다. ${PREPARE_TAIL}`,
+      inputSchema: {
+        sessionId: z.string().describe('질문하는 세션'),
+        answers: z
+          .record(z.string(), z.union([z.string(), z.array(z.string())]))
+          .describe('{ 질문문 그대로: 고른 선택지 라벨 그대로 (여럿 고르는 질문은 배열), 선택지에 없으면 사람이 말한 글 }'),
+      },
+    },
+    ({ sessionId, answers }) => run(() => api.prepare('answers', { sessionId, answers })),
+  )
+  confirmTool('assistant_confirm_answer', 'answers', 'assistant_prepare_answer', '질문 카드 답하기', '결과 outcome: answered.')
+
+  server.registerTool(
+    'assistant_prepare_start_session',
+    {
+      description: `팀(또는 그 팀의 파트)에 새 팀원 세션을 띄우기 위한 1단계 (아직 띄우지 않는다). 그 팀 폴더에서 뜬다. 이름을 빼면 서버가 정해 readBack 에 싣는다. 첫 지시(prompt)를 주면 뜨면서 바로 받고, 끝나면 <pray-report> 로 알림이 온다. 팀장은 띄우지 않는다 (사람이 화면에서). ${PREPARE_TAIL}`,
+      inputSchema: {
+        team: z.string().describe('팀 이름 또는 assistant_overview 의 teamId'),
+        part: z.string().optional().describe('파트 이름 또는 partId (선택)'),
+        prompt: z.string().optional().describe('첫 지시 (1~10,000자, / 나 - 로 시작하면 안 된다). 사람이 일을 말하지 않았으면 뺀다'),
+        name: z.string().optional().describe('세션 이름. 사람이 말하지 않았으면 뺀다'),
+        role: z.string().optional().describe('역할 칩 (1~12자, 기본 Dev). 사람이 말하지 않았으면 뺀다'),
+      },
+    },
+    ({ team, part, prompt, name, role }) => run(() => api.prepare('team-sessions', { team, part, prompt, name, role })),
+  )
+  confirmTool('assistant_confirm_start_session', 'team-sessions', 'assistant_prepare_start_session', '팀 세션 띄우기', '결과: sessionId·name·note.')
+
+  server.registerTool(
+    'assistant_prepare_end_session',
+    {
+      description: `근무 중인 웹 세션을 끝내기 위한 1단계 (화면 End 와 같다. 퇴근 기록이 남아 다시 출근시킬 수 있다). 작업 중이면 그 차례도 멈춘다 (readBack 에 들어 있다). 비서가 만든 Focus Zone 임시 세션은 확인 없는 assistant_end_focus_session 을 쓴다. ${PREPARE_TAIL}`,
+      inputSchema: { sessionId: z.string().describe('끝낼 세션') },
+    },
+    ({ sessionId }) => run(() => api.prepare('session-ends', { sessionId })),
+  )
+  confirmTool('assistant_confirm_end_session', 'session-ends', 'assistant_prepare_end_session', '세션 끝내기', '결과 outcome: ended.')
+
+  server.registerTool(
+    'assistant_prepare_stop',
+    {
+      description: `작업 중인 세션의 지금 차례를 멈추기 위한 1단계 (화면 Stop 과 같다). 작업 중일 때만 되고 승인·질문을 기다리는 중에는 안 된다. ${PREPARE_TAIL}`,
+      inputSchema: { sessionId: z.string().describe('멈출 세션') },
+    },
+    ({ sessionId }) => run(() => api.prepare('stops', { sessionId })),
+  )
+  confirmTool('assistant_confirm_stop', 'stops', 'assistant_prepare_stop', '작업 멈추기', '결과 outcome: stopped·continued(대기 메시지로 이어 일함)·restored·unknown 과 note.')
+
+  server.registerTool(
+    'assistant_prepare_model',
+    {
+      description: `근무 중인 웹 세션의 모델·effort 를 바꾸기 위한 1단계 (화면 Model & effort 와 같다). 세션이 몇 초 다시 뜬다. 작업 중·승인 대기·대기 메시지·백그라운드 작업이 있으면 거절된다. ${PREPARE_TAIL}`,
+      inputSchema: {
+        sessionId: z.string().describe('바꿀 세션'),
+        model: z.enum(['haiku', 'sonnet', 'opus', 'fable']).describe('모델'),
+        effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional().describe('effort. 사람이 말하지 않았으면 뺀다 (기본값)'),
+      },
+    },
+    ({ sessionId, model, effort }) => run(() => api.prepare('models', { sessionId, model, effort })),
+  )
+  confirmTool('assistant_confirm_model', 'models', 'assistant_prepare_model', '모델 바꾸기', '결과 outcome: restarted.')
+
+  server.registerTool(
+    'assistant_open_session',
+    {
+      description: '세션을 사람이 보고 있는 Pray 화면에 연다 (그 세션 대화). 보기만 하는 일이라 확인 없이 부른다. 사람이 "보여 줘"·"열어 줘" 할 때 쓴다.',
+      inputSchema: { sessionId: z.string().describe('열 세션') },
+    },
+    ({ sessionId }) => run(() => api.openSession(sessionId)),
   )
 
   return server

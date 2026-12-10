@@ -53,7 +53,7 @@ export class AssistantApi {
     return this.call(`/sends/${encodeURIComponent(confirmId)}/confirm`, { method: 'POST', body: '{}' })
   }
 
-  prepareCreateTeam(input: { name: string; folder?: string; group?: string; gitInit?: boolean; startLead?: boolean }): Promise<unknown> {
+  prepareCreateTeam(input: { name: string; folder?: string; group?: string; gitInit?: boolean; startLead?: boolean; leadPrompt?: string }): Promise<unknown> {
     return this.call('/teams', { method: 'POST', body: JSON.stringify(input) })
   }
 
@@ -72,4 +72,20 @@ export class AssistantApi {
   endFocusSession(sessionId: string): Promise<unknown> {
     return this.call(`/focus-sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' })
   }
+
+  /** 확인 2단계 일의 1단계 (approvals·answers·stops·models·session-ends·team-sessions) */
+  prepare(kind: AssistantConfirmPath, input: Record<string, unknown>): Promise<unknown> {
+    return this.call(`/${kind}`, { method: 'POST', body: JSON.stringify(input) })
+  }
+
+  /** 확인 2단계 일의 2단계 */
+  confirm(kind: AssistantConfirmPath, confirmId: string): Promise<unknown> {
+    return this.call(`/${kind}/${encodeURIComponent(confirmId)}/confirm`, { method: 'POST', body: '{}' })
+  }
+
+  openSession(sessionId: string): Promise<unknown> {
+    return this.call('/open-session', { method: 'POST', body: JSON.stringify({ sessionId }) })
+  }
 }
+
+export type AssistantConfirmPath = 'approvals' | 'answers' | 'stops' | 'models' | 'session-ends' | 'team-sessions'

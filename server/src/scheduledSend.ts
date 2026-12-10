@@ -124,6 +124,12 @@ export interface ScheduledSenderDeps {
   lastPromptAt(sessionId: string): string | null
   /** 화면에 바뀐 것을 알린다 (broadcastOffice). 던지지 않는다 */
   onChange(): void
+  /**
+   * 예약 메시지 글을 pty 에 쓰기 직전 (비서 자동 보고가 지켜보기를 시작한다 — UserPromptSubmit 보다 먼저여야 한다).
+   * 그 시도의 끝은 onSettled: entered = Enter 를 보냄(sent·unconfirmed), failed = Enter 전에 실패로 끝남(Enter 직전 막힘·오류), retry = 글을 못 써 pending 으로 돌아감
+   */
+  onSubmitting?(message: ScheduledMessage): void
+  onSettled?(message: ScheduledMessage, outcome: 'entered' | 'failed' | 'retry'): void
   log(line: string): void
   logError(line: string): void
 }
@@ -145,6 +151,22 @@ export class ScheduledSender {
 
   isTyping(sessionId: string): boolean {
     return this.typing.has(sessionId)
+  }
+
+  /**
+   * hq 에 남기지 않는 글 하나를 같은 길(글 → 조용해지면 Enter 직전 다시 보기 → Enter)로 보낸다 (비서 자동 보고).
+   * 판정(sendDecision)은 부르는 쪽이 먼저 한다. 그 세션에 다른 보내기가 진행 중이면 busy. 그동안 isTyping 잠금도 같다
+   */
+  async sendText(sessionId: string, text: string): Promise<SubmitOutcome | { kind: 'busy' }> {
+    if (this.inFlight.has(sessionId)) return { kind: 'busy' }
+    this.inFlight.add(sessionId)
+    this.typing.add(sessionId)
+    try {
+      return await this.deps.submit(sessionId, text, () => enterBlocker(this.deps.enterContextOf(sessionId)))
+    } finally {
+      this.typing.delete(sessionId)
+      this.inFlight.delete(sessionId)
+    }
   }
 
   /** 한 회차. 던지지 않는다 (요청 처리 밖). 시작한 보내기들을 돌려준다 (테스트가 기다린다) */
@@ -191,16 +213,21 @@ export class ScheduledSender {
     const { sessionId } = message
     this.inFlight.add(sessionId)
     this.typing.add(sessionId)
+    /** onSubmitting 을 부른 시도의 끝 (부르기 전이면 null — onSettled 도 부르지 않는다) */
+    let settled: 'entered' | 'failed' | 'retry' | null = null
     try {
       // 그 사이 지웠거나 바뀌었으면 보내지 않는다
       const sending = this.deps.update(message.id, (m) => (m.status === 'pending' ? markSending(m, this.deps.now()) : null))
       if (!sending) return
       this.deps.onChange()
       const writtenAt = Date.parse(sending.sendingAt!)
+      this.notify(() => this.deps.onSubmitting?.(sending))
+      settled = 'failed'
       const outcome = await this.deps.submit(sessionId, sending.text, () => enterBlocker(this.deps.enterContextOf(sessionId)))
       this.typing.delete(sessionId)
       if (outcome.kind === 'not-written') {
         this.deps.update(message.id, (m) => (m.status === 'sending' ? markBackToPending(m) : null))
+        settled = 'retry'
         this.deps.log(`예약 메시지 ${message.id} 글을 못 씀 (호스트 연결 없음) — 다음 회차에 다시`)
         return
       }
@@ -210,6 +237,8 @@ export class ScheduledSender {
         return
       }
       const enteredAt = this.deps.now()
+      // Enter 를 보냈다 — 확정(sent)이든 unconfirmed 든 글은 claude 에 들어갔을 수 있다
+      settled = 'entered'
       if (await this.waitForPrompt(sessionId, writtenAt)) {
         const sent = this.finish(message.id, (m) => markSent(m, enteredAt))
         this.deps.log(`예약 메시지 ${message.id} 보냄 → ${sessionId.slice(0, 8)}${sent?.isLate ? ' (늦음)' : ''} (예정 ${message.at})`)
@@ -223,7 +252,20 @@ export class ScheduledSender {
     } finally {
       this.typing.delete(sessionId)
       this.inFlight.delete(sessionId)
+      if (settled) {
+        const outcome = settled
+        this.notify(() => this.deps.onSettled?.(message, outcome))
+      }
       this.deps.onChange()
+    }
+  }
+
+  /** 알림 받는 쪽의 예외가 보내기를 깨지 않게 */
+  private notify(call: () => void): void {
+    try {
+      call()
+    } catch (error) {
+      this.deps.logError(`예약 메시지 알림 처리 오류: ${error}`)
     }
   }
 

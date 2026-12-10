@@ -127,12 +127,21 @@ import {
   teamPlanProblem,
   teamReadBackOf,
   teamStepsOf,
+  confirmNextOf,
+  parseAnswerInput,
+  pendingToolInputOf,
+  routeFailureText,
+  startSessionReadBackOf,
+  teamTargetOf,
+  type AssistantAction,
+  type PendingConfirm,
   type DailyReportBody,
   type TeamFolderFacts,
   type TeamPlan,
   type TeamSteps,
 } from './assistant.js'
 import { assistantExtraArgs } from './assistantPrompt.js'
+import { queueTraceOf, ReportOutbox, ReportWatches, reportText, type QueueTrace, type ReportKind } from './assistantReport.js'
 // 사무실 배치는 화면 규칙 하나를 같이 쓴다 (비서 팀 만들기의 새 팀 자리 = 화면 팀 만들기 창의 자리)
 import { layoutOffice, spotForNewTeam } from '../../web/src/officeLayout.js'
 import { setupFileLog } from '@pray/host/runtime'
@@ -249,7 +258,7 @@ import {
   parseQuestions,
   type PermissionDecision,
 } from './askQuestion.js'
-import type { AskQuestion } from './types.js'
+import type { AskQuestion, Session } from './types.js'
 import { serialRunner } from './serialRunner.js'
 import { applySuggestion } from './suggestion.js'
 import { makeCharacterListReader, parseCharacter } from './character.js'
@@ -2181,7 +2190,8 @@ app.delete('/api/sessions/:id', (req, res) => {
  * 퇴근한 웹 세션 다시 출근: 호스트가 퇴근 기록의 cwd·extraArgs 그대로 --resume 한다.
  * 팀장·파트장(--mcp-config 가 있는 것)은 지금도 그 팀·파트의 지시자일 때만 — 옛 팀장이 팀장 도구를 들고 돌아오지 않게
  */
-app.post('/api/sessions/:id/resume', async (req, res) => {
+app.post('/api/sessions/:id/resume', resumeRoute)
+async function resumeRoute(req: Request<{ id: string }>, res: Response): Promise<void> {
   const sessionId = req.params.id
   const record = listOffDuty().find((r) => r.sessionId === sessionId)
   if (!record) {
@@ -2221,7 +2231,7 @@ app.post('/api/sessions/:id/resume', async (req, res) => {
     return
   }
   res.json({})
-})
+}
 
 /** 퇴근 기록을 지운다 (목록에서 빠짐). 호스트가 그 세션 이름도 같이 지운다 */
 app.delete('/api/sessions/:id/off-duty', (req, res) => {
@@ -2372,7 +2382,8 @@ const INTERRUPT_POLL_MS = 100
  * (화면이 웹 입력칸에 넣는다. 안 비우면 다음에 보내는 글과 이어 붙는다).
  * 끝나면 { outcome: stopped·continued·restored·unknown, text? } (interrupt.ts). 화면은 /input 으로 Esc 를 직접 보내지 않는다
  */
-app.post('/api/sessions/:id/interrupt', async (req, res) => {
+app.post('/api/sessions/:id/interrupt', interruptRoute)
+async function interruptRoute(req: Request<{ id: string }>, res: Response): Promise<void> {
   const sessionId = req.params.id
   if (!host.sessions.some((s) => s.sessionId === sessionId)) {
     res.status(404).json({ message: 'Not a web session' })
@@ -2427,7 +2438,7 @@ app.post('/api/sessions/:id/interrupt', async (req, res) => {
   } finally {
     interrupts.delete(sessionId)
   }
-})
+}
 
 /** 돌아온 글의 jsonl 줄을 기다리는 시간. 보통 보낼 때 이미 적혀 있지만 보낸 직후(0.1초 안) 중지하면 아직 없을 수 있다 */
 const RESTORED_PROMPT_TIMEOUT_MS = 1_000
@@ -2626,7 +2637,8 @@ app.delete('/api/sessions/:id/btw', (req, res) => {
  * 바꿔 claude 를 --resume 으로 다시 띄운다 (restart-session). 지금 기록 값과 같으면 아무것도 안 하고 { isRestarted: false },
  * 다르면 다시 뜨기를 기다리지 않고 { isRestarted: true }. 끄면 사라지는 것(진행 중인 차례·대기 메시지·백그라운드 shell·MCP 호출·에이전트)이 있으면 409
  */
-app.put('/api/sessions/:id/model', async (req, res) => {
+app.put('/api/sessions/:id/model', modelRoute)
+async function modelRoute(req: Request<{ id: string }>, res: Response): Promise<void> {
   const sessionId = req.params.id
   if (!isSessionId(sessionId)) {
     res.status(400).json({ message: 'Invalid session ID' })
@@ -2670,7 +2682,7 @@ app.put('/api/sessions/:id/model', async (req, res) => {
     return
   }
   res.json({ isRestarted: true })
-})
+}
 
 /**
  * 근무 중인 웹 세션의 shell 거두기 끄기 `{ isOff }` — 켜면 claude 를 env CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1 로, 끄면 그 변수 없이
@@ -2781,7 +2793,8 @@ function modelChangeConflict(sessionId: string, jsonl: string | null, action = '
  * 붙잡은 AskUserQuestion 에 답한다. { answers: { [질문문]: string[] } } = 고른 라벨·직접 입력한 글,
  * { cancel: true } = 질문 취소, { chat: true } = 선택지 대신 대화로 답하기 (둘 다 deny)
  */
-app.post('/api/sessions/:id/answer', (req, res) => {
+app.post('/api/sessions/:id/answer', answerRoute)
+function answerRoute(req: Request<{ id: string }>, res: Response): void {
   const sessionId = req.params.id
   const held = heldQuestions.get(sessionId)
   if (!held) {
@@ -2808,7 +2821,7 @@ app.post('/api/sessions/:id/answer', (req, res) => {
   }
   res.json({})
   void broadcast()
-})
+}
 
 /** 승인 화면 키. Enter = 기본 선택 "1. Yes", Esc = 거절 (도구 실행 중 중지와 같은 결말 — 실측) */
 const APPROVE_KEY = '\r'
@@ -2821,7 +2834,8 @@ const approvals = new Set<string>()
  * approve → working 으로 돌리고 `{}`. deny → 작업 중지처럼 jsonl 을 최대 3초 지켜봐(judgeInterrupt) `{ outcome }`:
  * stopped(중지 줄) → my-turn, continued(대기 메시지로 바로 이어 일함) → working, unknown(기록 없음) → 그대로
  */
-app.post('/api/sessions/:id/approval', async (req, res) => {
+app.post('/api/sessions/:id/approval', approvalRoute)
+async function approvalRoute(req: Request<{ id: string }>, res: Response): Promise<void> {
   const sessionId = req.params.id
   const { decision } = (req.body ?? {}) as { decision?: unknown }
   if (!isSessionId(sessionId) || (decision !== 'approve' && decision !== 'deny')) {
@@ -2887,7 +2901,7 @@ app.post('/api/sessions/:id/approval', async (req, res) => {
   } finally {
     approvals.delete(sessionId)
   }
-})
+}
 
 /** 승인 막대로 답할 수 없는 이유 (409 문구). 없으면 null. 진행 중인 거절(approvals)은 부르는 쪽이 본다 */
 function approvalConflict(sessionId: string): string | null {
@@ -4318,6 +4332,16 @@ const scheduledSender = new ScheduledSender({
       console.error(`예약 보내기 화면 갱신 실패: ${error}`)
     }
   },
+  // 비서가 보낸 것(지금 보내기·예약)은 실제로 글을 쓸 때 지켜보기를 시작한다 (자동 보고) — 미뤄지거나 예약이면 그때까지 기다리지 않는다
+  onSubmitting: (message) => {
+    if (assistantSendIds.has(message.id)) reportWatches.watch(message.sessionId, Date.now(), message.text)
+  },
+  onSettled: (message, outcome) => {
+    if (!assistantSendIds.has(message.id)) return
+    if (outcome === 'entered') assistantSendIds.delete(message.id)
+    else reportWatches.unwatch(message.sessionId)
+    if (outcome === 'failed') assistantSendIds.delete(message.id)
+  },
   log: (line) => console.log(line),
   logError: (line) => console.error(line),
 })
@@ -4415,6 +4439,81 @@ const ASSISTANT_FIRST_CHECK_DELAY_MS = 3_000
 const ASSISTANT_SEND_WAIT_MS = 25_000
 /** 비서 보내기 연출을 받는 화면들 (앱 전체 Live 의 따라가기) */
 const liveShows = new LiveShowHub()
+/** 비서가 지시한 세션 지켜보기 (자동 보고, assistantReport.ts). 서버 메모리 */
+const reportWatches = new ReportWatches()
+/**
+ * 비서가 보낸 예약 메시지 ID (지금 보내기도 지금 시각의 예약이다). 보낼 때 지켜보기를 시작하고(scheduledSender onSubmitting) 끝나면 뺀다.
+ * 서버 메모리라 서버 ↻ 뒤 보내는 비서 예약은 지켜보지 않는다. 사람이 지운 것은 보내지 않아 남지만 작은 ID 하나다
+ */
+const assistantSendIds = new Set<string>()
+/** 비서에게 아직 못 보낸 보고 */
+const reportOutbox = new ReportOutbox<{ sessionId: string; kind: ReportKind }>()
+/** 보고를 보내 보는 간격 (비서가 바쁘거나 승인 대기·사람이 입력 중이면 다음에) */
+const REPORT_FLUSH_MS = 2_000
+let isFlushingReports = false
+
+/**
+ * 지켜보던 세션의 차례가 끝났다: 지시가 대기열에 들어가 아직 꺼내지지 않았으면 이 끝은 앞 차례의 것이라 다음 Stop 을 기다린다.
+ * 대기열을 꺼낼 때는 훅이 없어 jsonl 로 가른다 (queueTraceOf). jsonl 을 못 읽으면 보고한다 (보고를 놓치는 것보다 낫다)
+ */
+async function judgeReportTurnEnd(sessionId: string): Promise<void> {
+  const text = reportWatches.textOf(sessionId)
+  let trace: QueueTrace | null = null
+  try {
+    const jsonl = text === null ? null : await findTranscript(sessionId)
+    if (jsonl && text !== null) trace = queueTraceOf(jsonl, text, reportWatches.sinceOf(sessionId) ?? 0)
+  } catch (error) {
+    console.error(`비서 보고 차례 판정 실패 (${sessionId.slice(0, 8)}): ${error}`)
+  }
+  const kind = reportWatches.onTurnEnd(sessionId, trace, Date.now())
+  if (!kind && trace?.isQueued) console.log(`비서 보고 미룸 → ${sessionId.slice(0, 8)} (지시가 대기열에 있어 다음 차례 끝을 기다림)`)
+  queueReport(sessionId, kind)
+}
+
+/** 지켜보던 세션에 알릴 일이 생겼다. 비서 자신은 지켜보지 않는다 */
+function queueReport(sessionId: string, kind: ReportKind | null): void {
+  if (!kind) return
+  reportOutbox.push({ sessionId, kind })
+  console.log(`비서 보고 대기 → ${sessionId.slice(0, 8)} ${kind}`)
+  void flushReports()
+}
+
+/**
+ * 모인 보고를 비서에게 한 줄로 보낸다 — 예약 보내기와 같은 판정(sendDecision)·같은 보내기 길(ScheduledSender.sendText):
+ * 비서가 차례 중이면 Claude Code 대기열로, 승인 대기·질문·사람이 2초 안에 입력·다른 동작 중·휴식·퇴근이면 다음에 다시 본다 (퇴근 비서는 늘 띄우기가 되살린다).
+ * 요청 처리 밖이라 던지지 않는다
+ */
+async function flushReports(): Promise<void> {
+  if (isFlushingReports || reportOutbox.size === 0) return
+  isFlushingReports = true
+  let items: { sessionId: string; kind: ReportKind }[] = []
+  try {
+    const assistantId = readAssistant()?.sessionId ?? null
+    if (!assistantId) return
+    const decision = sendDecision({ at: new Date().toISOString() }, { ...scheduledContextOf(assistantId), now: new Date(), lastDeferReason: null })
+    if (decision.kind !== 'send') return
+    items = reportOutbox.take().filter((item) => item.sessionId !== assistantId)
+    if (items.length === 0) return
+    const { sessions } = await snapshotPayload()
+    const named = items.map((item) => {
+      const session = sessions.find((s) => s.id === item.sessionId)
+      return { ...item, name: session ? spokenNameOf(session) : item.sessionId.slice(0, 8) }
+    })
+    const outcome = await scheduledSender.sendText(assistantId, reportText(named))
+    if (outcome.kind === 'entered') console.log(`비서 보고 보냄 (${items.length}개)`)
+    else if (outcome.kind === 'blocked') console.log(`비서 보고: Enter 직전에 막힘 (${outcome.reason}) — 글은 비서 입력칸에 남음`)
+    else {
+      reportOutbox.putBack(items)
+      items = []
+    }
+  } catch (error) {
+    if (items.length) reportOutbox.putBack(items)
+    console.error(`비서 보고 보내기 실패 (다음에 다시): ${error}`)
+  } finally {
+    isFlushingReports = false
+  }
+}
+setInterval(() => void flushReports(), REPORT_FLUSH_MS)
 
 type AssistantOpenResult = { sessionId: string; state: 'present' | 'break' | 'resumed' | 'created' } | { error: 'host-unreachable' }
 
@@ -4670,11 +4769,23 @@ app.get('/api/assistant/tools/sessions/:id/conversation', async (req, res) => {
     res.status(404).json({ message: '그 세션이 목록에 없다 (assistant_overview 의 sessionId 를 써라)' })
     return
   }
+  const messages = await chatMessagesOf(session.id)
+  const held = heldQuestions.get(session.id)
+  const hook = hookStates.get(session.id)
+  // 무엇을 기다리는지 (승인 막대·질문 카드에 답하려면 사람에게 이것을 말하고 확인을 받는다)
+  const waiting = held
+    ? { kind: 'question', questions: held.questions.map((q) => ({ question: q.question, options: q.options.map((o) => o.label), multiSelect: q.multiSelect })) }
+    : hook?.status === 'needs-approval' && session.attendance === 'present'
+      ? hook.pendingTool === 'AskUserQuestion'
+        ? { kind: 'question', questions: null, note: '서버가 질문을 붙잡지 못했다 (재시작 등). 사람이 터미널 탭에서 답해야 한다' }
+        : { kind: 'approval', tool: hook.pendingTool, input: pendingToolInputOf(messages, hook.pendingTool) }
+      : null
   res.json({
     name: spokenNameOf(session),
     status: session.status,
     attendance: session.attendance,
-    messages: recentConversationOf(await chatMessagesOf(session.id), count),
+    waiting,
+    messages: recentConversationOf(messages, count),
   })
 })
 
@@ -4704,7 +4815,7 @@ app.post('/api/assistant/tools/reminders', (req, res) => {
   broadcastOffice()
 })
 
-/** 보낼 수 있는 대상인지: 근무 중인 웹 세션(예약이면 휴식도), 비서 자신 아님. 틀리면 그 이유 (비서가 읽는다) */
+/** 보낼 수 있는 대상인지: 웹 세션(휴식이면 돌아온 뒤, 퇴근이면 바로 보내기일 때만 — 다시 출근시킨 뒤), 비서 자신 아님. 틀리면 그 이유 (비서가 읽는다) */
 async function sendTargetProblem(sessionId: string, isScheduled: boolean): Promise<{ status: number; message: string } | null> {
   if (!isSessionId(sessionId)) return { status: 400, message: 'sessionId 꼴이 틀렸다' }
   if (sessionId === readAssistant()?.sessionId) return { status: 400, message: '비서 자신에게는 보낼 수 없다' }
@@ -4712,8 +4823,29 @@ async function sendTargetProblem(sessionId: string, isScheduled: boolean): Promi
   const session = sessions.find((s) => s.id === sessionId)
   if (!session) return { status: 404, message: '그 세션이 목록에 없다' }
   if (session.kind !== 'web') return { status: 409, message: '외부 세션(터미널·IDE)에는 보낼 수 없다. 관찰만 한다' }
-  if (session.attendance === 'off') return { status: 409, message: '퇴근한 세션이다. 사람이 화면에서 다시 출근시켜야 한다' }
-  if (session.attendance === 'break' && !isScheduled) return { status: 409, message: '휴식 중(호스트 재시작 중)이다. 잠시 뒤 다시 해라' }
+  if (session.attendance === 'off' && isScheduled) return { status: 409, message: '퇴근한 세션에는 예약하지 않는다. 바로 보내기로 다시 출근시켜 보내라' }
+  return null
+}
+
+/** 다시 출근 뒤 호스트 목록에 오기를 기다리는 최대 시간 */
+const CLOCK_IN_WAIT_MS = 30_000
+/** 호스트 목록에 온 뒤 claude 입력칸이 뜨기를 기다리는 시간 (팀원 첫 지시를 4초 뒤 치는 것과 같은 까닭. resume 은 SessionStart 훅이 오지 않아 알 길이 없다) */
+const CLOCK_IN_SETTLE_MS = 5_000
+
+/**
+ * 퇴근 세션에 보내기 전 다시 출근: 화면 Clock in 과 같은 resumeRoute(리드가 바뀜·넘겨준 비서·폴더 없음 409 등 그대로) →
+ * 호스트 목록에 올 때까지(최대 30초) → 5초 더. 실패면 비서가 읽을 이유
+ */
+async function clockInForSend(sessionId: string): Promise<{ status: number; message: string } | null> {
+  const result = await invokeRoute(resumeRoute, sessionId, {})
+  if (result.status !== 200) return { status: result.status, message: routeFailureText('다시 출근시키지 못해 보내지 않았다', result.status, result.body) }
+  console.log(`비서 보내기: 다시 출근 → ${sessionId.slice(0, 8)}`)
+  const deadline = Date.now() + CLOCK_IN_WAIT_MS
+  while (!host.sessions.some((s) => s.sessionId === sessionId)) {
+    if (Date.now() >= deadline) return { status: 504, message: '다시 출근은 보냈지만 30초 안에 뜨지 않아 보내지 않았다. 잠시 뒤 assistant_overview 로 보고 다시 보내라' }
+    await sleep(500)
+  }
+  await sleep(CLOCK_IN_SETTLE_MS)
   return null
 }
 
@@ -4749,7 +4881,8 @@ app.post('/api/assistant/tools/sends', async (req, res) => {
   const { sessions } = await snapshotPayload()
   const target = sessions.find((s) => s.id === sessionId)!
   const now = Date.now()
-  const pending = assistantGate.prepare({ kind: 'send', id: randomUUID().slice(0, 8), targetId: sessionId, text: text.text, at }, now)
+  const isClockIn = target.attendance === 'off'
+  const pending = assistantGate.prepare({ kind: 'send', id: randomUUID().slice(0, 8), targetId: sessionId, text: text.text, at, isClockIn }, now)
   // 비서가 새로 만들어진 직후라 아직 센 것이 없으면 지금 비서로 맞춘다
   assistantGateSessionId ??= readAssistant()?.sessionId ?? null
   const targetName = spokenNameOf(target)
@@ -4760,8 +4893,13 @@ app.post('/api/assistant/tools/sends', async (req, res) => {
     expiresAt: new Date(now + CONFIRM_TTL_MS).toISOString(),
     readBack: at
       ? `${targetName} 에게 ${localTimeText(new Date(at))} 에 이렇게 보낼게요: ${text.text}`
-      : `${targetName} 에게 이렇게 보낼게요: ${text.text}`,
+      : isClockIn
+        ? `${targetName} 은(는) 퇴근해 있어요. 다시 출근시킨 뒤 이렇게 보낼게요: ${text.text}`
+        : target.attendance === 'break'
+          ? `${targetName} 은(는) 휴식 중이라 돌아오면 이렇게 보낼게요: ${text.text}`
+          : `${targetName} 에게 이렇게 보낼게요: ${text.text}`,
     targetStatus: target.status,
+    attendance: target.attendance,
     next: '이 readBack 을 사람에게 읽어 주고 보낼지 물은 뒤 차례를 끝내라. 사람이 승낙하면 그 다음 차례에 assistant_confirm_send 를 불러라.',
   })
 })
@@ -4784,10 +4922,18 @@ app.post('/api/assistant/tools/sends/:confirmId/confirm', async (req, res) => {
     return
   }
   const assistantId = readAssistant()?.sessionId ?? null
+  if (send.isClockIn) {
+    const clockIn = await clockInForSend(send.targetId)
+    if (clockIn) {
+      res.status(clockIn.status).json({ message: clockIn.message })
+      return
+    }
+  }
   // 받는 세션 대화에 "비서가 보낸 지시" 말풍선으로 보이게 (팀장 지시와 같은 기록)
   recordInstruction(send.targetId, assistantId, send.text)
   if (send.at) {
     const message = addScheduledMessage(send.targetId, send.text, send.at, new Date())
+    assistantSendIds.add(message.id)
     broadcastOffice()
     console.log(`비서 보내기 확인 → ${send.targetId.slice(0, 8)} (예약 ${send.at}, 메시지 ${message.id})`)
     res.json({ outcome: 'scheduled', at: localTimeText(new Date(send.at)), scheduledMessageId: message.id })
@@ -4805,6 +4951,8 @@ app.post('/api/assistant/tools/sends/:confirmId/confirm', async (req, res) => {
     decide: () => sendDecision({ at: new Date().toISOString() }, { ...scheduledContextOf(send.targetId), now: new Date(), lastDeferReason: null }),
     add: (at) => {
       const message = addScheduledMessage(send.targetId, send.text, at, new Date())
+      // 이 지시로 시작한 차례가 끝나거나 승인·질문을 기다리면 비서에게 알린다 (글을 쓸 때 지켜보기 시작)
+      assistantSendIds.add(message.id)
       broadcastOffice()
       return message.id
     },
@@ -4846,7 +4994,7 @@ async function assistantTeamCheck(plan: TeamPlan): Promise<{ steps: TeamSteps } 
  * 이 PC + 비서 토큰은 위 미들웨어가 본다 (폴더 만들기·git init 은 이 PC 에서만 되는 일)
  */
 app.post('/api/assistant/tools/teams', async (req, res) => {
-  const body = (req.body ?? {}) as { name?: unknown; folder?: unknown; group?: unknown; gitInit?: unknown; startLead?: unknown }
+  const body = (req.body ?? {}) as { name?: unknown; folder?: unknown; group?: unknown; gitInit?: unknown; startLead?: unknown; leadPrompt?: unknown }
   const parsed = teamPlanOf(body, readOffice())
   if ('problem' in parsed) {
     res.status(parsed.problem.status).json({ message: parsed.problem.message })
@@ -4870,6 +5018,7 @@ app.post('/api/assistant/tools/teams', async (req, res) => {
     git: steps.git,
     repoRoot: steps.vcs?.root ?? null,
     startLead: parsed.plan.startLead,
+    leadPrompt: parsed.plan.leadPrompt,
     expiresAt: new Date(now + CONFIRM_TTL_MS).toISOString(),
     readBack: teamReadBackOf(parsed.plan, steps),
     next: '이 readBack 을 사람에게 읽어 주고 만들지 물은 뒤 차례를 끝내라. 사람이 승낙하면 그 다음 차례에 assistant_confirm_create_team 을 불러라.',
@@ -4891,10 +5040,16 @@ type TeamLeadStart = { outcome: 'started'; name: string; sessionId: string; isTr
  * 팀장 띄우기: 화면과 같은 길 — 이름은 이름 추천(member-name)과 같은 pickMemberName(같은 팀에 쓰인 이름 피함), 역할 Lead, 성별 같이,
  * 인물은 자동 배정, 모델·effort 는 넘기지 않아 사용자 기본값 (화면 세션 추가 창도 넘기지 않는다). 실패는 던지지 않고 이유를 돌려준다
  */
-async function startTeamLead(teamId: string): Promise<TeamLeadStart> {
+async function startTeamLead(teamId: string, prompt: string | null): Promise<TeamLeadStart> {
   try {
     const picked = pickMemberName(await usedMemberNames(teamId))
-    const result = await startWebSession({ teamId, isLead: true, name: picked.name, gender: picked.gender, position: LEAD_POSITION })
+    const assistantId = readAssistant()?.sessionId ?? null
+    // 첫 지시가 있으면 spawn prompt 로 넘기고(Focus Zone 과 같다) 그 차례를 지켜본다 (자동 보고). 없으면 지켜볼 지시가 없다
+    const result = await startWebSession({ teamId, isLead: true, name: picked.name, gender: picked.gender, position: LEAD_POSITION, prompt: prompt ?? undefined }, (sessionId) => {
+      if (!prompt) return
+      reportWatches.watch(sessionId, Date.now(), prompt)
+      recordInstruction(sessionId, assistantId, prompt)
+    })
     if ('message' in result) return { outcome: 'failed', reason: `${result.message} (${result.status})` }
     return { outcome: 'started', name: picked.name, sessionId: result.sessionId, isTrustFailed: result.isTrustFailed }
   } catch (error) {
@@ -4904,11 +5059,11 @@ async function startTeamLead(teamId: string): Promise<TeamLeadStart> {
 }
 
 /** 팀장 결과를 비서가 사람에게 말할 한 줄 (비서 claude 가 읽는다) */
-function teamLeadNote(lead: TeamLeadStart | null): string {
+function teamLeadNote(lead: TeamLeadStart | null, prompt: string | null): string {
   if (!lead) return '팀장은 띄우지 않았다 (startLead false). 필요하면 사람이 화면에서 띄운다'
   if (lead.outcome === 'failed') return `팀은 만들었지만 팀장을 띄우지 못했다: ${lead.reason}. 사람에게 알리고 화면에서 띄우시라고 한다`
   const trust = lead.isTrustFailed ? ' 폴더 신뢰 기록에 실패해 터미널 탭에서 신뢰를 허용해야 할 수 있다.' : ''
-  return `팀장 ${lead.name} 을(를) 띄웠다 (뜨는 데 몇 초 걸린다).${trust}`
+  return `팀장 ${lead.name} 을(를) 띄웠다 (뜨는 데 몇 초 걸린다).${prompt ? ' 첫 지시를 넘겼고, 끝나면 보고가 온다.' : ''}${trust}`
 }
 
 /**
@@ -4968,7 +5123,7 @@ app.post('/api/assistant/tools/teams/:confirmId/confirm', async (req, res) => {
     throw error
   }
   broadcastOffice()
-  const lead = plan.startLead ? await startTeamLead(team.id) : null
+  const lead = plan.startLead ? await startTeamLead(team.id, plan.leadPrompt) : null
   const leadLog = !lead ? '안 띄움' : lead.outcome === 'started' ? `${lead.name} ${lead.sessionId.slice(0, 8)}` : `실패 ${lead.reason}`
   console.log(`비서 팀 만들기 → ${team.name} (${plan.folder}, 그룹 ${plan.groupName}, 폴더 ${isFolderCreated ? '만듦' : '있음'}, git ${steps.git}, 팀장 ${leadLog})`)
   res.json({
@@ -4981,7 +5136,7 @@ app.post('/api/assistant/tools/teams/:confirmId/confirm', async (req, res) => {
     git: steps.git === 'init' ? 'initialized' : steps.git === 'skip-repo' ? 'skipped-existing-repo' : 'off',
     repoRoot: steps.git === 'skip-repo' ? (steps.vcs?.root ?? null) : null,
     lead: lead ?? { outcome: 'off' },
-    note: teamLeadNote(lead),
+    note: teamLeadNote(lead, plan.leadPrompt),
   })
 })
 
@@ -5039,6 +5194,7 @@ app.post('/api/assistant/tools/focus-sessions/:confirmId/confirm', async (req, r
     result = await startWebSession({ focus: true, name: plan.name ?? undefined, position: plan.position ?? undefined, prompt: plan.prompt }, (sessionId, cwd) => {
       folder = cwd
       addAssistantFocusSession(sessionId)
+      reportWatches.watch(sessionId, Date.now(), plan.prompt)
       // 받는 세션 대화에 "비서가 보낸 지시" 말풍선으로 보이게 (보내기와 같은 기록)
       recordInstruction(sessionId, assistantId, plan.prompt)
     })
@@ -5096,6 +5252,327 @@ app.delete('/api/assistant/tools/focus-sessions/:sessionId', async (req, res) =>
   res.json({ outcome: 'ended', name: spokenNameOf(session), note: '세션을 끝냈다. 기록 없이 목록에서 빠진다 (폴더는 남는다)' })
 })
 
+// ---------- 비서 도구: 화면에서 하던 일 대신 하기 (모두 확인 2단계. 실제 일은 화면이 부르는 같은 라우트·함수가 한다) ----------
+
+/** 화면 라우트를 서버 안에서 부른다 (판정·409·상태 고치기를 그대로 쓰려고). 응답 상태와 본문을 돌려준다 */
+async function invokeRoute(
+  handler: (req: Request<{ id: string }>, res: Response) => unknown,
+  sessionId: string,
+  body: unknown,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  let status = 200
+  let sent: unknown = {}
+  const res = {
+    status(code: number) {
+      status = code
+      return res
+    },
+    json(value: unknown) {
+      sent = value
+      return res
+    },
+  }
+  await handler({ params: { id: sessionId }, body, query: {} } as unknown as Request<{ id: string }>, res as unknown as Response)
+  return { status, body: sent && typeof sent === 'object' ? (sent as Record<string, unknown>) : {} }
+}
+
+/** 근무 중인 웹 세션(비서 자신 아님)만. 틀리면 비서가 읽는 이유 */
+async function onDutyWebTarget(sessionId: unknown): Promise<{ session: Session } | { problem: { status: number; message: string } }> {
+  if (typeof sessionId !== 'string' || !isSessionId(sessionId)) return { problem: { status: 400, message: 'sessionId 꼴이 틀렸다' } }
+  if (sessionId === readAssistant()?.sessionId) return { problem: { status: 400, message: '비서 자신에게는 할 수 없다' } }
+  const { sessions } = await snapshotPayload()
+  const session = sessions.find((s) => s.id === sessionId)
+  if (!session) return { problem: { status: 404, message: '그 세션이 목록에 없다' } }
+  if (session.kind !== 'web') return { problem: { status: 409, message: '외부 세션(터미널·IDE)은 관찰만 한다' } }
+  if (session.attendance !== 'present') return { problem: { status: 409, message: session.attendance === 'off' ? '퇴근한 세션이다' : '휴식 중(호스트 재시작 중)이다. 잠시 뒤 다시 해라' } }
+  return { session }
+}
+
+function sendProblem(res: Response, problem: { status: number; message: string }): void {
+  res.status(problem.status).json({ message: problem.message })
+}
+
+/** prepare 공통: 게이트에 넣고 확인 ID·만료·readBack·next 를 준다 */
+function prepareConfirm(res: Response, action: AssistantAction, readBack: string, verb: string, extra: Record<string, unknown> = {}): void {
+  const now = Date.now()
+  const pending = assistantGate.prepare({ ...action, id: randomUUID().slice(0, 8) }, now)
+  assistantGateSessionId ??= readAssistant()?.sessionId ?? null
+  res.json({ confirmId: pending.id, ...extra, expiresAt: new Date(now + CONFIRM_TTL_MS).toISOString(), readBack, next: confirmNextOf(action.kind, verb) })
+}
+
+/** confirm 공통: 거절이면 409 로 답하고 null */
+function confirmOrReject<K extends AssistantAction['kind']>(res: Response, kind: K, confirmId: string): Extract<PendingConfirm, { kind: K }> | null {
+  const outcome = assistantGate.confirm(kind, confirmId, Date.now())
+  if ('rejection' in outcome) {
+    console.log(`비서 ${kind} 확인 거절 (${confirmId}): ${outcome.rejection}`)
+    res.status(409).json({ message: CONFIRM_REJECTION_MESSAGES[outcome.rejection], code: outcome.rejection })
+    return null
+  }
+  return outcome.confirmed
+}
+
+/** 승인 막대 답하기 1단계 `{ sessionId, decision: approve·deny }` */
+app.post('/api/assistant/tools/approvals', async (req, res) => {
+  const { sessionId, decision } = (req.body ?? {}) as { sessionId?: unknown; decision?: unknown }
+  if (decision !== 'approve' && decision !== 'deny') {
+    res.status(400).json({ message: "decision 은 'approve' 또는 'deny'" })
+    return
+  }
+  const target = await onDutyWebTarget(sessionId)
+  if ('problem' in target) return sendProblem(res, target.problem)
+  const hook = hookStates.get(target.session.id)
+  if (heldQuestions.has(target.session.id) || hook?.pendingTool === 'AskUserQuestion') {
+    res.status(409).json({ message: '승인이 아니라 질문 카드다. assistant_prepare_answer 로 답한다' })
+    return
+  }
+  if (hook?.status !== 'needs-approval') {
+    res.status(409).json({ message: '승인을 기다리는 중이 아니다' })
+    return
+  }
+  const name = spokenNameOf(target.session)
+  const tool = hook.pendingTool ?? '도구'
+  const input = pendingToolInputOf(await chatMessagesOf(target.session.id), hook.pendingTool)
+  const readBack = decision === 'approve' ? `${name} 의 ${tool} 사용을 승인할게요.` : `${name} 의 ${tool} 사용을 거절할게요. 거절하면 그 차례가 멈춰요.`
+  prepareConfirm(res, { kind: 'approval', targetId: target.session.id, decision }, readBack, decision === 'approve' ? '승인할지' : '거절할지', { target: name, tool, input })
+})
+
+app.post('/api/assistant/tools/approvals/:confirmId/confirm', async (req, res) => {
+  const action = confirmOrReject(res, 'approval', req.params.confirmId)
+  if (!action) return
+  const result = await invokeRoute(approvalRoute, action.targetId, { decision: action.decision })
+  if (result.status !== 200) {
+    res.status(result.status).json({ message: routeFailureText('답하지 못했다', result.status, result.body) })
+    return
+  }
+  console.log(`비서 승인 막대 → ${action.targetId.slice(0, 8)} ${action.decision}`)
+  if (action.decision === 'approve') res.json({ outcome: 'approved', note: '승인했다. 그 세션이 이어서 일한다' })
+  else res.json({ outcome: 'denied', stopped: result.body.outcome ?? 'unknown', note: result.body.outcome === 'stopped' ? '거절했고 그 차례가 멈췄다' : result.body.outcome === 'continued' ? '거절했고 대기 메시지로 이어서 일한다' : '거절을 보냈지만 멈췄는지 확인하지 못했다' })
+})
+
+/** 질문 카드 답하기 1단계 `{ sessionId, answers: { 질문문: 라벨·글 | [라벨·글] } }` — 질문·선택지는 assistant_read_session 의 waiting */
+app.post('/api/assistant/tools/answers', async (req, res) => {
+  const { sessionId, answers: rawAnswers } = (req.body ?? {}) as { sessionId?: unknown; answers?: unknown }
+  const target = await onDutyWebTarget(sessionId)
+  if ('problem' in target) return sendProblem(res, target.problem)
+  const held = heldQuestions.get(target.session.id)
+  if (!held) {
+    res.status(409).json({ message: '답할 질문 카드가 없다 (이미 답했거나, 서버가 재시작돼 질문을 놓쳤으면 사람이 터미널 탭에서 답해야 한다)' })
+    return
+  }
+  const answers = parseAnswerInput(rawAnswers)
+  const built = answers ? buildAnswers(held.questions, answers) : null
+  if (!answers || !built?.ok) {
+    res.status(400).json({ message: `answers 는 { 질문문 그대로: 고른 라벨 또는 직접 쓴 글 배열 } 이고 모든 질문에 답해야 한다. 질문: ${held.questions.map((q) => q.question).join(' / ')}${built && !built.ok ? ` (${built.message})` : ''}` })
+    return
+  }
+  const name = spokenNameOf(target.session)
+  const spoken = Object.entries(answers).map(([q, a]) => `"${q}" 에 ${a.join(', ')}`).join(', ')
+  prepareConfirm(res, { kind: 'answer', targetId: target.session.id, answers }, `${name} 의 질문에 이렇게 답할게요: ${spoken}.`, '이렇게 답할지', { target: name })
+})
+
+app.post('/api/assistant/tools/answers/:confirmId/confirm', async (req, res) => {
+  const action = confirmOrReject(res, 'answer', req.params.confirmId)
+  if (!action) return
+  const result = await invokeRoute(answerRoute, action.targetId, { answers: action.answers })
+  if (result.status !== 200) {
+    res.status(result.status).json({ message: routeFailureText('답하지 못했다', result.status, result.body) })
+    return
+  }
+  console.log(`비서 질문 답 → ${action.targetId.slice(0, 8)}`)
+  res.json({ outcome: 'answered', note: '답을 보냈다. 그 세션이 이어서 일한다' })
+})
+
+/** 작업 중지 1단계 `{ sessionId }` */
+app.post('/api/assistant/tools/stops', async (req, res) => {
+  const target = await onDutyWebTarget((req.body ?? {}).sessionId)
+  if ('problem' in target) return sendProblem(res, target.problem)
+  const conflict = interruptConflict(target.session.id)
+  if (conflict) {
+    res.status(409).json({ message: `지금은 멈출 수 없다: ${conflict}` })
+    return
+  }
+  const name = spokenNameOf(target.session)
+  prepareConfirm(res, { kind: 'stop', targetId: target.session.id }, `${name} 의 지금 작업을 멈출게요.`, '멈출지', { target: name })
+})
+
+app.post('/api/assistant/tools/stops/:confirmId/confirm', async (req, res) => {
+  const action = confirmOrReject(res, 'stop', req.params.confirmId)
+  if (!action) return
+  const result = await invokeRoute(interruptRoute, action.targetId, {})
+  if (result.status !== 200) {
+    res.status(result.status).json({ message: routeFailureText('멈추지 못했다', result.status, result.body) })
+    return
+  }
+  const outcome = String(result.body.outcome ?? 'unknown')
+  console.log(`비서 중지 → ${action.targetId.slice(0, 8)} ${outcome}`)
+  const notes: Record<string, string> = {
+    stopped: '멈췄다',
+    continued: '멈췄고 대기 메시지로 이어서 일한다',
+    restored: '응답 전이라 멈췄고 보냈던 글은 입력칸으로 돌아갔다',
+    unknown: '멈춤을 보냈지만 멈췄는지 확인하지 못했다',
+  }
+  res.json({ outcome, note: notes[outcome] ?? notes.unknown })
+})
+
+/** 모델·effort 바꾸기 1단계 `{ sessionId, model: haiku·sonnet·opus·fable, effort?: low·medium·high·xhigh·max }` (effort 를 빼면 기본값) */
+app.post('/api/assistant/tools/models', async (req, res) => {
+  const { sessionId, model, effort } = (req.body ?? {}) as { sessionId?: unknown; model?: unknown; effort?: unknown }
+  const choice = parseMemberModelChoice({ model, effort })
+  if (!choice?.model) {
+    res.status(400).json({ message: 'model 은 haiku·sonnet·opus·fable, effort 는 low·medium·high·xhigh·max 또는 빼기(기본값)' })
+    return
+  }
+  const target = await onDutyWebTarget(sessionId)
+  if ('problem' in target) return sendProblem(res, target.problem)
+  const record = listWebSessions().find((r) => r.sessionId === target.session.id)
+  const current = record ? modelSettingOf(record.extraArgs ?? []) : null
+  if (current && current.model === choice.model && current.effort === choice.effort) {
+    res.status(409).json({ message: '이미 그 모델·effort 다' })
+    return
+  }
+  const conflict = modelChangeConflict(target.session.id, await findTranscript(target.session.id))
+  if (conflict) {
+    res.status(409).json({ message: `지금은 바꿀 수 없다: ${conflict}` })
+    return
+  }
+  const name = spokenNameOf(target.session)
+  const label = `${choice.model}${choice.effort ? ` · ${choice.effort}` : ''}`
+  prepareConfirm(
+    res,
+    { kind: 'model', targetId: target.session.id, model: choice.model, effort: choice.effort },
+    `${name} 의 모델을 ${label} 로 바꿀게요. 세션이 몇 초 다시 떠요.`,
+    '바꿀지',
+    { target: name, model: choice.model, effort: choice.effort },
+  )
+})
+
+app.post('/api/assistant/tools/models/:confirmId/confirm', async (req, res) => {
+  const action = confirmOrReject(res, 'model', req.params.confirmId)
+  if (!action) return
+  const result = await invokeRoute(modelRoute, action.targetId, { model: action.model, effort: action.effort })
+  if (result.status !== 200) {
+    res.status(result.status).json({ message: routeFailureText('바꾸지 못했다', result.status, result.body) })
+    return
+  }
+  console.log(`비서 모델 바꾸기 → ${action.targetId.slice(0, 8)} ${action.model}·${action.effort ?? '기본'}`)
+  res.json({ outcome: result.body.isRestarted ? 'restarted' : 'unchanged', note: result.body.isRestarted ? '바꿨다. 세션이 몇 초 다시 뜬다' : '이미 그 값이었다' })
+})
+
+/** 세션 끝내기 1단계 `{ sessionId }` (화면 End 와 같다. 퇴근 기록이 남아 다시 출근할 수 있다. Focus Zone 임시 세션은 기록 없이 빠진다) */
+app.post('/api/assistant/tools/session-ends', async (req, res) => {
+  const target = await onDutyWebTarget((req.body ?? {}).sessionId)
+  if ('problem' in target) return sendProblem(res, target.problem)
+  const name = spokenNameOf(target.session)
+  const status = hookStates.get(target.session.id)?.status
+  const busy = status === 'working' || status === 'needs-approval' ? ' 지금 하던 차례도 멈춰요.' : ''
+  prepareConfirm(res, { kind: 'end-session', targetId: target.session.id }, `${name} 세션을 끝낼게요.${busy}`, '끝낼지', { target: name, status: target.session.status })
+})
+
+app.post('/api/assistant/tools/session-ends/:confirmId/confirm', async (req, res) => {
+  const action = confirmOrReject(res, 'end-session', req.params.confirmId)
+  if (!action) return
+  const target = await onDutyWebTarget(action.targetId)
+  if ('problem' in target) {
+    res.status(target.problem.status).json({ message: `확인은 됐지만 끝낼 수 없다: ${target.problem.message}` })
+    return
+  }
+  if (!endWebSession(action.targetId)) {
+    res.status(503).json({ message: '세션 호스트에 연결되어 있지 않아 끝내지 못했다. 잠시 뒤 다시 해라' })
+    return
+  }
+  reportWatches.unwatch(action.targetId)
+  console.log(`비서 세션 끝내기 → ${action.targetId.slice(0, 8)}`)
+  res.json({ outcome: 'ended', name: spokenNameOf(target.session), note: '끝냈다. 퇴근 기록이 남아 다시 출근시킬 수 있다 (Focus Zone 임시 세션은 기록 없이 빠진다)' })
+})
+
+/**
+ * 팀(파트) 새 팀원 세션 1단계 `{ team, part?, prompt?, name?, role? }` — 화면 팀 "+" 의 Member 와 같은 startWebSession.
+ * 이름을 안 주면 이름 추천과 같은 pickMemberName 으로 지금 정해 readBack 에 싣는다. 첫 지시는 Focus Zone 처럼 실행 인자 prompt
+ */
+app.post('/api/assistant/tools/team-sessions', async (req, res) => {
+  const { team, part, prompt: rawPrompt, name, role } = (req.body ?? {}) as { team?: unknown; part?: unknown; prompt?: unknown; name?: unknown; role?: unknown }
+  const place = teamTargetOf(listTeams(), team, part)
+  if ('problem' in place) return sendProblem(res, place.problem)
+  let prompt: string | null = null
+  if (rawPrompt !== undefined && rawPrompt !== null && rawPrompt !== '') {
+    const text = parseScheduledText(rawPrompt)
+    if ('error' in text) {
+      res.status(400).json({ message: text.error === 'length' ? '첫 지시는 1~10,000자' : text.error === 'slash' ? '/ 로 시작하는 글(슬래시 명령)은 첫 지시로 쓰지 않는다' : '글이 \\ 로 끝나면 안 된다' })
+      return
+    }
+    prompt = text.text
+  }
+  const parsed = focusSessionPlanOf(prompt ?? '첫 지시 없음', name, role === undefined || role === null || role === '' ? 'Dev' : parsePositionInput(role))
+  if ('problem' in parsed) return sendProblem(res, parsed.problem)
+  if (!host.isReachable) {
+    res.status(503).json({ message: '세션 호스트에 연결되어 있지 않아 지금은 띄울 수 없다. 잠시 뒤 다시 해라' })
+    return
+  }
+  const chosenName = parsed.plan.name ?? pickMemberName(await usedMemberNames(place.teamId)).name
+  const placeText = place.partName ? `${place.teamName} 팀 ${place.partName} 파트` : `${place.teamName} 팀`
+  prepareConfirm(
+    res,
+    { kind: 'start-session', teamId: place.teamId, partId: place.partId, prompt, name: chosenName, position: parsed.plan.position },
+    startSessionReadBackOf(placeText, chosenName, parsed.plan.position, prompt),
+    '띄울지',
+    { team: place.teamName, part: place.partName, name: chosenName, role: parsed.plan.position },
+  )
+})
+
+app.post('/api/assistant/tools/team-sessions/:confirmId/confirm', async (req, res) => {
+  const action = confirmOrReject(res, 'start-session', req.params.confirmId)
+  if (!action) return
+  const assistantId = readAssistant()?.sessionId ?? null
+  let result: Awaited<ReturnType<typeof startWebSession>>
+  try {
+    result = await startWebSession(
+      { teamId: action.teamId, partId: action.partId ?? undefined, name: action.name ?? undefined, position: action.position ?? undefined, prompt: action.prompt ?? undefined },
+      (sessionId) => {
+        if (!action.prompt) return
+        reportWatches.watch(sessionId, Date.now(), action.prompt)
+        recordInstruction(sessionId, assistantId, action.prompt)
+      },
+    )
+  } catch (error) {
+    console.error(`비서 팀 세션 띄우기 실패: ${error}`)
+    res.status(500).json({ message: `확인은 됐지만 세션을 띄우지 못했다: ${String(error)}` })
+    return
+  }
+  if ('message' in result) {
+    res.status(result.status).json({ message: `확인은 됐지만 세션을 띄우지 못했다: ${result.message} (${result.status})` })
+    return
+  }
+  console.log(`비서 팀 세션 → ${result.sessionId.slice(0, 8)} (${action.teamId})`)
+  const trust = result.isTrustFailed ? ' 폴더 신뢰 기록에 실패해 터미널 탭에서 신뢰를 허용해야 할 수 있다.' : ''
+  res.json({
+    outcome: 'started',
+    sessionId: result.sessionId,
+    name: action.name,
+    note: `${action.name} 을(를) 띄웠다 (뜨는 데 몇 초 걸린다).${action.prompt ? ' 첫 지시를 넘겼고, 끝나면 보고가 온다.' : ''}${trust}`,
+  })
+})
+
+/**
+ * 세션을 화면에 열기 `{ sessionId }` (확인 없음 — 보기만 하고 세션에 아무것도 보내지 않는다). 열린 화면 중 지금 보이는 화면이
+ * 그 세션 패널(대화 탭)을 연다 (App.tsx 'assistant-open'). Files 탭에 저장 안 한 편집이 있는 화면은 그대로 둔다
+ */
+app.post('/api/assistant/tools/open-session', async (req, res) => {
+  const { sessionId } = (req.body ?? {}) as { sessionId?: unknown }
+  if (typeof sessionId !== 'string' || !isSessionId(sessionId)) {
+    res.status(400).json({ message: 'sessionId 꼴이 틀렸다' })
+    return
+  }
+  const { sessions } = await snapshotPayload()
+  const session = sessions.find((s) => s.id === sessionId)
+  if (!session) {
+    res.status(404).json({ message: '그 세션이 목록에 없다' })
+    return
+  }
+  for (const sub of subscribers) sendSse(sub, 'assistant-open', { sessionId })
+  console.log(`비서 화면 열기 → ${sessionId.slice(0, 8)} (화면 ${subscribers.size}개)`)
+  res.json({ outcome: subscribers.size > 0 ? 'opened' : 'no-screen', note: subscribers.size > 0 ? `열려 있는 Pray 화면에 ${spokenNameOf(session)} 을(를) 띄웠다` : '열려 있는 Pray 화면이 없다' })
+})
+
 /**
  * 새 차례가 시작되면 쉬게 한 기록을 지운다. 시각 비교(rest.ts)만으로도 풀리지만, 훅에만 남은 차례(jsonl 에 줄이 없는 것)는 서버를 재시작하면
  * 잊혀 쉬는 표시가 되살아난다. hq.json 을 못 읽거나 못 써도 훅 처리는 계속한다
@@ -5122,6 +5599,9 @@ app.post('/api/hook', (req, res) => {
   const event = payload.hook_event_name
   if (event === 'UserPromptSubmit') endRest(payload.session_id)
   if (event === 'UserPromptSubmit') noteAssistantPrompt(payload.session_id, (payload as { prompt?: unknown }).prompt)
+  const reported = reportWatches.onHook(payload.session_id, event, typeof payload.tool_name === 'string' ? payload.tool_name : null, Date.now())
+  if (reported === 'turn-end') void judgeReportTurnEnd(payload.session_id)
+  else queueReport(payload.session_id, reported)
   if ((event === 'PostToolUse' && payload.tool_name === 'AskUserQuestion') || event === 'Stop' || event === 'SessionEnd') {
     releaseQuestion(payload.session_id)
   }
@@ -5242,6 +5722,7 @@ app.post('/api/hook/ask', (req, res) => {
     res,
     at: new Date().toISOString(),
   })
+  queueReport(sessionId, reportWatches.onQuestion(sessionId, Date.now()))
   // 응답 전에 연결이 닫히면(훅 timeout·Claude Code 가 요청 취소) 지우기만 한다. 응답한 뒤의 close 는 이미 지워져 무시된다
   res.on('close', () => {
     if (heldQuestions.get(sessionId)?.res !== res) return
@@ -5329,6 +5810,7 @@ host.on('message', (message: HostMessage) => {
     console.log(`세션 ID 바뀜 (/clear) ${message.from.slice(0, 8)} → ${message.to.slice(0, 8)}`)
     forgetSessionProcess(message.from)
     hookStates.delete(message.from)
+    reportWatches.rename(message.from, message.to)
   }
   if (message.type === 'sessions' || message.type === 'exit' || message.type === 'rename') void broadcast()
 })

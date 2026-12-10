@@ -660,6 +660,10 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
         const { sessionId } = JSON.parse((event as MessageEvent).data) as { sessionId: string }
         setBtwVersions((prev) => ({ ...prev, [sessionId]: (prev[sessionId] ?? 0) + 1 }))
       })
+      current.addEventListener('assistant-open', (event) => {
+        const { sessionId } = JSON.parse((event as MessageEvent).data) as { sessionId: string }
+        assistantOpenRef.current(sessionId)
+      })
       current.onerror = () => {
         setIsConnected(false)
         // 연결 거절은 브라우저가 알아서 다시 붙지만, 200 이 아닌 응답(재시작 중 프록시 502 등)을 받으면 CLOSED 로 끝나 다시 붙지 않는다
@@ -989,6 +993,17 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
     setTab('chat')
     // show 가 새로 올 때만 연다 (목록이 바뀔 때마다 다시 열지 않게)
   }, [liveShowId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 비서가 세션을 열어 달라고 함 (assistant_open_session → SSE assistant-open). 모든 화면에 가므로 지금 보이는 화면만 연다 —
+  // 숨긴 트레이 창·뒤로 간 폰 앱이 몰래 바뀌지 않게. Files 탭에 저장 안 한 편집이 있으면 묻지 않고 그대로 둔다 (Live 따라가기와 같다)
+  const assistantOpenRef = useRef<(sessionId: string) => void>(() => {})
+  assistantOpenRef.current = (sessionId) => {
+    if (document.visibilityState !== 'visible' || hasUnsavedEdit()) return
+    if (!snapshot.sessions.some((session) => session.id === sessionId)) return
+    restoreSessionIdRef.current = null
+    selectSessionRef.current(sessionId)
+    setTab('chat')
+  }
 
   // 폰 폭에서 패널을 열면 기록을 하나 쌓아 뒤로 가기(브라우저·안드로이드 앱)가 목록으로 돌아가게 한다 (panelHistory.ts).
   // ← 버튼 등 앱이 패널을 닫으면 쌓은 기록을 되돌린다. 새로고침·다른 PC 에서 돌아와 남은 패널 기록은 처음 그릴 때 state 만 지운다

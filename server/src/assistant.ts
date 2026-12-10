@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { win32 } from 'node:path'
 import { normalizeCwd } from '@pray/host/team'
 import { isInFocusDir } from '@pray/host/focusZone'
+import { parseScheduledText } from '@pray/host/scheduledMessage'
 import type { DailyTask, DailyTodo, DailyTokens } from './dailyReport.js'
 import type { DayCommits } from './dayCommits.js'
 import { folderNameError, normalizeFolderPath, parentFolderOf } from './folderPicker.js'
@@ -42,6 +43,8 @@ export interface SendAction {
   text: string
   /** 예약 시각 UTC ISO. null 이면 지금 보낸다 */
   at: string | null
+  /** 퇴근한 세션이라 확인하면 먼저 다시 출근시킨다 (그 뒤 뜨기를 기다려 보낸다) */
+  isClockIn?: boolean
 }
 
 /** 팀 만들기 하나 (폴더 만들기·git init 포함). 실행 직전에 폴더·그룹·팀을 다시 본다 */
@@ -58,7 +61,78 @@ export interface FocusSessionAction {
   position: string | null
 }
 
-export type AssistantAction = SendAction | CreateTeamAction | FocusSessionAction
+/** 승인 막대 답하기 (화면 승인 막대와 같은 POST /api/sessions/:id/approval) */
+export interface ApprovalAction {
+  kind: 'approval'
+  targetId: string
+  decision: 'approve' | 'deny'
+}
+
+/** 질문 카드 답하기 (POST /api/sessions/:id/answer 의 answers — 질문문 → 고른 라벨·직접 쓴 글) */
+export interface AnswerAction {
+  kind: 'answer'
+  targetId: string
+  answers: Record<string, string[]>
+}
+
+/** 팀(또는 파트)에 새 팀원 세션 띄우기 (화면 팀 "+" 의 Member 와 같은 startWebSession). 첫 지시는 실행 인자 prompt */
+export interface StartSessionAction {
+  kind: 'start-session'
+  teamId: string
+  partId: string | null
+  prompt: string | null
+  name: string | null
+  position: string | null
+}
+
+/** 웹 세션 끝내기 (화면 End 와 같은 endWebSession) */
+export interface EndSessionAction {
+  kind: 'end-session'
+  targetId: string
+}
+
+/** 작업 중지 (화면 [Stop] 과 같은 POST /api/sessions/:id/interrupt) */
+export interface StopAction {
+  kind: 'stop'
+  targetId: string
+}
+
+/** 모델·effort 바꾸기 (화면 Model & effort 와 같은 PUT /api/sessions/:id/model) */
+export interface ModelAction {
+  kind: 'model'
+  targetId: string
+  model: string
+  effort: string | null
+}
+
+export type AssistantAction =
+  | SendAction
+  | CreateTeamAction
+  | FocusSessionAction
+  | ApprovalAction
+  | AnswerAction
+  | StartSessionAction
+  | EndSessionAction
+  | StopAction
+  | ModelAction
+
+/** 일 종류 → 그 확인 도구 이름 (거절 문구·next 에 쓴다) */
+export const CONFIRM_TOOLS: Record<AssistantAction['kind'], string> = {
+  send: 'assistant_confirm_send',
+  'create-team': 'assistant_confirm_create_team',
+  'focus-session': 'assistant_confirm_focus_session',
+  approval: 'assistant_confirm_approval',
+  answer: 'assistant_confirm_answer',
+  'start-session': 'assistant_confirm_start_session',
+  'end-session': 'assistant_confirm_end_session',
+  stop: 'assistant_confirm_stop',
+  model: 'assistant_confirm_model',
+}
+
+/** prepare 응답의 next (비서가 읽는다) */
+export function confirmNextOf(kind: AssistantAction['kind'], verb: string): string {
+  return `이 readBack 을 사람에게 읽어 주고 ${verb} 물은 뒤 차례를 끝내라. 사람이 승낙하면 그 다음 차례에 ${CONFIRM_TOOLS[kind]} 를 불러라.`
+}
 
 /** 사람이 확인하기 전까지 서버 메모리에만 있는 일 */
 export type PendingConfirm = AssistantAction & {
@@ -128,13 +202,13 @@ export class ConfirmGate {
 
 /** confirm 거절 문구 — 비서 claude 가 읽는다 (화면 글자가 아니다) */
 export const CONFIRM_REJECTION_MESSAGES: Record<ConfirmRejection, string> = {
-  unknown: '확인 ID 가 없거나 이미 쓰였다. 준비 도구(assistant_prepare_send·assistant_prepare_create_team·assistant_prepare_focus_session)부터 다시 하고 사람에게 다시 물어라.',
-  expired: '확인 ID 의 시간(5분)이 지났다. 준비 도구(assistant_prepare_send·assistant_prepare_create_team·assistant_prepare_focus_session)부터 다시 하고 사람에게 다시 물어라.',
+  unknown: '확인 ID 가 없거나 이미 쓰였다. 그 일의 준비 도구(assistant_prepare_*)부터 다시 하고 사람에게 다시 물어라.',
+  expired: '확인 ID 의 시간(5분)이 지났다. 그 일의 준비 도구(assistant_prepare_*)부터 다시 하고 사람에게 다시 물어라.',
   'no-reply':
     '아직 사람이 답하지 않았다. 할 일(readBack)을 사람에게 소리 내어 읽어 주고 "할까요?" 라고 물은 뒤, 사람이 답하면 그때 다시 불러라. 묻지 않고 하는 것은 서버가 막는다.',
   stale: '확인을 물은 뒤 사람이 두 번 이상 말해서 이 확인은 버렸다. 할 일이 아직 맞으면 준비 도구부터 다시 하고 다시 물어라.',
   'wrong-tool':
-    '이 확인 ID 는 다른 일의 것이다. 보내기면 assistant_confirm_send, 팀 만들기면 assistant_confirm_create_team, Focus Zone 세션이면 assistant_confirm_focus_session 으로 불러라 (확인은 그대로 남아 있다).',
+    '이 확인 ID 는 다른 일의 것이다. 준비 도구 응답의 next 에 적힌 assistant_confirm_* 도구로 불러라 (확인은 그대로 남아 있다).',
 }
 
 /** 비서 팀 만들기에서 폴더를 주지 않았을 때의 부모 폴더. 이 PC 사용자의 프로젝트는 모두 C:\workspace 아래에 있다 (pray 도 C:\workspace\pray) */
@@ -152,6 +226,8 @@ export interface TeamPlan {
   gitInit: boolean
   /** 팀을 만든 뒤 팀장(리드)도 띄울지 (기본 true) */
   startLead: boolean
+  /** 띄운 팀장의 첫 지시 (spawn prompt). 없으면 null — 있을 때만 자동 보고로 지켜본다 */
+  leadPrompt: string | null
 }
 
 export type Problem = { status: 400 | 403 | 404 | 409; message: string }
@@ -174,7 +250,7 @@ export function teamPlanProblem(
  * 그룹을 빼면 첫 그룹, 그룹 이름은 앞뒤 공백·대소문자를 무시하고 찾는다 (못 찾으면 있는 그룹 이름을 알려 준다). gitInit·startLead 기본 true
  */
 export function teamPlanOf(
-  input: { name?: unknown; folder?: unknown; group?: unknown; gitInit?: unknown; startLead?: unknown },
+  input: { name?: unknown; folder?: unknown; group?: unknown; gitInit?: unknown; startLead?: unknown; leadPrompt?: unknown },
   office: { groups: { id: string; name: string }[]; teams: { name: string; cwd: string }[] },
 ): { plan: TeamPlan } | { problem: Problem } {
   const bad = (message: string): { problem: Problem } => ({ problem: { status: 400, message } })
@@ -182,6 +258,17 @@ export function teamPlanOf(
   if (name === '' || name.length > MAX_TEAM_NAME) return bad(`팀 이름은 1~${MAX_TEAM_NAME}자`)
   if (input.gitInit !== undefined && input.gitInit !== null && typeof input.gitInit !== 'boolean') return bad('gitInit 은 true·false')
   if (input.startLead !== undefined && input.startLead !== null && typeof input.startLead !== 'boolean') return bad('startLead 는 true·false')
+  let leadPrompt: string | null = null
+  if (input.leadPrompt !== undefined && input.leadPrompt !== null && !(typeof input.leadPrompt === 'string' && input.leadPrompt.trim() === '')) {
+    if (input.startLead === false) return bad('leadPrompt 는 팀장을 띄울 때만 준다 (startLead false 와 같이 쓸 수 없다)')
+    const text = parseScheduledText(input.leadPrompt)
+    if ('error' in text) {
+      return bad(text.error === 'length' ? '팀장 첫 지시는 1~10,000자' : text.error === 'slash' ? '/ 로 시작하는 글(슬래시 명령)은 첫 지시로 쓰지 않는다' : '글이 \\ 로 끝나면 안 된다')
+    }
+    // 첫 지시는 claude 실행 인자(spawn prompt)라 - 로 시작하면 옵션으로 읽힌다 (Focus Zone 과 같다)
+    if (text.text.startsWith('-')) return bad('팀장 첫 지시는 - 로 시작하면 안 된다 (앞에 말을 붙여라)')
+    leadPrompt = text.text
+  }
   let folder: string | null
   if (input.folder === undefined || input.folder === null || (typeof input.folder === 'string' && input.folder.trim() === '')) {
     const nameError = folderNameError(name)
@@ -199,7 +286,7 @@ export function teamPlanOf(
     if (!found) return { problem: { status: 404, message: `그룹을 찾지 못했다: ${String(input.group)}. 있는 그룹: ${office.groups.map((g) => g.name).join(', ')}` } }
     group = found
   }
-  const plan: TeamPlan = { name, folder, groupId: group.id, groupName: group.name, gitInit: input.gitInit !== false, startLead: input.startLead !== false }
+  const plan: TeamPlan = { name, folder, groupId: group.id, groupName: group.name, gitInit: input.gitInit !== false, startLead: input.startLead !== false, leadPrompt }
   const problem = teamPlanProblem(plan, office)
   return problem ? { problem } : { plan }
 }
@@ -248,7 +335,9 @@ export function teamReadBackOf(plan: TeamPlan, steps: TeamSteps): string {
       : steps.git === 'skip-repo'
         ? ` (이미 ${steps.vcs?.kind === 'svn' ? 'SVN' : 'git'} 저장소 안이라 git init 은 건너뛰고)`
         : ' (git init 은 하지 않고)'
-  return `${where}${git} ${plan.groupName} 그룹에 ${plan.name} 팀을 만들${plan.startLead ? '고 팀장도 띄울' : ''}게요.`
+  const team = `${where}${git} ${plan.groupName} 그룹에 ${plan.name} 팀을 만들`
+  if (plan.startLead && plan.leadPrompt) return `${team}고 팀장도 띄워 이렇게 시킬게요: ${plan.leadPrompt}`
+  return `${team}${plan.startLead ? '고 팀장도 띄울' : ''}게요.`
 }
 
 const STATUS_WORDS: Record<string, string> = {
@@ -341,7 +430,7 @@ export interface OverviewSession {
   kind: 'web' | 'external'
   attendance: 'present' | 'break'
   status: string
-  /** 비서가 지시를 보낼 수 있는지 (근무 중인 웹 세션, 비서 자신 제외) */
+  /** 비서가 지시를 보낼 수 있는지 (웹 세션, 비서 자신 제외. 휴식이면 돌아온 뒤 보낸다) */
   canSend: boolean
   /** 비서가 만든 Focus Zone 임시 세션인지 (assistant_end_focus_session 으로 끝낼 수 있다) */
   createdByAssistant: boolean
@@ -351,9 +440,13 @@ export interface OverviewSession {
 export interface Overview {
   teams: { teamId: string; name: string; parts: { partId: string; name: string; sessions: OverviewSession[] }[]; sessions: OverviewSession[] }[]
   focusZone: OverviewSession[]
-  /** 퇴근 세션 수 (내용은 싣지 않는다) */
+  /** 퇴근 세션 수 */
   offDutyCount: number
+  /** 퇴근한 웹 세션 (최근 퇴근순 OFF_DUTY_LIST_LIMIT 개). 다시 출근시켜 지시할 수 있다 (assistant_prepare_send) */
+  offDuty: { sessionId: string; name: string; team: string | null; endedAt: string | null }[]
 }
+
+export const OFF_DUTY_LIST_LIMIT = 10
 
 /** 모든 팀·세션 상태를 짧게 (비서 문맥을 아낀다). 근무·휴식만 싣고 비서 자신은 뺀다 */
 export function overviewOf(
@@ -371,7 +464,7 @@ export function overviewOf(
     kind: s.kind,
     attendance: s.attendance === 'break' ? 'break' : 'present',
     status: s.attendance === 'break' ? '휴식 (호스트 재시작 중)' : s.isResting ? '쉬게 함' : (STATUS_WORDS[s.status] ?? s.status),
-    canSend: s.kind === 'web' && s.attendance === 'present',
+    canSend: s.kind === 'web',
     createdByAssistant: assistantFocusIds.includes(s.id),
     lastText: clip(s.lastAssistantText, OVERVIEW_TEXT_LIMIT),
   })
@@ -389,6 +482,16 @@ export function overviewOf(
     })),
     focusZone: shown.filter((s) => !s.teamId || !teamIds.has(s.teamId)).map(brief),
     offDutyCount: others.length - shown.length,
+    offDuty: others
+      .filter((s) => s.attendance === 'off' && s.kind === 'web')
+      .sort((a, b) => (b.offDuty?.endedAt ?? '').localeCompare(a.offDuty?.endedAt ?? ''))
+      .slice(0, OFF_DUTY_LIST_LIMIT)
+      .map((s) => ({
+        sessionId: s.id,
+        name: spokenNameOf(s),
+        team: teams.find((t) => t.id === s.teamId)?.name ?? null,
+        endedAt: s.offDuty?.endedAt ?? null,
+      })),
   }
 }
 
@@ -504,4 +607,59 @@ export class AssistantRetry {
   get failures(): number {
     return Math.max(0, this.attempts - 1)
   }
+}
+
+/** 팀·파트를 이름 또는 ID 로 찾는다 (앞뒤 공백·대소문자 무시, 같은 이름의 첫 것). 문구는 비서가 읽는다 */
+export function teamTargetOf(
+  teams: readonly { id: string; name: string; parts: readonly { id: string; name: string }[] }[],
+  team: unknown,
+  part: unknown,
+): { teamId: string; teamName: string; partId: string | null; partName: string | null } | { problem: Problem } {
+  if (typeof team !== 'string' || !team.trim()) return { problem: { status: 400, message: 'team(팀 이름 또는 teamId)이 필요하다' } }
+  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+  const found = teams.find((t) => t.id === team) ?? teams.find((t) => same(t.name, team))
+  if (!found) return { problem: { status: 404, message: `그런 팀이 없다. 있는 팀: ${teams.map((t) => t.name).join(', ') || '없음'}` } }
+  if (part === undefined || part === null || part === '') return { teamId: found.id, teamName: found.name, partId: null, partName: null }
+  if (typeof part !== 'string') return { problem: { status: 400, message: 'part 는 글이어야 한다' } }
+  const foundPart = found.parts.find((p) => p.id === part) ?? found.parts.find((p) => same(p.name, part))
+  if (!foundPart) return { problem: { status: 404, message: `${found.name} 팀에 그런 파트가 없다. 있는 파트: ${found.parts.map((p) => p.name).join(', ') || '없음'}` } }
+  return { teamId: found.id, teamName: found.name, partId: foundPart.id, partName: foundPart.name }
+}
+
+/** 사람에게 읽어 줄 팀 새 세션 글. name 은 정해 둔 이름(사람이 말한 것 또는 추천) */
+export function startSessionReadBackOf(place: string, name: string, position: string | null, prompt: string | null): string {
+  const label = [position ? `[${position}]` : null, name].filter(Boolean).join(' ')
+  return prompt ? `${place}에 새 팀원 ${label}을(를) 띄워 이렇게 시킬게요: ${prompt}` : `${place}에 새 팀원 ${label}을(를) 띄울게요 (첫 지시 없이).`
+}
+
+/** 비서가 준 질문 답 (질문문 → 고른 라벨·직접 쓴 글 배열) 꼴만 본다. 질문과 맞는지는 서버가 buildAnswers 로 본다 */
+export function parseAnswerInput(raw: unknown): Record<string, string[]> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const result: Record<string, string[]> = {}
+  for (const [question, value] of Object.entries(raw)) {
+    const list = typeof value === 'string' ? [value] : value
+    if (!Array.isArray(list) || list.length === 0 || !list.every((v) => typeof v === 'string' && v.trim())) return null
+    result[question] = list.map((v: string) => v.trim())
+  }
+  return Object.keys(result).length ? result : null
+}
+
+/** 화면 API 의 영어 거절을 비서에게 넘기는 한 줄 */
+export function routeFailureText(what: string, status: number, body: unknown): string {
+  const message = body && typeof body === 'object' && typeof (body as { message?: unknown }).message === 'string' ? (body as { message: string }).message : `HTTP ${status}`
+  return `확인은 됐지만 ${what}: ${message} (${status})`
+}
+
+/** 승인을 기다리는 도구 호출의 입력 앞부분 (사람에게 무엇을 승인하는지 말하려고). 결과가 없는 마지막 그 이름 도구. 없으면 null */
+export function pendingToolInputOf(messages: readonly ChatMessage[], toolName: string | null, limit = 400): string | null {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i]
+    if (message.role === 'user' && !message.isQueued) return null
+    for (let j = message.toolUses.length - 1; j >= 0; j -= 1) {
+      const tool = message.toolUses[j]
+      if (tool.result !== null || (toolName !== null && tool.name !== toolName)) continue
+      return clip(typeof tool.input === 'string' ? tool.input : JSON.stringify(tool.input ?? null), limit)
+    }
+  }
+  return null
 }
