@@ -2943,15 +2943,6 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
               {approvalSessions.length}
             </button>
           )}
-          <ClaudeUpdateStatus
-            rows={claudeUpdateRowList}
-            nameOf={(sessionId) => {
-              const session = snapshot.sessions.find((s) => s.id === sessionId)
-              return session ? displayName(session) : sessionId.slice(0, 8)
-            }}
-            restartingIds={restartingIds}
-            onRestart={requestUpdateRestart}
-          />
           <ShellsStatus lines={shellLines(office, snapshot.sessions)} onOpen={openShell} />
           {memoryPercentShown !== null && systemMemory && (
             <span
@@ -2982,6 +2973,16 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
               {freshness.web.label}
             </button>
           )}
+          {/* 세션 claude 를 다시 띄우는 일이라 비슷한 성격의 Server/Host ↻ 바로 옆에 둔다 */}
+          <ClaudeUpdateStatus
+            rows={claudeUpdateRowList}
+            nameOf={(sessionId) => {
+              const session = snapshot.sessions.find((s) => s.id === sessionId)
+              return session ? displayName(session) : sessionId.slice(0, 8)
+            }}
+            restartingIds={restartingIds}
+            onRestart={requestUpdateRestart}
+          />
           <span className="status-link" title={isConnected ? 'Server connected' : 'Server disconnected'}>
             <span className="status-link-label">Server</span>
             <span className={[isConnected ? 'dot on' : 'dot', isServerWaiting ? 'is-waiting' : ''].join(' ')} />
