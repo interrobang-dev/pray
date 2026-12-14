@@ -7,10 +7,10 @@ export function entryScriptOf(html: string): string | null {
 }
 
 /** 서버에 지금 화면과 다른 빌드가 있는지. 서버에 못 닿거나 알 수 없으면 false (네트워크 실패로 본다) */
-export async function isBuildReplaced(): Promise<boolean> {
+export async function isBuildReplaced(signal?: AbortSignal): Promise<boolean> {
   try {
     const current = document.querySelector('script[type="module"][src]')?.getAttribute('src') ?? null
-    const response = await fetch('/', { cache: 'no-store' })
+    const response = await fetch('/', { cache: 'no-store', signal })
     const latest = response.ok ? entryScriptOf(await response.text()) : null
     return current !== null && latest !== null && latest !== current
   } catch {

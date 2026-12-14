@@ -102,6 +102,8 @@ import { claudeUpdateNote, claudeUpdateRows } from './claudeUpdate'
 import { ClaudeUpdateStatus } from './ClaudeUpdateStatus'
 import { freshnessNotes, parseSourceStatus, type SourceStatus } from './codeFreshness'
 import { isBuildReplaced } from './buildCheck'
+import { freshWatch, isComeBack, isStreamSilent, noteStreamEvent, STREAM_CHECK_MS, type StreamWatch } from './eventStream'
+import { usePoll } from './usePoll'
 
 interface Snapshot {
   isHostReachable: boolean
@@ -391,6 +393,13 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   const [transcriptVersions, setTranscriptVersions] = useState<Record<string, number>>({})
   /** 세션 ID → 곁가지 질문(btw) 문답이 바뀐 횟수 (전역 SSE btw 이벤트). 대화 탭의 카드가 바뀌면 다시 받는다 */
   const [btwVersions, setBtwVersions] = useState<Record<string, number>>({})
+  /**
+   * 전역 SSE 가 다시 열린 횟수 (첫 open 제외. 화면이 새로 연 것·브라우저가 스스로 다시 붙은 것 모두, 열린 뒤 센다). 끊긴 동안 놓친 transcript·btw 이벤트는 다시 오지 않아
+   * 대화 탭에 넘기는 version 에 더해 열린 대화·작업 파일·곁가지 질문 카드를 한 번 다시 받게 한다 (둘 다 늘기만 해 합도 늘 바뀐다)
+   */
+  const [streamReopenCount, setStreamReopenCount] = useState(0)
+  /** 화면이 앞으로 돌아온 횟수 (`eventStream.ts` isComeBack). 상태 표시줄 폴링을 바로 한 번 돌린다 */
+  const [comeBackCount, setComeBackCount] = useState(0)
   /** 목록 맨 아래 "Off Duty" 구역을 펼쳤는지. 기본 접힘 (localStorage) */
   const [isOffDutyOpen, setIsOffDutyOpen] = useState(() => readStored(OFF_DUTY_OPEN_KEY) === 'true')
   /** 목록에서 접은 그룹 ID·Focus Zone 을 접었는지. 기본 펼침 (localStorage) */
@@ -538,67 +547,53 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
     return () => clearInterval(timer)
   }, [])
 
-  useEffect(() => {
-    let isStopped = false
-    async function load() {
+  // 상태 표시줄 폴링: 앞 요청이 끝난 뒤 다음을 보내고 요청마다 시간 제한, 화면이 앞으로 돌아오면 바로 한 번 (usePoll.ts)
+  usePoll(
+    async ({ signal, isStopped }) => {
       try {
-        const response = await fetch('/api/system/memory')
+        const response = await fetch('/api/system/memory', { signal })
         const memory = response.ok ? parseSystemMemory(await response.json()) : null
-        if (!isStopped) setSystemMemory(memory)
+        if (!isStopped()) setSystemMemory(memory)
       } catch {
-        if (!isStopped) setSystemMemory(null)
+        if (!isStopped()) setSystemMemory(null)
       }
-    }
-    void load()
-    const timer = setInterval(() => void load(), 5000)
-    return () => {
-      isStopped = true
-      clearInterval(timer)
-    }
-  }, [])
+    },
+    5000,
+    comeBackCount,
+  )
 
   // 서버는 1분마다 훅을 확인하므로 30초마다 받으면 충분하다. 옛 서버(경로 없음)·실패면 경고 없음
-  useEffect(() => {
-    let isStopped = false
-    async function load() {
+  usePoll(
+    async ({ signal, isStopped }) => {
       try {
-        const response = await fetch('/api/system/hooks')
+        const response = await fetch('/api/system/hooks', { signal })
         const status = response.ok ? parseHookStatus(await response.json()) : null
-        if (!isStopped) setHookStatus(status)
+        if (!isStopped()) setHookStatus(status)
       } catch {
-        if (!isStopped) setHookStatus(null)
+        if (!isStopped()) setHookStatus(null)
       }
-    }
-    void load()
-    const timer = setInterval(() => void load(), 30_000)
-    return () => {
-      isStopped = true
-      clearInterval(timer)
-    }
-  }, [])
+    },
+    30_000,
+    comeBackCount,
+  )
 
   // 서버는 1분마다 파일 시각을 훑으므로 30초마다 받는다. 저장소 실행일 때만 이 화면이 옛 빌드인지도 본다 (GET /). 실패면 표시 없음
-  useEffect(() => {
-    let isStopped = false
-    async function load() {
+  usePoll(
+    async ({ signal, isStopped }) => {
       try {
-        const response = await fetch('/api/source-status')
+        const response = await fetch('/api/source-status', { signal })
         const status = response.ok ? parseSourceStatus(await response.json()) : null
-        const isOld = status ? await isBuildReplaced() : false
-        if (isStopped) return
+        const isOld = status ? await isBuildReplaced(signal) : false
+        if (isStopped()) return
         setSourceStatus(status)
         setIsPageOld(isOld)
       } catch {
-        if (!isStopped) setSourceStatus(null)
+        if (!isStopped()) setSourceStatus(null)
       }
-    }
-    void load()
-    const timer = setInterval(() => void load(), 30_000)
-    return () => {
-      isStopped = true
-      clearInterval(timer)
-    }
-  }, [])
+    },
+    30_000,
+    comeBackCount,
+  )
 
   async function retryHookInstall() {
     setIsHookRetrying(true)
@@ -644,27 +639,51 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
       .then(setOffice)
     let source: EventSource | null = null
     let retryTimer: ReturnType<typeof setTimeout> | undefined
+    /** 지금 연결의 조용함 감시 (eventStream.ts). 새 연결마다 새로 */
+    let watch: StreamWatch = freshWatch(Date.now())
+    let isFirst = true
     const connect = () => {
       const current = new EventSource('/api/events')
       source = current
-      current.addEventListener('sessions', (event) => {
-        setSnapshot(JSON.parse((event as MessageEvent).data))
+      watch = freshWatch(Date.now())
+      /** 이 연결이 열리면 놓친 것을 다시 받아야 하나 — 다시 연 연결이거나, 브라우저가 스스로 다시 붙은 연결(두 번째 open) */
+      let needsCatchUp = !isFirst
+      isFirst = false
+      // 이벤트 이름마다 받을 때 감시 시각을 고친다 (지난 연결의 이벤트는 버린다)
+      const listen = (name: string, handle: (data: string) => void) =>
+        current.addEventListener(name, (event) => {
+          if (source !== current) return
+          watch = noteStreamEvent(watch, Date.now(), name === 'ping')
+          handle((event as MessageEvent<string>).data)
+        })
+      current.onopen = () => {
+        if (source !== current) return
+        // 열릴 때마다 감시를 새로 시작한다 (브라우저가 다시 붙은 서버가 ping 을 안 보내는 옛 서버일 수도 있다)
+        watch = freshWatch(Date.now())
+        // 다시 열린 뒤(서버가 구독자로 넣은 뒤) 끊긴 동안 놓친 대화를 다시 받는다
+        if (needsCatchUp) setStreamReopenCount((count) => count + 1)
+        needsCatchUp = true
+      }
+      listen('ping', () => {})
+      listen('sessions', (data) => {
+        setSnapshot(JSON.parse(data))
         setIsConnected(true)
       })
-      current.addEventListener('office', (event) => setOffice(JSON.parse((event as MessageEvent).data)))
-      current.addEventListener('transcript', (event) => {
-        const { sessionId } = JSON.parse((event as MessageEvent).data) as { sessionId: string }
+      listen('office', (data) => setOffice(JSON.parse(data)))
+      listen('transcript', (data) => {
+        const { sessionId } = JSON.parse(data) as { sessionId: string }
         setTranscriptVersions((prev) => ({ ...prev, [sessionId]: (prev[sessionId] ?? 0) + 1 }))
       })
-      current.addEventListener('btw', (event) => {
-        const { sessionId } = JSON.parse((event as MessageEvent).data) as { sessionId: string }
+      listen('btw', (data) => {
+        const { sessionId } = JSON.parse(data) as { sessionId: string }
         setBtwVersions((prev) => ({ ...prev, [sessionId]: (prev[sessionId] ?? 0) + 1 }))
       })
-      current.addEventListener('assistant-open', (event) => {
-        const { sessionId } = JSON.parse((event as MessageEvent).data) as { sessionId: string }
+      listen('assistant-open', (data) => {
+        const { sessionId } = JSON.parse(data) as { sessionId: string }
         assistantOpenRef.current(sessionId)
       })
       current.onerror = () => {
+        if (source !== current) return
         setIsConnected(false)
         // 연결 거절은 브라우저가 알아서 다시 붙지만, 200 이 아닌 응답(재시작 중 프록시 502 등)을 받으면 CLOSED 로 끝나 다시 붙지 않는다
         if (current.readyState !== EventSource.CLOSED) return
@@ -673,9 +692,34 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
         retryTimer = setTimeout(connect, 3000)
       }
     }
+    /**
+     * 지금 연결을 버리고 새로 연다 (끊긴 TCP 위의 연결은 OPEN 인 채 아무것도 안 온다). isConnected 는 건드리지 않는다 —
+     * 새 연결이 바로 붙으면 끊김 띠가 깜박이지 않고, 못 붙으면 그 연결의 onerror 가 끊김으로 바꾼다
+     */
+    const reopen = () => {
+      clearTimeout(retryTimer)
+      source?.close()
+      connect()
+    }
     connect()
+    const onComeBack = (event: Event) => {
+      if (!isComeBack(event.type, document.visibilityState, (event as PageTransitionEvent).persisted === true)) return
+      setComeBackCount((count) => count + 1)
+      reopen()
+    }
+    document.addEventListener('visibilitychange', onComeBack)
+    window.addEventListener('pageshow', onComeBack)
+    window.addEventListener('online', onComeBack)
+    // 서버 ping(15초)이 끊기면 죽은 연결로 보고 새로 연다. ping 을 안 보내는 옛 서버에서는 켜지지 않는다
+    const silenceTimer = setInterval(() => {
+      if (source?.readyState === EventSource.OPEN && isStreamSilent(watch, Date.now())) reopen()
+    }, STREAM_CHECK_MS)
     return () => {
       clearTimeout(retryTimer)
+      clearInterval(silenceTimer)
+      document.removeEventListener('visibilitychange', onComeBack)
+      window.removeEventListener('pageshow', onComeBack)
+      window.removeEventListener('online', onComeBack)
       source?.close()
     }
   }, [])
@@ -2848,8 +2892,8 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
                 question={selected.question ?? null}
                 suggestion={selected.suggestion ?? null}
                 handoverFrom={selected.handover?.fromName ?? null}
-                version={transcriptVersions[selected.id] ?? 0}
-                btwVersion={btwVersions[selected.id] ?? 0}
+                version={(transcriptVersions[selected.id] ?? 0) + streamReopenCount}
+                btwVersion={(btwVersions[selected.id] ?? 0) + streamReopenCount}
                 sessionNames={sessionNames}
                 sessionPositions={sessionPositions}
                 jump={jump?.sessionId === selected.id ? jump : null}

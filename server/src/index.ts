@@ -580,6 +580,9 @@ function openSse(res: Response): void {
   res.flushHeaders()
 }
 
+/** 전역 SSE(`/api/events`) ping. data 가 없으면 EventSource 가 이벤트를 내보내지 않아 `{}` 를 싣는다 */
+const EVENTS_PING = 'event: ping\ndata: {}\n\n'
+
 function writeSse(res: Response, event: string, json: string): void {
   res.write(`event: ${event}\ndata: ${json}\n\n`)
 }
@@ -5910,9 +5913,11 @@ async function reconcileRestoredTasks(): Promise<void> {
 void reconcileRestoredTasks()
 
 setInterval(() => void broadcast(), 5000)
-// 목록이 그대로면 보내는 것이 없어, 죽은 연결을 알아채고 프록시·OS 가 유휴 연결을 끊지 않게 주석 줄을 보낸다 (흔한 유휴 한도 60초보다 짧게, 알림 스트림과 같은 15초)
+// 목록이 그대로면 보내는 것이 없어, 죽은 연결을 알아채고 프록시·OS 가 유휴 연결을 끊지 않게 15초마다 보낸다 (흔한 유휴 한도 60초보다 짧게, 알림 스트림과 같은 간격).
+// 전역 SSE 는 이름 있는 이벤트 `ping` 이다 — 화면은 주석 줄을 못 봐서, 이걸 받은 뒤 45초 넘게 아무것도 안 오면 죽은 연결로 보고 새로 연다 (web/src/eventStream.ts).
+// 따라가는 화면 SSE 는 주석 줄 그대로 (알림 스트림의 `: ping` 은 noticeStream.ts 가 따로 보내고 안드로이드 앱이 주석으로 읽는다)
 setInterval(() => {
-  for (const res of subscribers) res.write(NOTICE_PING)
+  for (const res of subscribers) res.write(EVENTS_PING)
   liveShows.ping(NOTICE_PING)
 }, NOTICE_PING_MS)
 setInterval(() => void reconcileRestoredTasks(), 5000)

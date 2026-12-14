@@ -50,12 +50,16 @@ export function applyMessagesResponse(
   return { messages: [...base.slice(0, from), ...(messages as ChatMessage[])], version }
 }
 
-/** 대화를 받는다: 가진 버전이 있으면 바뀐 뒤쪽만, 이어 붙이기가 안 맞으면 한 번 전체를 다시 받는다 */
-export async function loadMessages(sessionId: string, held: HeldMessages | null): Promise<{ messages: ChatMessage[]; version: string | null }> {
+/** 대화를 받는다: 가진 버전이 있으면 바뀐 뒤쪽만, 이어 붙이기가 안 맞으면 한 번 전체를 다시 받는다. signal 은 시간 제한 (fetchTimeout.ts) */
+export async function loadMessages(
+  sessionId: string,
+  held: HeldMessages | null,
+  signal?: AbortSignal,
+): Promise<{ messages: ChatMessage[]; version: string | null }> {
   const usable = held?.sessionId === sessionId ? held : null
-  const response = await fetch(messagesUrl(sessionId, usable))
+  const response = await fetch(messagesUrl(sessionId, usable), { signal })
   const applied = applyMessagesResponse(await response.json(), response.headers.get('ETag'), usable)
   if (applied) return applied
-  const full = await fetch(messagesUrl(sessionId, null))
+  const full = await fetch(messagesUrl(sessionId, null), { signal })
   return { messages: await full.json(), version: versionOfEtag(full.headers.get('ETag')) }
 }

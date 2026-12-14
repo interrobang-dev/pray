@@ -5,6 +5,7 @@ import { artifactLabel, artifactOf, artifactTitles, deletedArtifacts, type Artif
 import { buildChatRows, hidingWorkKey, queuedTailStart, rowIndexOfJumpKey, rowKeyOf, type ChatRow, type Work } from './chatRows'
 import { reuseMessages, reuseRows } from './chatReuse'
 import { loadMessages, type HeldMessages } from './chatDelta'
+import { FETCH_TIMEOUT_MS, timeoutSignal } from './fetchTimeout'
 import { expandedStartIndex, resolveStartIndex, scrollTopRestoring, startIndexRevealing, windowStartAt, type RowView, type WindowStart } from './chatWindow'
 import { rowTimes, type RowStamp, type RowTime } from './chatTime'
 import { ChatSearch } from './ChatSearchBar'
@@ -1785,13 +1786,19 @@ export function Chat({
   const heldRef = useRef<HeldMessages | null>(null)
   useEffect(() => {
     let isCancelled = false
-    loadMessages(sessionId, heldRef.current).then(({ messages: data, version: loadedVersion }) => {
-      if (isCancelled) return
-      heldRef.current = loadedVersion ? { sessionId, version: loadedVersion, messages: data } : null
-      // 그대로인 메시지는 이전 객체를 쓴다 (줄마다 memo 가 걸려 새·바뀐 줄만 다시 그린다). 하나도 안 바뀌었으면 다시 그리지 않는다
-      setMessages((current) => reuseMessages(current, data))
-      setLoadedSessionId(sessionId)
-    })
+    // 끊긴 연결 위에서 오래 안 끝나지 않게 시간 제한. 그만둔 요청은 끊지 않는다 (이벤트가 잦을 때 늘 끊겨 못 받는 일이 없게, 결과만 버린다)
+    const timeout = timeoutSignal(FETCH_TIMEOUT_MS)
+    loadMessages(sessionId, heldRef.current, timeout.signal)
+      .then(({ messages: data, version: loadedVersion }) => {
+        if (isCancelled) return
+        heldRef.current = loadedVersion ? { sessionId, version: loadedVersion, messages: data } : null
+        // 그대로인 메시지는 이전 객체를 쓴다 (줄마다 memo 가 걸려 새·바뀐 줄만 다시 그린다). 하나도 안 바뀌었으면 다시 그리지 않는다
+        setMessages((current) => reuseMessages(current, data))
+        setLoadedSessionId(sessionId)
+      })
+      // 못 받으면 보던 대화 그대로 두고 다음 transcript 이벤트·다시 붙기 때 다시 받는다
+      .catch((error: unknown) => console.warn('대화를 받지 못했다', error))
+      .finally(timeout.clear)
     return () => {
       isCancelled = true
     }
