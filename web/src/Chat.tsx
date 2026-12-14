@@ -21,6 +21,7 @@ import { ChatSessionCwd, OpenChatPath } from './ChatPath'
 import { openChatPath, type FilesOpenRequest, type WorkFilesOpenRequest } from './openPath'
 import { runningToolNames, shortToolName } from './runningTools'
 import { isTeamWaitSummary, teamToolOf } from './teamTools'
+import { injectedMessageTitle, splitNotices, type TaskNotification } from './chatNotices'
 import { FilesButton } from './Files'
 import { CopyButton } from './CopyButton'
 import { RichCopyButton } from './CopyMenu'
@@ -140,45 +141,8 @@ function summarizeInput(name: string, input: unknown): string {
 
 /** 팀원 만들기(team_spawn_member·옛 jk_spawn_member) 결과의 첫 sessionId = 새 팀원 */
 const SPAWNED_SESSION_ID = /"sessionId":\s*"([^"]+)"/
-/**
- * 백그라운드 작업(명령·MCP 호출·에이전트·모니터)이 끝나면 오는 알림. 작업 중에 오면 system 메시지 글에 이 꼴로 들어 있다.
- * 120초를 넘긴 팀 대기 도구(team_wait·옛 jk_wait)도 백그라운드로 넘어가 결과가 이 알림으로 온다
- */
-const TASK_NOTIFICATION = /<task-notification>[\s\S]*?<\/task-notification>/g
-const XML_ENTITIES: Record<string, string> = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" }
 /** 알림 status → 한 줄 표시. 실제 jsonl 에 나온 값은 이 셋뿐이고 모니터 이벤트는 status 가 없다 */
 const NOTIFICATION_STATUS_LABELS: Record<string, string> = { completed: 'completed', failed: 'failed', killed: 'stopped' }
-
-interface TaskNotification {
-  /** 원문 그대로 (펼치면 보인다) */
-  raw: string
-  status: string | null
-  summary: string
-  result: string | null
-}
-
-/** 알림 안의 태그 값. Claude Code 가 값 안의 `<`·`>` 를 엔티티로 바꿔 넣으므로 되돌린다 (한 번에 바꿔 `&amp;lt;` 가 두 번 풀리지 않게) */
-function notificationField(raw: string, tag: string): string | null {
-  const value = raw.match(new RegExp(`<${tag}>\\n?([\\s\\S]*?)\\n?</${tag}>`))?.[1]
-  return value === undefined ? null : value.replace(/&(lt|gt|amp|quot|apos);/g, (_, entity: string) => XML_ENTITIES[entity])
-}
-
-/** system 글을 알림과 그 앞뒤 글로 나눈다. 알림이 없으면 null */
-function splitNotifications(text: string): (string | TaskNotification)[] | null {
-  const parts: (string | TaskNotification)[] = []
-  let end = 0
-  for (const match of text.matchAll(TASK_NOTIFICATION)) {
-    const before = text.slice(end, match.index).trim()
-    if (before) parts.push(before)
-    const raw = match[0]
-    parts.push({ raw, status: notificationField(raw, 'status'), summary: notificationField(raw, 'summary') ?? '', result: notificationField(raw, 'result') })
-    end = match.index + raw.length
-  }
-  if (end === 0) return null
-  const after = text.slice(end).trim()
-  if (after) parts.push(after)
-  return parts
-}
 
 function isWaitNotification(notification: TaskNotification): boolean {
   return notification.status === 'completed' && isTeamWaitSummary(notification.summary)
@@ -985,7 +949,7 @@ function buildSearchTargets(rows: ChatRow<Special>[], memberOf: MemberOf): Searc
       } else if (message.unknownCommand) {
         add(message.id, unknownCommandTitle(message.unknownCommand.command))
       } else {
-        const parts = message.role === 'system' ? splitNotifications(message.text) : null
+        const parts = message.role === 'system' ? splitNotices(message.text) : null
         if (!parts) {
           add(message.id, message.text)
           continue
@@ -993,6 +957,7 @@ function buildSearchTargets(rows: ChatRow<Special>[], memberOf: MemberOf): Searc
         parts.forEach((part, index) => {
           const key = `${message.id}:${index}`
           if (typeof part === 'string') return add(key, part)
+          if (part.kind === 'message') return add(key, injectedMessageTitle(part))
           const report = isWaitNotification(part) ? waitReport(part.result ?? '') : null
           if (report) add(`relay:${key}`, relayLineText(reportRelay(report, message.timestamp, memberOf)))
           else add(key, notificationTitle(part))
@@ -1196,8 +1161,8 @@ const ChatRowView = memo(function ChatRowView({
       />
     )
   }
-  // 백그라운드 작업 알림: 팀장 대화의 팀 대기 도구 팀원 보고는 보고 한 줄, 그 밖은 알림마다 한 줄. 알림 앞뒤 글은 system 글 그대로
-  const parts = message.role === 'system' ? splitNotifications(message.text) : null
+  // 백그라운드 작업 알림·주입 글(다른 세션·에이전트 글): 팀장 대화의 팀 대기 도구 팀원 보고는 보고 한 줄, 그 밖은 하나마다 한 줄. 앞뒤 글은 system 글 그대로
+  const parts = message.role === 'system' ? splitNotices(message.text) : null
   if (parts) {
     return (
       <>
@@ -1209,6 +1174,9 @@ const ChatRowView = memo(function ChatRowView({
                 <div className="text">{part}</div>
               </div>
             )
+          }
+          if (part.kind === 'message') {
+            return <NoticeLine key={key} title={injectedMessageTitle(part)} raw={part.raw} jumpKey={key} markClass={highlightClass(key)} />
           }
           const report = isWaitNotification(part) ? waitReport(part.result ?? '') : null
           if (!report || !memberOf) {
