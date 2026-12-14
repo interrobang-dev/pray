@@ -210,6 +210,7 @@ import {
 } from './folderPicker.js'
 import { openFolderRejection, openInExplorer, revealFileRejection, selectInExplorer } from './openFolder.js'
 import { areasOf, locateOpenPath, splitLineSuffix, type OtherArea } from './openPath.js'
+import { checkChatPaths, MAX_PATH_CHECKS } from './pathCheck.js'
 import { copyFileRejection, copyFileToClipboard } from './fileClipboard.js'
 import { attachInstructions, queuedPrompts, restoredPromptId, withoutQueued, type ChatMessage } from './messages.js'
 import { InstructionLogCache, MessageVersions, messageJsons, TranscriptMessageCache } from './messageCache.js'
@@ -1509,6 +1510,37 @@ app.post('/api/sessions/:id/open-path', async (req, res) => {
 const MAX_FIND_RESULTS = 100
 const MAX_FIND_QUERY = 200
 const workspaceIndexOf = makeFileIndexCache()
+
+/**
+ * 대화 속 경로 미리 확인 (`{ paths }` 최대 100개 → `{ results }` 같은 순서). 판정은 경로 열기와 같고 탐색기는 띄우지 않는다.
+ * 이름만 쓴 것은 빠른 찾기 색인에서 하나뿐일 때만. 규칙은 pathCheck.ts, Origin 검사는 전역 미들웨어
+ */
+app.post('/api/sessions/:id/path-check', async (req, res) => {
+  const paths: unknown = req.body?.paths
+  if (
+    !isSessionId(req.params.id) ||
+    !Array.isArray(paths) ||
+    paths.length > MAX_PATH_CHECKS ||
+    !paths.every((path): path is string => typeof path === 'string' && path.length <= 2100)
+  ) {
+    res.status(400).json({ message: 'Invalid session ID or paths' })
+    return
+  }
+  const [root, scratchpad] = await Promise.all([workspaceRootOf(req.params.id), findScratchpad(req.params.id)])
+  if (!root && !scratchpad) {
+    res.status(404).json({ message: 'Session not found' })
+    return
+  }
+  const results = await checkChatPaths(paths, {
+    root,
+    scratchpad,
+    isLocal: isThisPcRequest(req),
+    listOthers: () => otherSessionAreas(req.params.id),
+    fileIndex: root ? () => workspaceIndexOf(root) : null,
+  })
+  res.set('Cache-Control', 'no-store')
+  res.json({ results })
+})
 
 /**
  * 작업 폴더 파일 이름 빠른 찾기 (?q=) → { paths, total, isIndexPartial, fileCount, elapsedMs }.

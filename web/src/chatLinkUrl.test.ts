@@ -59,8 +59,13 @@ describe('localLinkPath', () => {
     expect(localLinkPath('docs/a')).toBe('docs/a')
   })
 
+  it('accepts a bare name as a candidate (the server check decides)', () => {
+    expect(localLinkPath('notes.md')).toBe('notes.md')
+    expect(localLinkPath('docs')).toBe('docs')
+  })
+
   it('leaves .html (Chrome), web links, anchors and shapes the server refuses', () => {
-    for (const raw of ['C:\\r\\report.html', 'https://e.com/a.md', 'mailto:a@b.com', '#heading', 'a.md#x', 'a?b', '/api/sessions', '~/x.md', '\\\\server\\share\\a.txt', 'C:x', 'docs', 'notes.md', '']) {
+    for (const raw of ['C:\\r\\report.html', 'https://e.com/a.md', 'mailto:a@b.com', '#heading', 'a.md#x', 'a?b', '/api/sessions', '~/x.md', '\\\\server\\share\\a.txt', 'C:x', '']) {
       expect(localLinkPath(raw), raw).toBe(null)
     }
   })

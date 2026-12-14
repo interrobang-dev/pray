@@ -2818,6 +2818,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
             ) : (
               <Chat
                 sessionId={selected.id}
+                cwd={selected.cwd}
                 isWritable={isSelectedLiveWeb}
                 footer={renderPanelFooter(selected)}
                 contextSize={selectedContext}

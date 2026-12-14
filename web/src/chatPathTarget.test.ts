@@ -39,8 +39,14 @@ describe('inlineCodeTarget', () => {
     }
   })
 
+  it('a bare file name is a path candidate (linked only after the server finds exactly one)', () => {
+    for (const text of ['Chat.tsx:422', 'package.json', '.gitignore']) {
+      expect(inlineCodeTarget(text), text).toEqual({ kind: 'path', path: text })
+    }
+  })
+
   it('code that is only partly a path, or a path the server refuses, is plain code', () => {
-    for (const text of ['npm run build', 'cd web/src', 'web/src/Chat.tsx 에', 'a.ts.', '/api/sessions', '~/x/y.md', 'isOpenable', 'v1.2.3', 'and/or', 'Node.js', 'Chat.tsx:422', 'package.json', '']) {
+    for (const text of ['npm run build', 'cd web/src', 'web/src/Chat.tsx 에', 'a.ts.', '/api/sessions', '~/x/y.md', 'isOpenable', 'v1.2.3', 'and/or', 'Node.js', '']) {
       expect(inlineCodeTarget(text), text).toBe(null)
     }
   })

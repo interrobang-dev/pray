@@ -17,7 +17,7 @@ import type { LiveShow } from './liveShow'
 import { questionEnterAction, type QuestionKeyFocus } from './questionKeys'
 import { BtwCard, type BtwCardHandle } from './BtwCard'
 import { ChatImageSession } from './ChatImage'
-import { OpenChatPath } from './ChatPath'
+import { ChatSessionCwd, OpenChatPath } from './ChatPath'
 import { openChatPath, type FilesOpenRequest, type WorkFilesOpenRequest } from './openPath'
 import { runningToolNames, shortToolName } from './runningTools'
 import { isTeamWaitSummary, teamToolOf } from './teamTools'
@@ -53,6 +53,8 @@ export interface Jump {
 
 interface Props {
   sessionId: string
+  /** 세션 작업 폴더. 대화 속 링크 메뉴(Copy file·Download·Show in folder)가 cwd 안 경로를 가린다 */
+  cwd: string
   /** 근무 중인 웹 세션만 true. 입력·승인·질문·제안·대기 취소는 이때만 (휴식·퇴근 세션 pty 에 키를 보내지 않게) */
   isWritable: boolean
   /** 입력할 수 없을 때 입력칸 자리에 둘 것 (휴식 안내·퇴근 버튼). 없으면 외부 세션 안내 */
@@ -1403,6 +1405,7 @@ function droppedFiles(dataTransfer: DataTransfer): File[] {
 
 export function Chat({
   sessionId,
+  cwd,
   isWritable,
   footer,
   contextSize,
@@ -2408,6 +2411,7 @@ export function Chat({
           {/* 대화 속 이 PC 파일 그림을 받을 세션: 지금 보이는 메시지의 세션 (세션을 바꾼 직후 messages 는 앞 세션 것이다) */}
           <ChatImageSession.Provider value={loadedSessionId}>
             <OpenChatPath.Provider value={openPathInChat}>
+              <ChatSessionCwd.Provider value={loadedSessionId === sessionId ? cwd : null}>
               <MessageRows
                 rows={settledRows}
                 times={settledTimes}
@@ -2469,6 +2473,7 @@ export function Chat({
                   onSignIn={openSignIn}
                 />
               )}
+              </ChatSessionCwd.Provider>
             </OpenChatPath.Provider>
           </ChatImageSession.Provider>
           {pendings.map((pending) => (

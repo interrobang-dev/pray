@@ -5962,6 +5962,11 @@ li.group.drop-after::after {
 .markdown a.local-link {
   cursor: pointer;
 }
+/* 대화 속 경로 링크인데 서버 미리 확인에서 없는 경로 (ChatLink.tsx): 링크 색만 두고 밑줄 없이 누를 수 없다 */
+.markdown a.local-link.is-plain {
+  cursor: text;
+  text-decoration: none;
+}
 .markdown a.local-link.is-disabled {
   opacity: 0.5;
   cursor: default;

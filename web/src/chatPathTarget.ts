@@ -23,8 +23,16 @@ export function isOpenablePath(text: string): boolean {
 
 export type InlineCodeTarget = { kind: 'url'; url: string } | { kind: 'path'; path: string }
 
+/** 구분자 없는 파일 이름만인지 (`App.tsx`·`.gitignore`·`Chat.tsx:422`). 서버 미리 확인이 cwd 에 하나뿐일 때만 링크로 만든다 (pathCheck.ts) */
+export function isBareFileName(text: string): boolean {
+  if (text === '' || text.length > 2048) return false
+  const name = text.replace(/:\d+(?::\d+)?$/, '')
+  return name !== '' && name !== '.' && name !== '..' && !/[\\/:<>"|?*~\x00-\x1f]/.test(name) && !/^\s|\s$/.test(name)
+}
+
 /**
- * 인라인 코드(`…`, 코드 블록 아님) 전체가 http(s) URL 이면 url, 숫자·경로 강조(findHighlights)의 경로 규칙으로 전체가 한 경로이고 열 수 있는 꼴이면 path, 아니면 null.
+ * 인라인 코드(`…`, 코드 블록 아님) 전체가 http(s) URL 이면 url, 숫자·경로 강조(findHighlights)의 경로 규칙으로 전체가 한 경로이고
+ * 열 수 있는 꼴이거나 이름만(`App.tsx`)이면 path(이름만·없는 경로는 서버 미리 확인 뒤에만 링크), 아니면 null.
  * 앞뒤 공백은 보지 않는다 (코드 칩 글 그대로 — 공백이 붙으면 경로가 아니다)
  */
 export function inlineCodeTarget(text: string): InlineCodeTarget | null {
@@ -38,5 +46,5 @@ export function inlineCodeTarget(text: string): InlineCodeTarget | null {
   }
   const ranges = findHighlights(text, { isNumbers: false })
   if (ranges.length !== 1 || ranges[0].start !== 0 || ranges[0].end !== text.length) return null
-  return isOpenablePath(text) ? { kind: 'path', path: text } : null
+  return isOpenablePath(text) || isBareFileName(text) ? { kind: 'path', path: text } : null
 }
