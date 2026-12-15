@@ -72,11 +72,34 @@ export async function findScratchpad(sessionId: string, baseDir = claudeTempDir)
   return null
 }
 
-/** 하위 폴더를 포함한 파일 목록. 얕은 폴더부터 모아 상한에서 멈춘다. 링크·junction 은 따라가지 않는다 (밖의 파일이 보이지 않게) */
-export async function listScratchpad(dir: string, limit = MAX_FILES): Promise<{ files: ScratchpadFile[]; isTruncated: boolean }> {
+/** 목록에 함께 주는 폴더 수 상한 (얕은 것부터) */
+export const MAX_FOLDERS = 1000
+
+export interface ScratchpadFolder {
+  /** scratchpad 기준 상대 경로. 구분자는 `/` */
+  path: string
+  /** 폴더 자신의 수정 시각 (바로 아래 항목이 생기거나 지워진 때) */
+  modifiedAt: string
+}
+
+export interface ScratchpadListing {
+  files: ScratchpadFile[]
+  /** 훑은 폴더 안에서 본 하위 폴더 (얕은 것부터 MAX_FOLDERS 개). 파일 상한에서 멈춰 파일이 하나도 안 든 폴더도 들어가게 */
+  folders: ScratchpadFolder[]
+  isTruncated: boolean
+}
+
+/**
+ * 하위 폴더를 포함한 파일 목록. 얕은 폴더부터 모아 파일 상한(limit)에서 멈춘다. 링크·junction 은 따라가지 않는다 (밖의 파일이 보이지 않게).
+ * 상한에 닿은 폴더도 남은 항목에서 하위 폴더는 마저 모은다 — 그래서 훑은 폴더의 바로 아래 폴더는 (folderLimit 안에서) 모두 folders 에 있다.
+ * folder(dir 기준 `a/b` 꼴, 검사는 listScratchpadFolder)를 주면 그 폴더 아래만 훑고 path 는 그래도 dir 기준이다 (folder 자신은 folders 에 없다)
+ */
+export async function listScratchpad(dir: string, limit = MAX_FILES, folder = '', folderLimit = MAX_FOLDERS): Promise<ScratchpadListing> {
   const files: ScratchpadFile[] = []
-  const queue = ['']
-  while (queue.length > 0) {
+  const folders: ScratchpadFolder[] = []
+  const queue = [folder]
+  let isTruncated = false
+  while (queue.length > 0 && !isTruncated) {
     const folder = queue.shift() as string
     let entries
     try {
@@ -89,10 +112,19 @@ export async function listScratchpad(dir: string, limit = MAX_FILES): Promise<{ 
       if (entry.isSymbolicLink()) continue
       if (entry.isDirectory()) {
         queue.push(path)
+        if (folders.length >= folderLimit) continue
+        try {
+          folders.push({ path, modifiedAt: (await stat(join(dir, path))).mtime.toISOString() })
+        } catch {
+          // 읽는 사이 지워진 폴더
+        }
         continue
       }
       if (!entry.isFile()) continue
-      if (files.length >= limit) return { files, isTruncated: true }
+      if (files.length >= limit) {
+        isTruncated = true
+        continue
+      }
       try {
         const info = await stat(join(dir, path))
         files.push({ path, size: info.size, modifiedAt: info.mtime.toISOString() })
@@ -101,7 +133,32 @@ export async function listScratchpad(dir: string, limit = MAX_FILES): Promise<{ 
       }
     }
   }
-  return { files, isTruncated: false }
+  return { files, folders, isTruncated }
+}
+
+/**
+ * 작업 파일 창의 폴더 요청(`?folder=`)을 목록 path 와 같은 `a/b` 꼴로. `\` 도 구분자로 받는다.
+ * 빈 글·빈 칸(`a//b`, 끝 슬래시)·`.`·`..`·콜론·NUL·절대 경로면 null
+ */
+export function scratchpadFolderPath(raw: string): string | null {
+  if (!isSafeRelativePath(raw)) return null
+  const parts = raw.split(/[\\/]/)
+  if (parts.some((part) => part === '' || part === '.' || part === '..')) return null
+  return parts.join('/')
+}
+
+/**
+ * scratchpad 안 한 폴더(scratchpadFolderPath 를 지난 꼴) 아래의 목록 — 전체 목록과 같은 규칙(얕은 것부터 상한, 링크 안 따라감), path 는 scratchpad 기준.
+ * 폴더가 없거나·폴더가 아니거나·가는 길에 링크·junction 이 있으면(안쪽을 가리켜도 — 전체 목록이 따라가지 않는 길이라) null
+ */
+export async function listScratchpadFolder(
+  scratchpad: string,
+  folder: string,
+  limit = MAX_FILES,
+): Promise<ScratchpadListing | null> {
+  const real = await resolveScratchpadDir(scratchpad, folder)
+  if (!real || relative(resolve(scratchpad, folder), real) !== '') return null
+  return listScratchpad(scratchpad, limit, folder)
 }
 
 /**

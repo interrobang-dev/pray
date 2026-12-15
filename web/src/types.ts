@@ -281,8 +281,17 @@ export interface BtwItem {
   answeredAt: string | null
 }
 
+/** scratchpad 목록이 함께 주는 폴더 하나 (server scratchpad.ts 와 손으로 맞춘다) */
+export interface ScratchpadFolder {
+  /** scratchpad 기준 상대 경로. 구분자는 `/` */
+  path: string
+  modifiedAt: string
+}
+
 export interface ScratchpadListing {
   files: ScratchpadFile[]
+  /** 훑은 폴더에서 본 하위 폴더 (얕은 것부터 1000개). 옛 서버는 없다 */
+  folders?: ScratchpadFolder[]
   /** 서버 상한(1000개)에서 잘렸는지. 얕은 폴더부터 모은다 */
   isTruncated: boolean
 }

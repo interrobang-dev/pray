@@ -180,10 +180,12 @@ import {
   isRawAssetType,
   isSessionId,
   listScratchpad,
+  listScratchpadFolder,
   resolveScratchpadDir,
   resolveScratchpadFile,
   resolveSessionTempFile,
   saveAttachment,
+  scratchpadFolderPath,
 } from './scratchpad.js'
 import { hasWakingTask, parseShells, readTail, runningBackgroundTasks, runningShells } from './shells.js'
 import { downloadHeaders, findFiles, isValidRequestPath, listFolder, makeFileIndexCache, rawRequestPath, readWorkspaceFile, resolveWorkspacePath } from './workspaceFiles.js'
@@ -1091,14 +1093,28 @@ app.get('/api/sessions/:id/messages', async (req, res) => {
   res.type('json').send(`{"version":"${version}","fromIndex":${fromIndex},"total":${jsons.length},"messages":[${jsons.slice(fromIndex).join(',')}]}`)
 })
 
-/** 세션 작업 폴더(scratchpad)의 파일 목록. 하위 폴더 포함, 상한 MAX_FILES. 폴더가 없으면 빈 목록 */
+/**
+ * 세션 작업 폴더(scratchpad)의 파일 목록. 하위 폴더 포함, 상한 MAX_FILES. 폴더가 없으면 빈 목록.
+ * ?folder=<scratchpad 기준 상대 폴더> 면 그 폴더 아래만 (전체 목록이 잘려 깊은 폴더가 빠질 때 화면이 따로 받는다). 그 폴더가 없으면 404
+ */
 app.get('/api/sessions/:id/files', async (req, res) => {
-  if (!isSessionId(req.params.id)) {
-    res.status(400).json({ message: 'Invalid session ID' })
+  const { folder } = req.query
+  const folderPath = typeof folder === 'string' ? scratchpadFolderPath(folder) : null
+  if (!isSessionId(req.params.id) || (folder !== undefined && folderPath === null)) {
+    res.status(400).json({ message: 'Invalid session ID or folder' })
     return
   }
   const scratchpad = await findScratchpad(req.params.id)
-  res.json(scratchpad ? await listScratchpad(scratchpad) : { files: [], isTruncated: false })
+  if (folderPath === null) {
+    res.json(scratchpad ? await listScratchpad(scratchpad) : { files: [], folders: [], isTruncated: false })
+    return
+  }
+  const listing = scratchpad ? await listScratchpadFolder(scratchpad, folderPath) : null
+  if (!listing) {
+    res.status(404).json({ message: 'Folder not found' })
+    return
+  }
+  res.json(listing)
 })
 
 /**

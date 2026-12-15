@@ -6,7 +6,20 @@ import { Modal, Segmented } from './Modal'
 import type { OtherWorkFiles, WorkFilesOpenRequest } from './openPath'
 import { PositionChip } from './PositionChip'
 import { formatDateTime, type ScratchpadFile, type ScratchpadListing, type WorkspaceFile, type WorkspaceFolder } from './types'
-import { treeContents, workFileDownloadUrl, workFileTextUrl, workFileUrl, type WorkFileKind, type WorkFilesView, type WorkFolder } from './workFilesSource'
+import {
+  fileInfoFromHead,
+  needsFolderListing,
+  scratchpadContents,
+  scratchpadFolderUrl,
+  treeContents,
+  truncatedNote,
+  workFileDownloadUrl,
+  workFileTextUrl,
+  workFileUrl,
+  type WorkFileKind,
+  type WorkFilesView,
+  type WorkFolder,
+} from './workFilesSource'
 import { IMAGE_ZOOM_STEPS } from './zoomPan'
 import { ZoomStage } from './ZoomStage'
 
@@ -126,31 +139,6 @@ async function fetchListing(sessionId: string): Promise<ScratchpadListing> {
   } catch {
     return EMPTY_LISTING
   }
-}
-
-/** 평평한 파일 목록에서 한 폴더의 바로 아래 폴더·파일 (폴더의 modifiedAt = 안에 든 파일 중 가장 최근) */
-function folderContents(files: ScratchpadFile[], folder: string): { folders: WorkFolder[]; files: ScratchpadFile[] } {
-  const prefix = folder ? `${folder}/` : ''
-  const folders = new Map<string, { name: string; path: string; fileCount: number; modifiedAt: string }>()
-  const direct: ScratchpadFile[] = []
-  for (const file of files) {
-    if (!file.path.startsWith(prefix)) continue
-    const rest = file.path.slice(prefix.length)
-    const slash = rest.indexOf('/')
-    if (slash < 0) {
-      direct.push(file)
-      continue
-    }
-    const name = rest.slice(0, slash)
-    const existing = folders.get(name)
-    if (existing) {
-      existing.fileCount++
-      if (file.modifiedAt > existing.modifiedAt) existing.modifiedAt = file.modifiedAt
-    } else {
-      folders.set(name, { name, path: `${prefix}${name}`, fileCount: 1, modifiedAt: file.modifiedAt })
-    }
-  }
-  return { folders: [...folders.values()], files: direct }
 }
 
 type SortOrder = 'recent' | 'name'
@@ -311,6 +299,56 @@ function useOtherListing(other: OtherWorkFiles | null, folder: string, reloadId:
   return state?.key === key ? state : null
 }
 
+/**
+ * scratchpad 전체 목록이 잘렸을 때 지금 폴더 아래 목록 (`/files?folder=`, needsFolderListing). 필요 없으면 null.
+ * 받는 동안·못 받으면 listing 이 null 이고 화면은 전체 목록으로 보인다
+ */
+function useScratchpadFolder(sessionId: string, folder: string, isNeeded: boolean, reloadId: number) {
+  const [state, setState] = useState<{ key: string; listing: ScratchpadListing | null; error: string | null } | null>(null)
+  const key = isNeeded ? `${sessionId}:${folder}:${reloadId}` : ''
+  useEffect(() => {
+    if (!isNeeded) return
+    let isCancelled = false
+    fetch(scratchpadFolderUrl(sessionId, folder), { cache: 'no-store' })
+      .then(async (response) => {
+        const body = (await response.json().catch(() => null)) as (ScratchpadListing & { message?: string }) | null
+        if (!response.ok || !body) throw new Error(body?.message ?? `HTTP ${response.status}`)
+        return body
+      })
+      .then(
+        (listing) => !isCancelled && setState({ key, listing, error: null }),
+        (reason: Error) => !isCancelled && setState({ key, listing: null, error: reason.message }),
+      )
+    return () => {
+      isCancelled = true
+    }
+  }, [key]) // eslint-disable-line react-hooks/exhaustive-deps -- key 가 sessionId·folder·reloadId 를 다 담는다
+  return state?.key === key ? state : null
+}
+
+/**
+ * 목록에 없는 scratchpad 파일 하나의 크기·시각: `/files/raw` 를 HEAD 로 불러 머리에서 읽는다 (fileInfoFromHead). 필요 없거나 못 받으면 null.
+ * 한 폴더에 바로 든 파일이 상한(1000개)을 넘으면 폴더 목록에도 없을 수 있어서다
+ */
+function useScratchpadFileInfo(sessionId: string, path: string | null, isNeeded: boolean) {
+  const [state, setState] = useState<{ key: string; file: ScratchpadFile | null } | null>(null)
+  const key = isNeeded && path !== null ? `${sessionId}:${path}` : ''
+  useEffect(() => {
+    if (!key || path === null) return
+    let isCancelled = false
+    fetch(workFileUrl({ sessionId, source: 'scratchpad' }, path, 'other') as string, { method: 'HEAD', cache: 'no-store' })
+      .then(
+        (response) => (response.ok ? fileInfoFromHead(path, response.headers.get('Content-Length'), response.headers.get('Last-Modified')) : null),
+        () => null,
+      )
+      .then((file) => !isCancelled && setState({ key, file }))
+    return () => {
+      isCancelled = true
+    }
+  }, [key]) // eslint-disable-line react-hooks/exhaustive-deps -- key 가 sessionId·path 를 담는다
+  return state?.key === key ? state.file : null
+}
+
 /** 폴더 탐색기 느낌의 모달: 왼쪽 목록(경로 표시줄·폴더·파일), 오른쪽 미리보기. 폰은 화면 전체를 쓰고 목록 → 미리보기 → ← 로 오간다 */
 function FilesModal({ sessionId, listing, initialFolder, initialSelectedPath, isRefreshing, onRefresh, onClose, other, owner, onShowOwn }: FilesModalProps) {
   const [folder, setFolder] = useState(initialFolder)
@@ -321,8 +359,12 @@ function FilesModal({ sessionId, listing, initialFolder, initialSelectedPath, is
   const view: WorkFilesView = other ?? { sessionId, source: 'scratchpad' }
   const isCwd = view.source === 'cwd'
   const shownListing = other ? (otherListing?.listing ?? EMPTY_LISTING) : listing
-  /** cwd 는 지금 폴더 목록에 없는 파일도 고른 채 둔다 (다른 폴더로 가도 미리보기가 남게) */
-  const [cwdSelected, setCwdSelected] = useState<ScratchpadFile | null>(null)
+  /** scratchpad 전체 목록이 잘렸으면 지금 폴더는 따로 받은 목록으로 본다 (↻ 때 다시 받는다) */
+  const [folderReloadId, setFolderReloadId] = useState(0)
+  const isFolderNeeded = !isCwd && needsFolderListing(shownListing, folder)
+  const folderListing = useScratchpadFolder(view.sessionId, folder, isFolderNeeded, folderReloadId)
+  /** 지금 폴더 목록에 없는 파일도 고른 채 둔다 (다른 폴더로 가도 미리보기가 남게. scratchpad 도 잘린 전체 목록에 없을 수 있다) */
+  const [keptSelected, setKeptSelected] = useState<ScratchpadFile | null>(null)
   const isLocal = useContext(IsLocalPage)
 
   /** 경로 표시줄의 지금 폴더를 이 PC 의 탐색기로 연다 (서버가 연다. 이 PC 에서 연 화면에만 버튼이 있다) */
@@ -346,7 +388,7 @@ function FilesModal({ sessionId, listing, initialFolder, initialSelectedPath, is
       ? otherListing?.tree
         ? treeContents(otherListing.tree, folder)
         : { folders: [] as WorkFolder[], files: [] as ScratchpadFile[] }
-      : folderContents(shownListing.files, folder)
+      : scratchpadContents(folderListing?.listing ?? shownListing, folder)
     if (sortOrder === 'name') {
       folders.sort((a, b) => compareName(a.name, b.name))
       files.sort((a, b) => compareName(nameOf(a.path), nameOf(b.path)))
@@ -355,19 +397,26 @@ function FilesModal({ sessionId, listing, initialFolder, initialSelectedPath, is
       files.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt))
     }
     return { folders, files }
-  }, [isCwd, otherListing, shownListing, folder, sortOrder])
+  }, [isCwd, otherListing, shownListing, folderListing, folder, sortOrder])
 
   const fromFolder = contents.files.find((file) => file.path === selectedPath) ?? null
-  const selected = isCwd ? (fromFolder ?? (cwdSelected?.path === selectedPath ? cwdSelected : null)) : (shownListing.files.find((file) => file.path === selectedPath) ?? null)
-  // 고른 cwd 파일의 크기·시각은 그 폴더 목록에서 온다 (대화 속 경로로 열면 목록이 온 뒤)
+  const fromListing = isCwd ? null : (shownListing.files.find((file) => file.path === selectedPath) ?? null)
+  const found = fromFolder ?? fromListing
+  const kept = keptSelected?.path === selectedPath ? keptSelected : null
+  const isLoading = (other !== null && otherListing === null) || (isFolderNeeded && folderListing === null)
+  /** 목록을 다 받았는데도 고른 scratchpad 파일이 없으면(한 폴더에 1000개 넘음) 그 파일 하나의 크기·시각을 따로 받는다 */
+  const fileInfo = useScratchpadFileInfo(view.sessionId, selectedPath, !isCwd && selectedPath !== null && !found && !kept && !isLoading && !isRefreshing)
+  const selected = found ?? kept ?? (fileInfo?.path === selectedPath ? fileInfo : null)
+  // 고른 파일의 크기·시각은 목록에서 온다 (대화 속 경로로 열면 목록이 온 뒤)
   useEffect(() => {
-    if (isCwd && fromFolder && fromFolder !== cwdSelected) setCwdSelected(fromFolder)
-  }, [isCwd, fromFolder, cwdSelected])
+    if (selected && selected !== keptSelected) setKeptSelected(selected)
+  }, [selected, keptSelected])
+  const note = isCwd ? null : truncatedNote(shownListing, folderListing?.listing ?? null)
 
-  const isLoading = other !== null && otherListing === null
   const crumbs = folder ? folder.split('/') : []
 
   function refresh() {
+    setFolderReloadId((id) => id + 1)
     if (other) setReloadId((id) => id + 1)
     else onRefresh()
   }
@@ -447,7 +496,7 @@ function FilesModal({ sessionId, listing, initialFolder, initialSelectedPath, is
               className={`files-item${file.path === selectedPath ? ' selected' : ''}`}
               onClick={() => {
                 setSelectedPath(file.path)
-                if (isCwd) setCwdSelected(file)
+                setKeptSelected(file)
               }}
             >
               <span className="files-item-icon" aria-hidden="true">
@@ -466,7 +515,8 @@ function FilesModal({ sessionId, listing, initialFolder, initialSelectedPath, is
           ) : (
             contents.folders.length === 0 && contents.files.length === 0 && <p className="hint">No files</p>
           )}
-          {!isCwd && shownListing.isTruncated && <p className="files-note">Too many files: showing the first {shownListing.files.length} (shallow folders first)</p>}
+          {note && <p className="files-note">{note}</p>}
+          {folderListing?.error && <p className="files-note">Couldn't read this folder ({folderListing.error})</p>}
           {isCwd && otherListing?.tree?.isTruncated && <p className="files-note">Too many files: showing the first {otherListing.tree.entries.length}</p>}
         </div>
         <div className="files-preview">

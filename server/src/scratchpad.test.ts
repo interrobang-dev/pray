@@ -12,11 +12,13 @@ import {
   isSafeRelativePath,
   isSessionId,
   listScratchpad,
+  listScratchpadFolder,
   resolveScratchpadDir,
   resolveScratchpadFile,
   resolveSessionTempFile,
   safeAttachmentName,
   saveAttachment,
+  scratchpadFolderPath,
   scratchpadKey,
 } from './scratchpad.js'
 
@@ -85,6 +87,19 @@ describe('scratchpad path checks', () => {
   })
 })
 
+describe('scratchpad folder requests', () => {
+  it('normalizes folder paths to the listing form', () => {
+    expect(scratchpadFolderPath('shots')).toBe('shots')
+    expect(scratchpadFolderPath('shots/deep')).toBe('shots/deep')
+    expect(scratchpadFolderPath('shots\\deep')).toBe('shots/deep')
+  })
+
+  it('rejects empty, dot, absolute, colon and NUL folder paths', () => {
+    const rejected = ['', '.', '..', 'shots/..', '../x', 'a//b', 'shots/', '/shots', '\\shots', 'C:\\x', 'C:x', 'a:s', 'a\0b']
+    for (const path of rejected) expect(scratchpadFolderPath(path), path).toBeNull()
+  })
+})
+
 describe('scratchpad on disk', () => {
   // <base>/proj/<SESSION>/scratchpad, 옆 세션 <base>/proj/<OTHER>/scratchpad, base 밖 <outside>
   let base: string
@@ -144,7 +159,56 @@ describe('scratchpad on disk', () => {
     expect(isTruncated).toBe(false)
     expect(files[0]).toMatchObject({ size: 8 })
     expect(Date.parse(files[0].modifiedAt)).not.toBeNaN()
-    expect(await listScratchpad(real, 2)).toEqual({ files: files.slice(0, 2), isTruncated: true })
+    expect(await listScratchpad(real, 2)).toEqual({ files: files.slice(0, 2), folders: expect.any(Array), isTruncated: true })
+  })
+
+  it('lists folders shallow-first with their times, skips junctions', async () => {
+    const real = (await findScratchpad(SESSION, base))!
+    const { folders } = await listScratchpad(real)
+    expect(folders.map((f) => f.path)).toEqual(['shots', 'shots/deep'])
+    expect(Date.parse(folders[0].modifiedAt)).not.toBeNaN()
+    expect((await listScratchpad(real, 1000, '', 1)).folders.map((f) => f.path)).toEqual(['shots'])
+    expect((await listScratchpadFolder(real, 'shots'))?.folders.map((f) => f.path)).toEqual(['shots/deep'])
+  })
+
+  it('still names folders with no listed files when the file limit cuts the listing', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'jk-scratch-folders-'))
+    try {
+      mkdirSync(join(dir, 'empty'))
+      mkdirSync(join(dir, 'z', 'deeper'), { recursive: true })
+      writeFileSync(join(dir, 'f1.txt'), '1')
+      writeFileSync(join(dir, 'f2.txt'), '2')
+      writeFileSync(join(dir, 'z', 'deeper', 'x.txt'), 'x')
+      // 상한이 f2 에서 걸려도 같은 폴더의 뒤쪽 z 는 모으고, 훑지 못한 z 아래 deeper 는 없다
+      const listing = await listScratchpad(dir, 1)
+      expect(listing.files.map((f) => f.path)).toEqual(['f1.txt'])
+      expect(listing.folders.map((f) => f.path)).toEqual(['empty', 'z'])
+      expect(listing.isTruncated).toBe(true)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('lists one folder shallow-first with scratchpad-relative paths, stops at the limit', async () => {
+    const real = (await findScratchpad(SESSION, base))!
+    expect((await listScratchpadFolder(real, 'shots'))?.files.map((f) => f.path)).toEqual(['shots/a.png', 'shots/deep/b.txt'])
+    expect((await listScratchpadFolder(real, 'shots/deep'))?.files.map((f) => f.path)).toEqual(['shots/deep/b.txt'])
+    expect(await listScratchpadFolder(real, 'shots', 1)).toMatchObject({ files: [{ path: 'shots/a.png' }], isTruncated: true })
+  })
+
+  it('refuses folders that are missing, files, outside or reached through a junction', async () => {
+    const real = (await findScratchpad(SESSION, base))!
+    for (const folder of ['missing', 'note.md', '..', '../../' + OTHER + '/scratchpad']) expect(await listScratchpadFolder(real, folder), folder).toBeNull()
+    if (!hasJunction) return
+    expect(await listScratchpadFolder(real, 'escape')).toBeNull()
+    // 안쪽을 가리키는 junction 도 전체 목록이 따라가지 않는 길이라 막는다
+    symlinkSync(join(real, 'shots'), join(real, 'inner'), 'junction')
+    try {
+      expect(await listScratchpadFolder(real, 'inner')).toBeNull()
+      expect(await listScratchpadFolder(real, 'inner/deep')).toBeNull()
+    } finally {
+      rmSync(join(real, 'inner'), { recursive: true, force: true })
+    }
   })
 
   it('resolves files inside and rejects escapes', async () => {
