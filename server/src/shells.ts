@@ -65,6 +65,17 @@ export interface BackgroundTask {
   id: string
   kind: 'shell' | 'mcp' | 'agent'
   isRunning: boolean
+  /** shell 만: waiting 판정에 쓰는 시작 정보 (hasWakingTask) */
+  shell?: ShellStart
+}
+
+/** 백그라운드 shell 의 시작 정보 (waiting 판정용) */
+export interface ShellStart {
+  command: string
+  /** tool_use 줄 시각 (ISO). 없으면 '' */
+  startedAt: string
+  /** 일반 실행이 시간 초과로 뒤로 밀렸다 ("…was moved to the background (ID: …)"). false 면 처음부터 run_in_background */
+  isMoved: boolean
 }
 
 /** MCP 호출이 백그라운드로 넘어갔을 때 Claude Code 가 그 도구 결과 글로 넣는 꼴 (실측 2.1.305: 120초 넘게 걸린 jk_wait) */
@@ -106,10 +117,10 @@ export function copyBackgroundState(state: BackgroundState): BackgroundState {
   }
 }
 
-function begin(state: BackgroundState, id: string, kind: BackgroundTask['kind']): void {
+function begin(state: BackgroundState, id: string, kind: BackgroundTask['kind'], shell?: ShellStart): void {
   // 같은 ID 로 다시 시작하면(에이전트 다시 깨우기) 시작 순서를 새로 한다
   state.tasks.delete(id)
-  state.tasks.set(id, { id, kind, isRunning: true })
+  state.tasks.set(id, { id, kind, isRunning: true, ...(shell ? { shell } : {}) })
 }
 
 function end(state: BackgroundState, id: string): void {
@@ -155,7 +166,7 @@ export function applyBackgroundRecord(state: BackgroundState, record: Record<str
       // 한 줄에 결과가 여럿이어도 이 결과의 것인지 글로 한 번 더 맞춘다
       if (typeof id !== 'string' || !id || !text.includes(id)) continue
       const outputPath = text.match(new RegExp(`Output is being written to: (.+?[\\\\/]${escapeRegExp(id)}\\.output)`))?.[1] ?? null
-      begin(state, id, 'shell')
+      begin(state, id, 'shell', { command: call.command, startedAt: call.startedAt, isMoved: text.includes('was moved to the background') })
       state.shells.set(id, { ...call, id, outputPath, isRunning: true })
     }
     if (state.mcpCalls.delete(block.tool_use_id)) {
@@ -225,12 +236,79 @@ export function runningBackgroundTasks(jsonl: string): BackgroundTask[] {
   return runningBackgroundTasksOf(scanBackground(jsonl))
 }
 
+/** 이보다 오래 돈 shell 은 깨우는 작업으로 세지 않는다 (패턴에 안 걸리는 오래 사는 프로세스 — 예: 에디터 — 로 내내 waiting 이 되지 않게) */
+export const WAKING_SHELL_MAX_MS = 30 * 60 * 1000
+
+/** 패키지 관리자 (npm run <스크립트>·pnpm <스크립트> 꼴) */
+const PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn', 'bun'])
+/** 패키지 관리자 옵션 중 값을 하나 받는 것 (그 값은 스크립트 이름이 아니다) */
+const PACKAGE_VALUE_FLAGS = new Set(['--workspace', '-w', '--filter', '-F', '--prefix', '-C', '--cwd', '--dir'])
+/** 서버·감시로 보는 스크립트 이름: dev·start·serve·preview·watch 와 그 변형(dev:web·start:prod·build:watch) */
+const SERVER_SCRIPT = /^(dev|start|serve|preview|watch)([:-].*)?$|[:-](dev|serve|watch)$/
+/** 서버·감시 프로그램 (명령 자리) */
+const SERVER_COMMANDS = new Set(['nodemon', 'http-server', 'live-server', 'webpack-dev-server', 'serve', 'watch'])
+/** 명령 바로 뒤에 오면 서버·감시인 하위 명령 (next dev·ng serve·dotnet watch·vite preview) */
+const SERVER_SUBCOMMANDS = new Set(['dev', 'serve', 'watch', 'preview'])
+
+/** 명령 자리 낱말의 이름 (경로·.cmd·.exe·.js 를 뗀다) */
+function commandName(token: string): string {
+  return (token.split(/[\\/]/).at(-1) ?? '').replace(/\.(cmd|exe|js|ps1)$/i, '').toLowerCase()
+}
+
+/** 한 토막(&&·||·;·|·& 사이)이 서버·감시 명령인지 */
+function isServerSegment(segment: string): boolean {
+  if (/\bhttp\.server\b/.test(segment)) return true
+  let tokens = segment.trim().split(/\s+/).filter(Boolean).map((token) => token.replace(/^['"]|['"]$/g, ''))
+  if (tokens.some((token) => /^--watch(All)?(=true)?$/.test(token))) return true
+  // 앞의 환경변수 지정(JAVA_HOME=…)은 명령이 아니다
+  while (tokens.length > 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[0])) tokens = tokens.slice(1)
+  if (tokens.length === 0) return false
+  let name = commandName(tokens[0])
+  if (PACKAGE_MANAGERS.has(name)) {
+    const positionals: number[] = []
+    for (let i = 1; i < tokens.length; i++) {
+      if (tokens[i] === '--') break
+      if (PACKAGE_VALUE_FLAGS.has(tokens[i])) i++
+      else if (!tokens[i].startsWith('-')) positionals.push(i)
+    }
+    const first = positionals[0] === undefined ? '' : tokens[positionals[0]]
+    if (first === 'exec' || first === 'dlx' || first === 'x') {
+      tokens = tokens.slice(positionals[0] + 1).filter((token) => !token.startsWith('-'))
+    } else {
+      const script = first === 'run' || first === 'run-script' ? tokens[positionals[1]] : first
+      return script !== undefined && SERVER_SCRIPT.test(script)
+    }
+  } else if (name === 'npx' || name === 'bunx') {
+    tokens = tokens.slice(1).filter((token) => !token.startsWith('-'))
+  }
+  if (tokens.length === 0) return false
+  name = commandName(tokens[0])
+  if (name === 'vite') return !tokens.includes('build')
+  if (SERVER_COMMANDS.has(name)) return true
+  return tokens[1] !== undefined && SERVER_SUBCOMMANDS.has(tokens[1])
+}
+
+/** 명령이 서버·감시처럼 끝나지 않는 것으로 보이는지. `cd … &&`·`;`·파이프로 이은 토막 중 하나라도 그렇게 보이면 그렇다 */
+export function isServerLikeCommand(command: string): boolean {
+  return command.split(/&&|\|\||[;&|\n]/).some(isServerSegment)
+}
+
+/** 이 shell 이 끝나면 claude 를 깨울 작업으로 세는지 (hasWakingTask) */
+function isWakingShell(shell: ShellStart, now: number): boolean {
+  const startedAt = Date.parse(shell.startedAt)
+  // 시작 시각을 모르면 얼마나 돌았는지 몰라 세지 않는다
+  if (Number.isNaN(startedAt) || now - startedAt > WAKING_SHELL_MAX_MS) return false
+  return shell.isMoved || !isServerLikeCommand(shell.command)
+}
+
 /**
- * 표시 상태 waiting 인지: 끝나면 결과를 들고 claude 를 깨우는 작업(MCP 호출·에이전트)이 도는지.
- * shell 은 뺀다 — dev 서버처럼 끝나지 않는 shell 이 많아 세션이 내내 waiting 으로 보였다 (shell 은 Shells 표시로 본다)
+ * 표시 상태 waiting 인지: 끝나면 결과를 들고 claude 를 깨우는 작업이 도는지. MCP 호출·에이전트는 늘 센다.
+ * shell 은 시간 초과로 뒤로 밀린 것(claude 가 끝날 것으로 보고 돌린 명령)과, run_in_background 로 띄웠지만 서버·감시류(isServerLikeCommand)가 아닌 것만 센다
+ * — dev 서버처럼 끝나지 않는 shell 로 세션이 내내 waiting 으로 보이지 않게. 어느 쪽이든 시작한 지 30분(WAKING_SHELL_MAX_MS)이 넘으면 세지 않는다.
+ * now 는 목록을 낼 때마다 받는다 (요약 캐시에 판정을 넣지 않아 jsonl 이 그대로여도 30분이 지나면 풀린다)
  */
-export function hasWakingTask(tasks: BackgroundTask[]): boolean {
-  return tasks.some((task) => task.kind !== 'shell')
+export function hasWakingTask(tasks: BackgroundTask[], now: number = Date.now()): boolean {
+  return tasks.some((task) => task.kind !== 'shell' || (task.shell !== undefined && isWakingShell(task.shell, now)))
 }
 
 /** 끝에서 이만큼씩 늘려 읽는다. 최대까지 읽어도 줄이 모자라면 그만큼만 준다 (한 줄이 아주 긴 출력) */

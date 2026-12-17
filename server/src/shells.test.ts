@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { hasWakingTask, parseShells, readTail, runningBackgroundTasks, runningShells } from './shells.js'
+import { type BackgroundTask, hasWakingTask, isServerLikeCommand, parseShells, readTail, runningBackgroundTasks, runningShells } from './shells.js'
 
 const TASKS = 'C:\\Users\\me\\AppData\\Local\\Temp\\claude\\D--x\\a56abbde-182b-475e-ab39-c3cf9c7933a7\\tasks'
 
@@ -263,7 +263,7 @@ describe('background tasks (shell, MCP, agent) from jsonl', () => {
   it('lists running shells, MCP calls moved to the background and background agents in start order', () => {
     const records = [...start('t1', 'b1'), ...mcpMoved('t2', 'k86jcz9un'), ...agentLaunched('t3', 'a6fa83b72fd040812')]
     expect(runningBackgroundTasks(jsonl(...records))).toEqual([
-      { id: 'b1', kind: 'shell', isRunning: true },
+      { id: 'b1', kind: 'shell', isRunning: true, shell: { command: 'npm run dev', startedAt: '2026-10-22T01:00:00.000Z', isMoved: false } },
       { id: 'k86jcz9un', kind: 'mcp', isRunning: true },
       { id: 'a6fa83b72fd040812', kind: 'agent', isRunning: true },
     ])
@@ -316,10 +316,100 @@ describe('background tasks (shell, MCP, agent) from jsonl', () => {
 })
 
 describe('hasWakingTask', () => {
-  it('shell 만 돌면 false, MCP·에이전트가 하나라도 돌면 true', () => {
-    expect(hasWakingTask([])).toBe(false)
-    expect(hasWakingTask([{ id: 's1', kind: 'shell', isRunning: true }])).toBe(false)
-    expect(hasWakingTask([{ id: 's1', kind: 'shell', isRunning: true }, { id: 'm1', kind: 'mcp', isRunning: true }])).toBe(true)
-    expect(hasWakingTask([{ id: 'a1', kind: 'agent', isRunning: true }])).toBe(true)
+  const NOW = Date.parse('2026-10-22T01:10:00.000Z')
+  const shellTask = (command: string, options: { isMoved?: boolean; startedAt?: string } = {}): BackgroundTask => ({
+    id: 's1',
+    kind: 'shell',
+    isRunning: true,
+    shell: { command, startedAt: options.startedAt ?? '2026-10-22T01:00:00.000Z', isMoved: options.isMoved ?? false },
+  })
+
+  it('MCP·에이전트는 늘 센다', () => {
+    expect(hasWakingTask([], NOW)).toBe(false)
+    expect(hasWakingTask([{ id: 'm1', kind: 'mcp', isRunning: true }], NOW)).toBe(true)
+    expect(hasWakingTask([{ id: 'a1', kind: 'agent', isRunning: true }], NOW)).toBe(true)
+    expect(hasWakingTask([shellTask('npm run dev'), { id: 'm1', kind: 'mcp', isRunning: true }], NOW)).toBe(true)
+  })
+
+  it('run_in_background 로 띄운 서버·감시 명령은 세지 않는다 (실제 jsonl 의 예)', () => {
+    for (const command of [
+      'cd C:/workspace/link-to-block && npm run dev',
+      'npx vite --port 4731 --strictPort --host 127.0.0.1',
+      'npm --workspace web exec vite -- --port 4722 --strictPort',
+      'npx vite --config vite.sendnow-test.config.ts',
+    ]) {
+      expect(hasWakingTask([shellTask(command)], NOW), command).toBe(false)
+    }
+  })
+
+  it('run_in_background 로 띄운 일반 명령은 센다 (실제 jsonl 의 예)', () => {
+    for (const command of [
+      'sleep 240; echo done',
+      'dotnet test core.tests --no-build 2>&1 | tail -2',
+      'JAVA_HOME="/c/Program Files/Android/Android Studio/jbr" npm run android:release 2>&1 | tail -25',
+      'bash C:/workspace/x/bench/run_all.sh > C:/workspace/x/bench/out.txt 2>&1',
+    ]) {
+      expect(hasWakingTask([shellTask(command)], NOW), command).toBe(true)
+    }
+  })
+
+  it('시간 초과로 뒤로 밀린 shell 은 서버처럼 보여도 센다', () => {
+    expect(hasWakingTask([shellTask('npm run dev', { isMoved: true })], NOW)).toBe(true)
+  })
+
+  it('시작한 지 30분이 넘은 shell 은 어느 쪽이든 세지 않는다 (기준 시각만 흘러도 풀린다)', () => {
+    const tasks = [shellTask('sleep 9999'), { ...shellTask('dotnet test', { isMoved: true }), id: 's2' }]
+    expect(hasWakingTask(tasks, Date.parse('2026-10-22T01:30:00.000Z'))).toBe(true)
+    expect(hasWakingTask(tasks, Date.parse('2026-10-22T01:30:00.001Z'))).toBe(false)
+    expect(hasWakingTask([shellTask('sleep 9999', { startedAt: '' })], NOW)).toBe(false)
+  })
+
+  it('jsonl 에서 읽은 shell 에 시작 꼴이 들어간다', () => {
+    const tasks = runningBackgroundTasks(
+      jsonl(...start('t1', 'b1', { command: 'npm run dev' }), ...start('t2', 'b2', { command: 'npm run dev', isTimedOut: true })),
+    )
+    expect(tasks.map((task) => task.shell?.isMoved)).toEqual([false, true])
+    expect(hasWakingTask(tasks.slice(0, 1), NOW)).toBe(false)
+    expect(hasWakingTask(tasks.slice(1), NOW)).toBe(true)
+  })
+})
+
+describe('isServerLikeCommand', () => {
+  it('서버·감시류', () => {
+    for (const command of [
+      'npm run dev',
+      'pnpm dev',
+      'yarn start',
+      'npm start',
+      'npm run dev:web',
+      'npm --workspace web run dev',
+      'npm run build -- --watch',
+      'tsc --watch',
+      'npx serve -s dist',
+      'dotnet watch run',
+      'npx next dev',
+      'nodemon server.js',
+      'python -m http.server 8000',
+      'npx vite preview',
+      'vite',
+    ]) {
+      expect(isServerLikeCommand(command), command).toBe(true)
+    }
+  })
+
+  it('일반 명령은 빼지 않는다', () => {
+    for (const command of [
+      'npx vite build',
+      'npm --workspace web exec vite build',
+      'npm run build',
+      'npm test -- --watch=false',
+      'npm run android:release',
+      'git checkout dev',
+      'cd C:/workspace/dev && npm test',
+      'node scripts/devtools.js',
+      'cat vite.config.ts',
+    ]) {
+      expect(isServerLikeCommand(command), command).toBe(false)
+    }
   })
 })
