@@ -106,6 +106,7 @@ describe('NoticeStream', () => {
   let sessions: NotifySession[]
   let settings: NotificationSettings
   let readCount: number
+  let isPcInUse: boolean
   let stream: NoticeStream
 
   beforeEach(() => {
@@ -114,6 +115,7 @@ describe('NoticeStream', () => {
     sessions = [session()]
     settings = { ...DEFAULT_NOTIFICATION_SETTINGS }
     readCount = 0
+    isPcInUse = false
     stream = new NoticeStream({
       readSessions: async () => {
         readCount++
@@ -121,6 +123,7 @@ describe('NoticeStream', () => {
       },
       readOffice: () => ({ teams: [{ id: 't1', name: 'Pray', leadSessionId: 's1', parts: [{ id: 'p1', name: 'Design' }] }] }),
       readSettings: () => settings,
+      isPcInUse: () => isPcInUse,
       log: () => {},
     })
   })
@@ -207,6 +210,44 @@ describe('NoticeStream', () => {
     await vi.advanceTimersByTimeAsync(NOTICE_POLL_MS)
     expect(one.events()).toEqual([])
     expect(stream.buffer.after('0')).toEqual([])
+  })
+
+  it('사람이 이 PC 를 쓰는 중이면 보내지도 버퍼에 넣지도 않고, 떠난 뒤에도 몰아서 오지 않는다', async () => {
+    const one = subscriber()
+    stream.subscribe(one, null)
+    await vi.advanceTimersByTimeAsync(0)
+    isPcInUse = true
+    sessions = [session({ status: 'done' })]
+    await vi.advanceTimersByTimeAsync(NOTICE_POLL_MS)
+    expect(one.events()).toEqual([])
+    expect(stream.buffer.after('0')).toEqual([])
+    isPcInUse = false
+    await vi.advanceTimersByTimeAsync(NOTICE_POLL_MS)
+    expect(one.events()).toEqual([])
+    sessions = [session({ status: 'working' })]
+    await vi.advanceTimersByTimeAsync(NOTICE_POLL_MS)
+    sessions = [session({ status: 'my-turn' })]
+    await vi.advanceTimersByTimeAsync(NOTICE_POLL_MS)
+    expect(one.events()).toHaveLength(1)
+    expect(one.events()[0]).toContain('"kind":"my-turn"')
+  })
+
+  it('PC 사용 판정이 던지면 보낸다', async () => {
+    const throwing = new NoticeStream({
+      readSessions: async () => sessions,
+      readOffice: () => null,
+      readSettings: () => settings,
+      isPcInUse: () => {
+        throw new Error('x')
+      },
+      log: () => {},
+    })
+    const one = subscriber()
+    throwing.subscribe(one, null)
+    await vi.advanceTimersByTimeAsync(0)
+    sessions = [session({ status: 'done' })]
+    await vi.advanceTimersByTimeAsync(NOTICE_POLL_MS)
+    expect(one.events()).toHaveLength(1)
   })
 
   it('세션 목록을 못 읽은 회차는 건너뛰고 기준은 그대로', async () => {
@@ -297,6 +338,18 @@ describe('NoticeStream', () => {
     settings = { ...settings, reminders: false }
     await stream.syncReminders([reminder()])
     settings = { ...settings, reminders: true }
+    await stream.syncReminders([reminder()])
+    expect(replayed()).toEqual([])
+    vi.setSystemTime(START + 5_000 + 300_000)
+    await stream.syncReminders([reminder()])
+    expect(replayed()).toHaveLength(1)
+  })
+
+  it('PC 를 쓰는 중에 울린 회차는 버린다 — 떠나도 그 회차는 안 오고 5분 뒤 다음 회차에 온다', async () => {
+    isPcInUse = true
+    await stream.syncReminders([reminder()])
+    expect(replayed()).toEqual([])
+    isPcInUse = false
     await stream.syncReminders([reminder()])
     expect(replayed()).toEqual([])
     vi.setSystemTime(START + 5_000 + 300_000)

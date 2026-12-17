@@ -141,6 +141,8 @@ export interface NoticeStreamDeps {
   readOffice(): NotifyOffice | null
   /** 알림 설정. 보낼 때마다 읽는다 */
   readSettings(): NotificationSettings
+  /** 사람이 이 PC 를 쓰는 중인지 (pcActivity.ts). 쓰는 중이면 보내지도 버퍼에 넣지도 않는다 — 버린다. 없으면 늘 false */
+  isPcInUse?(): boolean
   now?(): number
   log?(message: string): void
 }
@@ -246,7 +248,7 @@ export class NoticeStream {
     }
     const { due, rung } = dueRings(this.rung, reminders, (this.deps.now ?? Date.now)())
     this.rung = rung
-    if (due.length === 0 || !this.isAllowed('reminder')) return
+    if (due.length === 0 || !this.shouldSend('reminder')) return
     for (const reminder of due) this.announced.set(reminder.id, reminder.firedAt!)
     let sessions: NotifySession[] = []
     try {
@@ -270,9 +272,22 @@ export class NoticeStream {
     }
   }
 
-  /** 설정으로 거른 뒤 버퍼에 넣고 모든 구독자에게 보낸다 (꺼진 종류는 버퍼에도 넣지 않는다 — 다시 켤 때 몰아서 안 오게) */
+  /** 설정이 켜 두었고 사람이 이 PC 를 쓰는 중이 아닐 때만 보낸다 */
+  private shouldSend(kind: NoticeEventKind): boolean {
+    if (!this.isAllowed(kind)) return false
+    try {
+      return !(this.deps.isPcInUse?.() ?? false)
+    } catch {
+      return true
+    }
+  }
+
+  /**
+   * 설정·PC 사용 중으로 거른 뒤 버퍼에 넣고 모든 구독자에게 보낸다.
+   * 걸러진 것은 버퍼에도 넣지 않는다 — 다시 켤 때·PC 를 떠난 뒤·Last-Event-ID 로 다시 붙을 때 몰아서 안 오게
+   */
   private publish(fields: Omit<NoticeEvent, 'id' | 'at'>): void {
-    if (!this.isAllowed(fields.kind)) return
+    if (!this.shouldSend(fields.kind)) return
     this.broadcast(formatNoticeEvent(this.buffer.add(fields)))
   }
 

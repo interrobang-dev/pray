@@ -102,6 +102,7 @@ import { parseNotificationPatch } from '@pray/host/notificationSettings'
 import { readNotificationSettings, saveNotificationSettings } from './notificationSettings.js'
 import { ToastTestRelay } from './toastTestRelay.js'
 import { NOTICE_PING, NOTICE_PING_MS, NoticeStream } from './noticeStream.js'
+import { isPcInUse, parsePcActivity, type PcActivity } from './pcActivity.js'
 import { LiveShowHub, sendNowWithShow } from './liveShow.js'
 import { ScheduledSender, sendDecision, type SendContext, type SessionActivity, type SubmitOutcome } from './scheduledSend.js'
 import {
@@ -5827,9 +5828,12 @@ app.get('/api/events', (req, res) => {
   void broadcast()
 })
 
+/** 트레이가 마지막으로 알린 이 PC 의 입력 상태 (메모리. 서버를 다시 켜면 다음 알림까지 모른다 = 폰에 보낸다) → pcActivity.ts */
+let pcActivity: PcActivity | null = null
+
 /**
  * 알림 이벤트 스트림 (안드로이드 앱). 구독자가 있을 때만 3초마다 세션 목록으로 트레이와 같은 판정을 하고, 울린 알림(Reminders)도 싣는다.
- * 꺼 둔 종류(notifications.json)는 빼고 보낸다. Last-Event-ID 머리(또는 ?lastEventId=) 뒤의 최근 것(50개·10분)을 먼저 보낸다 → noticeStream.ts
+ * 꺼 둔 종류(notifications.json)와 사람이 이 PC 를 쓰는 중(트레이가 알린 유휴 시간 2분 안)에 생긴 것은 버린다. Last-Event-ID 머리(또는 ?lastEventId=) 뒤의 최근 것(50개·10분)을 먼저 보낸다 → noticeStream.ts
  */
 const noticeStream = new NoticeStream({
   readSessions: async () => (await snapshotPayload()).sessions,
@@ -5841,6 +5845,22 @@ const noticeStream = new NoticeStream({
     }
   },
   readSettings: () => readNotificationSettings(notificationSettingsPath()),
+  isPcInUse: () => isPcInUse(pcActivity, Date.now()),
+})
+
+/** 트레이가 5초마다 이 PC 의 Windows 유휴 시간·잠김을 알린다. 이 PC 만 (다른 기기가 꾸며 폰 알림을 막지 못하게) */
+app.put('/api/notifications/pc-activity', (req, res) => {
+  if (!isThisPcRequest(req)) {
+    res.status(403).json({ message: 'Only the tray app on this PC can report activity' })
+    return
+  }
+  const activity = parsePcActivity(req.body, Date.now())
+  if (!activity) {
+    res.status(400).json({ message: 'Expected { idleSeconds, isLocked }' })
+    return
+  }
+  pcActivity = activity
+  res.json({ ok: true })
 })
 
 app.get('/api/notifications/stream', (req, res) => {

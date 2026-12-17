@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, Notification, Tray, dialog, nativeImage, nativeTheme, shell, type NativeImage } from 'electron'
+import { app, BrowserWindow, Menu, Notification, Tray, dialog, nativeImage, nativeTheme, powerMonitor, shell, type NativeImage } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import { execSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -33,6 +33,7 @@ import {
   writeNotificationPatch,
   type NotificationSettings,
 } from './notificationSettings'
+import { pcActivityReport } from './pcActivity'
 import { PrayToasts, type PrayToastInput } from './prayToast'
 import { isScheduledToastResolved, isSessionToastResolved, toastDurationMs, type ToastSource } from './toastPlan'
 import {
@@ -877,8 +878,28 @@ async function listenForTestToasts(): Promise<void> {
   }
 }
 
+/**
+ * 이 PC 의 Windows 유휴 시간·잠김을 서버에 알린다 (상태 폴링마다 = 5초). 서버는 사람이 PC 를 쓰는 중이면 폰 알림을 보내지 않는다 (→ pcActivity.ts).
+ * 실패(서버 꺼짐·옛 서버 404)는 무시한다 — 신호가 오래되면 서버는 폰에 보낸다
+ */
+async function reportPcActivity(): Promise<void> {
+  try {
+    const report = pcActivityReport(powerMonitor.getSystemIdleTime(), powerMonitor.getSystemIdleState(1))
+    if (!report) return
+    await fetch(`${SERVER_URL}/api/notifications/pc-activity`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(report),
+      signal: AbortSignal.timeout(3000),
+    })
+  } catch {
+    // 다음 폴링에 다시
+  }
+}
+
 async function pollStatus(): Promise<void> {
   if (hookPollCount++ % HOOK_POLL_EVERY === 0) void pollHooks()
+  void reportPcActivity()
   try {
     const response = await fetch(`${SERVER_URL}/api/sessions`)
     const data = (await response.json()) as { sessions: NotifySession[] }
