@@ -3053,8 +3053,8 @@ li.group.drop-after::after {
 .toast-screen {
   position: relative;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  grid-template-rows: 1fr 1fr 12px;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr) 12px;
   box-sizing: border-box;
   width: min(100%, 320px);
   aspect-ratio: 16 / 10;
@@ -3067,30 +3067,36 @@ li.group.drop-after::after {
   grid-column: 1 / -1;
   background: var(--surface-2);
 }
-.toast-screen-corner {
+/* 위치 칸 3×3: 열이 가로(왼쪽·가운데·오른쪽), 줄이 세로(위·가운데·아래) 자리를 정한다 */
+.toast-screen-cell {
   display: flex;
   align-items: flex-start;
   min-width: 0;
+  min-height: 0;
   padding: 8px;
   border: 0;
   border-radius: 0;
   background: transparent;
 }
-.toast-screen-corner:focus-visible {
+.toast-screen-cell:focus-visible {
   outline-offset: -2px;
 }
-.toast-screen-corner.is-top-right,
-.toast-screen-corner.is-bottom-right {
+.toast-screen-cell.is-column-1 {
+  justify-content: center;
+}
+.toast-screen-cell.is-column-2 {
   justify-content: flex-end;
 }
-.toast-screen-corner.is-bottom-left,
-.toast-screen-corner.is-bottom-right {
+.toast-screen-cell.is-row-1 {
+  align-items: center;
+}
+.toast-screen-cell.is-row-2 {
   align-items: flex-end;
 }
-.toast-screen-corner:disabled {
+.toast-screen-cell:disabled {
   cursor: default;
 }
-/* 고르지 않은 모서리: 토스트 크기의 점선 자리, 올리면 강조색 */
+/* 고르지 않은 칸: 토스트 크기의 점선 자리, 올리면 강조색 */
 .toast-screen-slot {
   box-sizing: border-box;
   width: 88%;
@@ -3102,7 +3108,7 @@ li.group.drop-after::after {
   width: 72%;
   height: 24px;
 }
-.toast-screen-corner:hover .toast-screen-slot {
+.toast-screen-cell:hover .toast-screen-slot {
   border-color: var(--accent);
   background: var(--accent-soft);
 }

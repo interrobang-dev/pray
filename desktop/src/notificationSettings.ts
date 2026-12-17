@@ -25,7 +25,18 @@ export interface NotificationSettings {
 
 export const TOAST_STYLES = ['pray', 'windows'] as const
 export type ToastStyle = (typeof TOAST_STYLES)[number]
-export const TOAST_POSITIONS = ['bottom-right', 'bottom-left', 'top-right', 'top-left'] as const
+/** 주 모니터 작업 영역의 아홉 자리 (위·가운데·아래 × 왼쪽·가운데·오른쪽). 앞 넷은 예전 모서리 값 그대로 */
+export const TOAST_POSITIONS = [
+  'bottom-right',
+  'bottom-left',
+  'top-right',
+  'top-left',
+  'top-center',
+  'middle-left',
+  'middle-center',
+  'middle-right',
+  'bottom-center',
+] as const
 export type ToastPosition = (typeof TOAST_POSITIONS)[number]
 export const TOAST_SIZES = ['standard', 'compact'] as const
 export type ToastSize = (typeof TOAST_SIZES)[number]

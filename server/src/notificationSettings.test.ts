@@ -41,6 +41,11 @@ describe('notifications.json', () => {
     expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ ...settings, future: 'keep' })
   })
 
+  it('아홉 자리 위치를 저장하고 다시 읽는다', () => {
+    expect(saveNotificationSettings(path, { toastPosition: 'middle-center' }).toastPosition).toBe('middle-center')
+    expect(readNotificationSettings(path).toastPosition).toBe('middle-center')
+  })
+
   it('깨진 파일은 기본값으로 읽고, 저장하면 덮어쓴다', () => {
     saveNotificationSettings(path, {})
     writeFileSync(path, '{ broken')

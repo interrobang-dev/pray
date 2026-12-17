@@ -156,19 +156,30 @@ export const TOAST_MARGIN = 12
 export const TOAST_GAP = 8
 
 /**
- * 카드 자리 (주 모니터 작업 영역 기준, DIP — Electron 이 배율을 맞춘다). 0번이 모서리에 가장 가깝고 뒤로 갈수록 멀어진다:
- * 아래 모서리면 위로, 위 모서리면 아래로 쌓는다. 작업 영역을 넘는 카드도 자리는 준다 (상한이 있어 보통 넘지 않는다)
+ * 카드 자리 (주 모니터 작업 영역 기준, DIP — Electron 이 배율을 맞춘다). 0번이 기준 자리에 가장 가깝고 뒤로 갈수록 멀어진다:
+ * 아래 줄이면 아래 가장자리에서 위로, 위 줄이면 위 가장자리에서 아래로 쌓는다. 가운데 줄은 0번 카드를 세로 가운데에 두고 그 아래로 쌓는다
+ * (묶음 전체를 가운데 맞추면 새 카드가 올 때마다 떠 있는 카드가 움직여서) — 다만 아래 가장자리(12px)를 넘으면 넘는 만큼 전체를 위로 올린다
+ * (배율 150% 노트북은 작업 영역이 약 670 DIP 라 4장이면 넘는다. 위 가장자리보다는 올리지 않는다). 가운데 열은 가로 가운데.
+ * 모서리·위·아래 줄은 작업 영역을 넘는 카드도 자리는 준다 (상한이 있어 보통 넘지 않는다)
  */
 export function layoutToasts(heights: readonly number[], area: Rect, position: ToastPosition, width: number): Rect[] {
   const isRight = position.endsWith('right')
+  const isCenter = position.endsWith('center')
   const isBottom = position.startsWith('bottom')
-  const x = isRight ? area.x + area.width - TOAST_MARGIN - width : area.x + TOAST_MARGIN
-  let edge = isBottom ? area.y + area.height - TOAST_MARGIN : area.y + TOAST_MARGIN
-  return heights.map((height) => {
+  const isMiddle = position.startsWith('middle')
+  const x = isCenter ? area.x + (area.width - width) / 2 : isRight ? area.x + area.width - TOAST_MARGIN - width : area.x + TOAST_MARGIN
+  let edge = isBottom ? area.y + area.height - TOAST_MARGIN : isMiddle ? area.y + (area.height - (heights[0] ?? 0)) / 2 : area.y + TOAST_MARGIN
+  const ys = heights.map((height) => {
     const y = isBottom ? edge - height : edge
     edge = isBottom ? edge - height - TOAST_GAP : edge + height + TOAST_GAP
-    return { x: Math.round(x), y: Math.round(y), width, height }
+    return y
   })
+  let shift = 0
+  if (isMiddle && heights.length > 0) {
+    const overflow = ys[ys.length - 1] + heights[heights.length - 1] - (area.y + area.height - TOAST_MARGIN)
+    shift = Math.max(0, Math.min(overflow, ys[0] - (area.y + TOAST_MARGIN)))
+  }
+  return heights.map((height, index) => ({ x: Math.round(x), y: Math.round(ys[index] - shift), width, height }))
 }
 
 /**

@@ -7,6 +7,7 @@ import {
   notificationSettingsOf,
   parseNotificationPatch,
   parseNotificationSettings,
+  TOAST_POSITIONS,
 } from './notificationSettings.js'
 
 describe('parseNotificationSettings', () => {
@@ -48,6 +49,17 @@ describe('parseNotificationSettings', () => {
       toastDurations: { ...DEFAULT_TOAST_DURATIONS, done: 'until-handled', myTurn: 30 },
     })
     expect(parseNotificationSettings(JSON.stringify({ toastDurations: [7] })).toastDurations).toEqual(DEFAULT_TOAST_DURATIONS)
+  })
+
+  it('위치는 아홉 자리를 읽고 옛 모서리 값은 그대로, 모르는 값은 기본값', () => {
+    for (const position of TOAST_POSITIONS) expect(parseNotificationSettings(JSON.stringify({ toastPosition: position })).toastPosition).toBe(position)
+    expect(TOAST_POSITIONS).toHaveLength(9)
+    expect(parseNotificationSettings(JSON.stringify({ toastPosition: 'top-left' })).toastPosition).toBe('top-left')
+    for (const position of ['center', 'middle', 'Middle-center', 'center-middle', '']) {
+      expect(parseNotificationSettings(JSON.stringify({ toastPosition: position })).toastPosition).toBe('bottom-right')
+    }
+    expect(parseNotificationPatch({ toastPosition: 'middle-center' })).toEqual({ patch: { toastPosition: 'middle-center' } })
+    expect(parseNotificationPatch({ toastPosition: 'center' })).toHaveProperty('message')
   })
 
   it('파일이 없거나 깨졌거나 객체가 아니면 전부 기본값', () => {

@@ -31,12 +31,43 @@ export const STYLE_OPTIONS: { value: ToastStyle; label: string }[] = [
   { value: 'windows', label: 'Windows notification' },
 ]
 
-export const POSITION_OPTIONS: { value: ToastPosition; label: string }[] = [
-  { value: 'top-left', label: 'Top left' },
-  { value: 'top-right', label: 'Top right' },
-  { value: 'bottom-left', label: 'Bottom left' },
-  { value: 'bottom-right', label: 'Bottom right' },
-]
+const POSITION_ROWS = [
+  { name: 'top', label: 'Top' },
+  { name: 'middle', label: 'Middle' },
+  { name: 'bottom', label: 'Bottom' },
+] as const
+const POSITION_COLUMNS = [
+  { name: 'left', label: 'left' },
+  { name: 'center', label: 'center' },
+  { name: 'right', label: 'right' },
+] as const
+
+/** 위치 아홉 칸 (읽는 순서 = 미리보기 3×3 격자 순서). row·column 은 0~2 */
+export const POSITION_OPTIONS: { value: ToastPosition; label: string; row: number; column: number }[] = POSITION_ROWS.flatMap((row, rowIndex) =>
+  POSITION_COLUMNS.map((column, columnIndex) => ({
+    value: `${row.name}-${column.name}` as ToastPosition,
+    label: `${row.label} ${column.label}`,
+    row: rowIndex,
+    column: columnIndex,
+  })),
+)
+
+const POSITION_STEPS: Record<string, { row: number; column: number }> = {
+  ArrowLeft: { row: 0, column: -1 },
+  ArrowRight: { row: 0, column: 1 },
+  ArrowUp: { row: -1, column: 0 },
+  ArrowDown: { row: 1, column: 0 },
+}
+
+/** 화살표 키로 옮길 이웃 칸. 끝에서는 그 줄·열의 반대 끝으로 돈다 (2×2 때 반대 모서리로 가던 것과 같게). 화살표가 아니면 null */
+export function movePosition(from: ToastPosition, key: string): ToastPosition | null {
+  const step = POSITION_STEPS[key]
+  const at = POSITION_OPTIONS.find((option) => option.value === from)
+  if (!step || !at) return null
+  const row = (at.row + step.row + 3) % 3
+  const column = (at.column + step.column + 3) % 3
+  return POSITION_OPTIONS.find((option) => option.row === row && option.column === column)!.value
+}
 
 export const SIZE_OPTIONS: { value: ToastSize; label: string; hint: string }[] = [
   { value: 'standard', label: 'Standard', hint: 'Face, title, one line and team › part' },

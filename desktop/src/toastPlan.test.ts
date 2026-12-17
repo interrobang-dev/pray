@@ -126,10 +126,44 @@ describe('layoutToasts', () => {
     ])
   })
 
+  it('가운데 열은 가로 가운데, 위·아래 줄의 쌓는 방향은 모서리와 같다', () => {
+    expect(layoutToasts([100, 80], area, 'top-center', 360)).toEqual([
+      { x: 780, y: 12, width: 360, height: 100 },
+      { x: 780, y: 120, width: 360, height: 80 },
+    ])
+    expect(layoutToasts([100, 80], area, 'bottom-center', 300)).toEqual([
+      { x: 810, y: 928, width: 300, height: 100 },
+      { x: 810, y: 840, width: 300, height: 80 },
+    ])
+  })
+
+  it('가운데 줄은 0번을 세로 가운데에 두고 아래로 쌓는다 (새 카드가 와도 떠 있는 카드는 그대로)', () => {
+    const two = layoutToasts([100, 80], area, 'middle-left', 360)
+    expect(two).toEqual([
+      { x: 12, y: 470, width: 360, height: 100 },
+      { x: 12, y: 578, width: 360, height: 80 },
+    ])
+    expect(layoutToasts([100, 80, 90], area, 'middle-left', 360).slice(0, 2)).toEqual(two)
+    expect(layoutToasts([100], area, 'middle-center', 360)[0]).toEqual({ x: 780, y: 470, width: 360, height: 100 })
+    expect(layoutToasts([100], area, 'middle-right', 300)[0]).toEqual({ x: 1608, y: 470, width: 300, height: 100 })
+  })
+
+  it('가운데 줄이 아래 가장자리를 넘으면 넘는 만큼만 전체를 올린다 (위 가장자리까지)', () => {
+    const small = { x: 0, y: 0, width: 1280, height: 672 }
+    const rects = layoutToasts([110, 110, 110, 150], small, 'middle-center', 360)
+    expect(rects.map((rect) => rect.y)).toEqual([156, 274, 392, 510])
+    expect(rects[3].y + rects[3].height).toBe(660)
+    // 넘지 않으면 그대로 (0번이 가운데)
+    expect(layoutToasts([110, 110], small, 'middle-center', 360).map((rect) => rect.y)).toEqual([281, 399])
+    // 작업 영역보다 높으면 0번은 위 가장자리에서 멈춘다
+    expect(layoutToasts([300, 300, 300], small, 'middle-center', 360)[0].y).toBe(12)
+  })
+
   it('작업 영역이 0,0 이 아니어도 (위·왼쪽 작업 표시줄) 그 안에', () => {
     const shifted = { x: 0, y: 48, width: 1280, height: 672 }
     expect(layoutToasts([90], shifted, 'top-right', 360)[0]).toEqual({ x: 908, y: 60, width: 360, height: 90 })
     expect(layoutToasts([90], shifted, 'bottom-left', 360)[0]).toEqual({ x: 12, y: 618, width: 360, height: 90 })
+    expect(layoutToasts([90], shifted, 'middle-center', 360)[0]).toEqual({ x: 460, y: 339, width: 360, height: 90 })
   })
 })
 

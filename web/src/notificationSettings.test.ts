@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_NOTIFICATION_SETTINGS } from '@pray/host/notificationSettings'
-import { DURATION_OPTIONS, durationOfOption, parseNotificationSettings, revertNotificationPatch, withNotificationPatch } from './notificationSettings'
+import { DEFAULT_NOTIFICATION_SETTINGS, TOAST_POSITIONS } from '@pray/host/notificationSettings'
+import {
+  DURATION_OPTIONS,
+  durationOfOption,
+  movePosition,
+  parseNotificationSettings,
+  POSITION_OPTIONS,
+  revertNotificationPatch,
+  withNotificationPatch,
+} from './notificationSettings'
 import type { NotificationSettings } from './types'
 
 const ALL_ON: NotificationSettings = DEFAULT_NOTIFICATION_SETTINGS
@@ -20,6 +28,37 @@ describe('parseNotificationSettings', () => {
     expect(parseNotificationSettings({ settings: { ...BOOLEANS, done: 'yes' } })).toBeNull()
     const { sound: _sound, ...partial } = BOOLEANS
     expect(parseNotificationSettings({ settings: partial })).toBeNull()
+  })
+})
+
+describe('위치 아홉 칸', () => {
+  it('host 의 아홉 값을 읽는 순서로, 이름은 문장 첫 글자만 대문자', () => {
+    expect(POSITION_OPTIONS.map((option) => option.value)).toEqual([
+      'top-left',
+      'top-center',
+      'top-right',
+      'middle-left',
+      'middle-center',
+      'middle-right',
+      'bottom-left',
+      'bottom-center',
+      'bottom-right',
+    ])
+    expect([...POSITION_OPTIONS.map((option) => option.value)].sort()).toEqual([...TOAST_POSITIONS].sort())
+    expect(POSITION_OPTIONS.find((option) => option.value === 'middle-center')?.label).toBe('Middle center')
+    expect(POSITION_OPTIONS.find((option) => option.value === DEFAULT_NOTIFICATION_SETTINGS.toastPosition)?.label).toBe('Bottom right')
+  })
+
+  it('화살표 키는 이웃 칸으로, 끝에서는 그 줄·열의 반대 끝으로', () => {
+    expect(movePosition('middle-center', 'ArrowLeft')).toBe('middle-left')
+    expect(movePosition('middle-center', 'ArrowRight')).toBe('middle-right')
+    expect(movePosition('middle-center', 'ArrowUp')).toBe('top-center')
+    expect(movePosition('middle-center', 'ArrowDown')).toBe('bottom-center')
+    expect(movePosition('top-left', 'ArrowLeft')).toBe('top-right')
+    expect(movePosition('top-left', 'ArrowUp')).toBe('bottom-left')
+    expect(movePosition('bottom-right', 'ArrowRight')).toBe('bottom-left')
+    expect(movePosition('bottom-right', 'ArrowDown')).toBe('top-right')
+    expect(movePosition('middle-center', 'Enter')).toBeNull()
   })
 })
 

@@ -4,6 +4,7 @@ import { Segmented } from './Modal'
 import {
   DURATION_OPTIONS,
   durationOfOption,
+  movePosition,
   NOTIFICATION_ROWS,
   parseNotificationSettings,
   POSITION_OPTIONS,
@@ -174,17 +175,10 @@ export function NotificationsTab() {
 }
 
 /**
- * 미리보기 화면: 작업 표시줄이 있는 작은 화면에 지금 방식·크기·위치의 토스트를 그린다. Pray 토스트면 화면 위쪽을 4등분한 칸이
- * 버튼이라 모서리를 눌러 위치를 고르고(고르지 않은 모서리는 점선 자리), Windows 알림이면 Windows 가 정하는 오른쪽 아래에
+ * 미리보기 화면: 작업 표시줄이 있는 작은 화면에 지금 방식·크기·위치의 토스트를 그린다. Pray 토스트면 화면 위쪽을 3×3 으로 나눈 칸이
+ * 버튼이라 아홉 자리 중 하나를 눌러 고르고(고르지 않은 칸은 점선 자리), Windows 알림이면 Windows 가 정하는 오른쪽 아래에
  * Windows 모양으로 그리고 위치는 잠긴다 (골라 둔 값은 남는다)
  */
-const POSITION_AT: Record<ToastPosition, { x: 0 | 1; y: 0 | 1 }> = {
-  'top-left': { x: 0, y: 0 },
-  'top-right': { x: 1, y: 0 },
-  'bottom-left': { x: 0, y: 1 },
-  'bottom-right': { x: 1, y: 1 },
-}
-
 function ToastPreview({
   style,
   size,
@@ -198,18 +192,13 @@ function ToastPreview({
 }) {
   const refs = useRef<Partial<Record<ToastPosition, HTMLButtonElement | null>>>({})
   const isPray = style === 'pray'
-  /** 화살표 키: 라디오 묶음처럼 옆·위아래 모서리로 옮기고 바로 고른다 */
+  /** 화살표 키: 라디오 묶음처럼 이웃 칸으로 옮기고 바로 고른다 (끝에서는 반대 끝으로) */
   function move(event: React.KeyboardEvent, from: ToastPosition) {
-    const at = POSITION_AT[from]
-    const next = { ...at }
-    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') next.x = at.x === 0 ? 1 : 0
-    else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') next.y = at.y === 0 ? 1 : 0
-    else return
-    event.preventDefault()
-    const target = POSITION_OPTIONS.find((option) => POSITION_AT[option.value].x === next.x && POSITION_AT[option.value].y === next.y)
+    const target = movePosition(from, event.key)
     if (!target) return
-    onChange(target.value)
-    refs.current[target.value]?.focus()
+    event.preventDefault()
+    onChange(target)
+    refs.current[target]?.focus()
   }
   const positionLabel = POSITION_OPTIONS.find((option) => option.value === position)?.label ?? ''
   const sizeLabel = SIZE_OPTIONS.find((option) => option.value === size)?.label ?? ''
@@ -231,7 +220,7 @@ function ToastPreview({
               title={isPray ? option.label : 'Pray toast only'}
               tabIndex={isChecked ? 0 : -1}
               disabled={!isPray}
-              className={`toast-screen-corner is-${option.value}`}
+              className={`toast-screen-cell is-row-${option.row} is-column-${option.column}`}
               onClick={() => onChange(option.value)}
               onKeyDown={(event) => move(event, option.value)}
             >

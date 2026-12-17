@@ -51,6 +51,7 @@ describe('notificationSettings (host/src/notificationSettings.ts 사본)', () =>
       JSON.stringify(Object.fromEntries(NOTIFICATION_SETTING_KEYS.map((key) => [key, false]))),
       JSON.stringify({ toastStyle: 'windows', toastPosition: 'top-left', toastSize: 'compact', toastDurations: { done: 60, myTurn: 7, reminders: 8, x: 5 } }),
       JSON.stringify({ toastStyle: 'mac', toastPosition: 3, toastSize: null, toastDurations: 'until-handled' }),
+      ...['top-center', 'middle-left', 'middle-center', 'middle-right', 'bottom-center', 'center', 'middle'].map((toastPosition) => JSON.stringify({ toastPosition })),
       JSON.stringify({ toastDurations: { needsApproval: 'until-handled', handOver: 'until-handled', scheduledFailed: 15 } }),
     ]
     for (const text of texts) expect(parseNotificationSettings(text)).toEqual(host.parseNotificationSettings(text))
