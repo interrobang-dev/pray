@@ -26,7 +26,7 @@ function parse(markdown: string): Node {
       return { type: 'root', children: [] }
     },
   ]
-  Markdown({ children: markdown, remarkPlugins: [remarkGfm], rehypePlugins })
+  Markdown({ children: markdown, remarkPlugins: [[remarkGfm, { singleTilde: false }]], rehypePlugins }) // 대화 탭(Markdown.tsx)과 같게 ~ 하나는 취소선 아님
   return tree
 }
 

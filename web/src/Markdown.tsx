@@ -10,7 +10,8 @@ import { codeBlockText, type HastNode } from './codeText'
 import { docLinkKind, headingSlug } from './markdownDoc'
 import { rehypeHighlightTokens } from './markdownHighlight'
 
-const REMARK_PLUGINS: Options['remarkPlugins'] = [remarkGfm]
+// ~ 하나는 취소선으로 보지 않는다 (한국어 범위 "5~10초" 둘이 한 문단에 있으면 그 사이가 줄이 그어졌다). ~~두 개~~ 만 취소선
+const REMARK_PLUGINS: Options['remarkPlugins'] = [[remarkGfm, { singleTilde: false }]]
 // 대화에서만: 일반 글의 숫자·파일 경로를 span 으로 나눈다 (Chat 탭 Colors 의 Numbers·Paths 스위치는 CSS 가 색을 끄고 켠다 — 플러그인을 끄면 memo 된 모든 말풍선을 다시 파싱해서)
 const REHYPE_CHAT_PLUGINS: Options['rehypePlugins'] = [rehypeHighlightTokens]
 const MARKDOWN_COMPONENTS: Components = {

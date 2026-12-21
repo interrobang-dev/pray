@@ -53,6 +53,10 @@ describe('글 (text/plain)', () => {
 })
 
 describe('서식 (text/html)', () => {
+  it('~ 하나는 취소선이 아니다 (한국어 범위), ~~두 개~~ 만 취소선', () => {
+    expect(html('3~4개가 5~10초')).toBe('<p>3~4개가 5~10초</p>')
+    expect(html('~~취소~~')).toBe('<p><del>취소</del></p>')
+  })
   it('의미 태그만, 클래스·하이라이트 없음', () => {
     expect(html('## 제목\n\n**굵게** *기울임* ~~취소~~ `a/b.ts` 123')).toBe(
       '<h2>제목</h2><p><strong>굵게</strong> <em>기울임</em> <del>취소</del> <code>a/b.ts</code> 123</p>',
