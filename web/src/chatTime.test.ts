@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dateDividerLabel, formatTimeOfDay, localDayKey, rowTimes, type RowStamp } from './chatTime'
+import { dateDividerLabel, dateLabelAt, formatTimeOfDay, localDayKey, rowTimes, scrollDateLabel, type RowStamp } from './chatTime'
 
 /** 이 PC 시각으로 만든 ISO (시험이 시간대에 따라 바뀌지 않게) */
 function at(year: number, month: number, day: number, hour: number, minute: number, second = 0): string {
@@ -103,5 +103,36 @@ describe('rowTimes', () => {
 
   it('빈 목록', () => {
     expect(rowTimes([], NOW)).toEqual([])
+  })
+})
+
+describe('dateLabelAt', () => {
+  it('그 줄이나 앞에서 가장 가까운 구분선 글자', () => {
+    const times = [null, 'Yesterday', null, 'Today', null].map((dateLabel) => ({ time: null, dateLabel }))
+    expect([0, 1, 2, 3, 4, 9].map((index) => dateLabelAt(times, index))).toEqual([null, 'Yesterday', 'Yesterday', 'Today', 'Today', 'Today'])
+    expect(dateLabelAt([], 0)).toBeNull()
+  })
+})
+
+describe('scrollDateLabel', () => {
+  const dividers = [
+    { label: 'Nov 11, 2026', top: -500 },
+    { label: 'Yesterday', top: 40 },
+    { label: 'Today', top: 300 },
+  ]
+
+  it('기준선에 닿았거나 지나간 마지막 구분선', () => {
+    expect(scrollDateLabel('Nov 10, 2026', dividers, 39)).toBe('Nov 11, 2026')
+    expect(scrollDateLabel('Nov 10, 2026', dividers, 40)).toBe('Yesterday')
+  })
+
+  it('오늘이면 null', () => {
+    expect(scrollDateLabel('Nov 10, 2026', dividers, 300)).toBeNull()
+    expect(scrollDateLabel('Today', [], 40)).toBeNull()
+  })
+
+  it('지나간 구분선이 없으면 그려 둔 첫 줄의 날짜', () => {
+    expect(scrollDateLabel('Nov 10, 2026', dividers, -600)).toBe('Nov 10, 2026')
+    expect(scrollDateLabel(null, [], 40)).toBeNull()
   })
 })

@@ -6615,8 +6615,41 @@ li.group.drop-after::after {
   height: 1px;
   background: var(--line);
 }
-/* 대화 모양 Timestamps Hide: 시각·구분선을 CSS 로만 숨긴다 (대화 줄을 다시 그리지 않는다) */
-:root[data-chat-timestamps='hide'] .chat-scope :is(.msg-time, .date-divider) {
+/* 스크롤하는 동안 대화 위쪽 가운데에 뜨는 날짜 (ScrollDate.tsx, 오늘이 아닐 때만). 높이 0 이라 대화 자리를 밀지 않고, 검색 막대가 열리면 그 아래다 */
+.scroll-date {
+  position: relative;
+  z-index: 1;
+  height: 0;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.scroll-date.visible {
+  opacity: 1;
+}
+.scroll-date > span {
+  margin-top: 8px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: calc(12px * var(--font-scale));
+  line-height: 1.3;
+  white-space: nowrap;
+  color: var(--text);
+  background: var(--panel);
+  box-shadow: var(--shadow-pop);
+}
+@media (prefers-reduced-motion: reduce) {
+  .scroll-date {
+    transition: none;
+  }
+}
+/* 대화 모양 Timestamps Hide: 시각·구분선·스크롤 날짜를 CSS 로만 숨긴다 (대화 줄을 다시 그리지 않는다) */
+:root[data-chat-timestamps='hide'] :is(.chat-scope :is(.msg-time, .date-divider), .scroll-date) {
   display: none;
 }
 .approval {

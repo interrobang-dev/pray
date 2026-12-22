@@ -7,7 +7,8 @@ import { reuseMessages, reuseRows } from './chatReuse'
 import { loadMessages, type HeldMessages } from './chatDelta'
 import { FETCH_TIMEOUT_MS, timeoutSignal } from './fetchTimeout'
 import { expandedStartIndex, resolveStartIndex, scrollTopRestoring, startIndexRevealing, windowStartAt, type RowView, type WindowStart } from './chatWindow'
-import { rowTimes, type RowStamp, type RowTime } from './chatTime'
+import { dateLabelAt, rowTimes, type RowStamp, type RowTime } from './chatTime'
+import { ScrollDate } from './ScrollDate'
 import { ChatSearch } from './ChatSearchBar'
 import type { SearchTarget } from './chatSearch'
 import { Composer, QuoteIcon, type ComposerHandle } from './Composer'
@@ -2375,6 +2376,7 @@ export function Chat({
             onCurrentChange={handleSearchCurrentChange}
           />
         )}
+        <ScrollDate key={`date-${sessionId}`} containerRef={messagesRef} startLabel={dateLabelAt(allRowTimes, startIndex)} bottomSlackPx={BOTTOM_SLACK_PX} />
         {/* chat-scope: 설정 창 Chat 탭의 대화 모양(<html data-chat-*>)이 걸리는 범위 */}
         <div className="messages chat-scope" ref={messagesRef} onScroll={onMessagesScrollEvent}>
           {/* 그리는 범위 밖 이전 줄이 있다는 표시. 바로 다음 요소가 첫 줄이라 위로 더 그릴 때 위치 보정의 기준이 된다 */}

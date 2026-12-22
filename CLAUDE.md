@@ -30,7 +30,7 @@
 | `chat.md` | 대화 메시지(`messages.ts`)와 대화 탭(말풍선·입력 상자·첨부·곁가지 질문 카드·말풍선 마크) |
 | `chat-markdown.md` | 마크다운 렌더러(`Markdown.tsx`)·숫자·경로 강조·복사 버튼·복사 메뉴·대화 탭 안 검색 |
 | `chat-panes.md` | 대화 버튼 묶음의 작업 파일 탐색기(`Files.tsx`)·Shells 창과 상태 표시줄 Shells, 터미널 탭(`Terminal.tsx`) |
-| `chat-time.md` | 대화 탭 말풍선의 보낸 시각·날짜 구분선(`chatTime.ts`) — 붙이는 곳·연속 메시지 규칙·구분선을 줄 앞에 붙여 그리기·터치 자리·숨기기 |
+| `chat-time.md` | 대화 탭 말풍선의 보낸 시각·날짜 구분선·스크롤할 때 위에 뜨는 날짜(`chatTime.ts`·`ScrollDate.tsx`) — 붙이는 곳·연속 메시지 규칙·구분선을 줄 앞에 붙여 그리기·터치 자리·숨기기 |
 | `chat-links.md` | 대화 속 그림(`ChatImage`)·로컬 .html 링크(`ChatLink`)·경로·URL 열기(`ChatPath`, Files 탭·작업 파일 창·탐색기)의 화면 쪽, 세션이 올린 Claude Artifact 카드·목록 |
 | `file-preview.md` | Files 탭 파일 미리보기(그림·SVG·HTML·PDF·동영상·소리, `filePreview.ts`)·그 raw 주소 `/file/raw?path=`·`/raw/<경로>`(경로 막기·HTML sandbox·JS 막기)·HTML Open in Chrome 버튼 |
 | `workspace.md` | 세션 패널 Files 탭(세션 cwd 트리·코드 보기·빠른 찾기·내용 찾기·줄 고르기·Add to chat·이 PC 에서만 되는 편집). 그 서버 API 는 `server-api.md`, 단 내용 찾기 API(`workspaceSearch.ts`)는 이 파일 |

@@ -80,3 +80,21 @@ export function rowTimes(stamps: RowStamp[], now: Date): RowTime[] {
     return { time: isContinued ? null : formatTimeOfDay(date), dateLabel: dateLabels[index] }
   })
 }
+
+/** 그 줄의 날짜 글자: 그 줄이나 그 앞에서 가장 가까운 구분선 글자. 없으면 null */
+export function dateLabelAt(times: RowTime[], index: number): string | null {
+  for (let i = Math.min(index, times.length - 1); i >= 0; i--) {
+    const { dateLabel } = times[i]
+    if (dateLabel) return dateLabel
+  }
+  return null
+}
+
+/**
+ * 스크롤하는 동안 대화 위쪽에 띄울 날짜 글자: 기준선(line)에 닿았거나 지나간 마지막 구분선의 글자, 없으면 그려 둔 첫 줄의 날짜(startLabel).
+ * 오늘이면 null (띄우지 않는다). dividers 는 화면 순서다
+ */
+export function scrollDateLabel(startLabel: string | null, dividers: { label: string; top: number }[], line: number): string | null {
+  const label = dividers.filter((divider) => divider.top <= line).at(-1)?.label ?? startLabel
+  return label === 'Today' ? null : label
+}
