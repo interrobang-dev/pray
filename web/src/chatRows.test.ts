@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildChatRows, hidingWorkKey, queuedTailStart, rowIndexOfJumpKey, rowKeyOf, type ChatRow, type Work } from './chatRows'
+import { buildChatRows, hidingWorkKey, LONG_TEXT_LENGTH, queuedTailStart, rowIndexOfJumpKey, rowKeyOf, type ChatRow, type Work } from './chatRows'
 import type { ChatMessage, ToolUse } from './types'
 
 let nextId = 0
@@ -112,6 +112,35 @@ describe('buildChatRows', () => {
     const messages = [message('user', '설명해 줘'), message('assistant', '먼저'), message('assistant', '그다음')]
     expect(shape(build(messages, true))).toEqual(['message:설명해 줘', 'text:먼저', 'text:그다음'])
     expect(shape(build(messages, false))).toEqual(['message:설명해 줘', 'text:먼저', 'text:그다음'])
+  })
+
+  it('답변이 연달아 오면 (사람 글 없이 다음 차례가 이어짐) 앞 답변도 접지 않고 묶음을 나눈다', () => {
+    const first = message('assistant', '', [tool('Bash')])
+    const next = message('assistant', '이어서 한다', [tool('Read')])
+    const early = message('assistant', '한도에 닿아 멈춘다')
+    const rows = build([message('user', '고쳐 줘'), first, early, next, message('assistant', '끝났다')], false)
+    expect(shape(rows)).toEqual(['message:고쳐 줘', `work:${first.id}`, 'text:한도에 닿아 멈춘다', `work:${next.id}`, 'text:끝났다'])
+    expect(works(rows).map((work) => work.toolCount)).toEqual([1, 1])
+    expect(works(rows)[0].durationMs).toBe(Date.parse(early.timestamp) - Date.parse(first.timestamp))
+    expect(hidingWorkKey(rows, early)).toBeNull()
+  })
+
+  it('긴 글은 도구를 더 불렀어도 답변이고, 그 도구는 뒤 묶음에 든다. 한 글자 짧으면 접는다', () => {
+    const long = '가'.repeat(LONG_TEXT_LENGTH)
+    const report = message('assistant', long, [tool('Bash')])
+    const rows = build([message('user', '고쳐 줘'), report, message('assistant', '끝났다')], false)
+    expect(shape(rows)).toEqual(['message:고쳐 줘', `text:${long}`, `work:${report.id}`, 'text:끝났다'])
+    expect(works(rows)[0].parts.map((part) => part.text)).toEqual([null])
+    expect(new Set(rows.map(rowKeyOf)).size).toBe(rows.length)
+    const short = { ...report, text: long.slice(1) }
+    expect(shape(build([short, message('assistant', '끝났다')], false))).toEqual([`work:${report.id}`, 'text:끝났다'])
+  })
+
+  it('진행 중에도 앞 답변은 따로 두고 그 뒤 묶음만 진행 중', () => {
+    const next = message('assistant', '이어서 한다', [tool('Read')])
+    const rows = build([message('assistant', '', [tool('Bash')]), message('assistant', '한도에 닿아 멈춘다'), next], true)
+    expect(shape(rows).slice(1)).toEqual(['text:한도에 닿아 멈춘다', `work:${next.id}`])
+    expect(works(rows).map((work) => work.isInProgress)).toEqual([false, true])
   })
 
   it('relay 가 끼면 그 앞 묶음은 끝난 것, 뒤 묶음만 진행 중', () => {

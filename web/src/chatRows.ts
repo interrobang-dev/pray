@@ -38,8 +38,16 @@ export type ChatRow<S> =
   | { kind: 'work'; work: Work }
   | { kind: 'special'; toolUse: ToolUse; special: S }
 
+/**
+ * 이만큼 긴 글은 뒤에 일을 더 했어도 답변으로 본다. 실제 세션에서 잰 것: 접힌 중간 설명 글은 거의 모두 100자 미만이고,
+ * 300자가 넘는 것은 모두 보고·답이었다 (보고를 쓰고 이어서 팀원을 기다리는 등)
+ */
+export const LONG_TEXT_LENGTH = 300
+
 interface RunItem {
   message: ChatMessage
+  /** 메시지의 글. 앞에 답변 말풍선으로 이미 뺐으면 빈 글 */
+  text: string
   /** classify 가 null 을 준 도구 호출 */
   toolUses: ToolUse[]
 }
@@ -71,7 +79,7 @@ function workOf(allParts: WorkPart[], run: RunItem[], isInProgress: boolean): Wo
 function runRows<S>(run: RunItem[], answer: ChatMessage | undefined, isInProgress: boolean): ChatRow<S>[] {
   const separateAnswer = isInProgress ? undefined : answer
   const parts: WorkPart[] = run
-    .map(({ message, toolUses }) => ({ message, text: message === separateAnswer || !message.text ? null : message.text, toolUses }))
+    .map(({ message, text, toolUses }) => ({ message, text: message === separateAnswer || !text ? null : text, toolUses }))
     .filter((part) => part.text !== null || part.toolUses.length > 0)
   const rows: ChatRow<S>[] = parts.some((part) => part.toolUses.length > 0)
     ? [{ kind: 'work', work: workOf(parts, run, isInProgress) }]
@@ -81,7 +89,15 @@ function runRows<S>(run: RunItem[], answer: ChatMessage | undefined, isInProgres
 }
 
 /**
- * 사람 쪽·system 메시지 사이의 claude 메시지들. 마지막으로 글이 있는 메시지의 글만 답변이다.
+ * 마지막 글이 아니어도 접지 않는 답변인지: 도구를 부르지 않은 글(거기서 차례가 끝났고, 사람 글 없이 다음 차례가 이어졌다 — 사용 한도가 풀려
+ * 저절로 이어 할 때 등)이거나 긴 글
+ */
+function isEarlyAnswer(message: ChatMessage): boolean {
+  return message.text !== '' && (message.toolUses.length === 0 || message.text.length >= LONG_TEXT_LENGTH)
+}
+
+/**
+ * 사람 쪽·system 메시지 사이의 claude 메시지들. 마지막으로 글이 있는 메시지의 글과 그 앞의 isEarlyAnswer 글이 답변이다 (묶음을 그 자리에서 나눈다).
  * isLive 면 이 구간이 진행 중인 차례의 끝이라 마지막 relay·질문 카드 뒤의 묶음이 진행 중이다
  */
 function segmentRows<S>(segment: ChatMessage[], classify: (toolUse: ToolUse, message: ChatMessage) => S | null, isLive: boolean): ChatRow<S>[] {
@@ -96,7 +112,13 @@ function segmentRows<S>(segment: ChatMessage[], classify: (toolUse: ToolUse, mes
       if (special === null) toolUses.push(toolUse)
       else specials.push({ kind: 'special', toolUse, special })
     }
-    run.push({ message, toolUses })
+    if (message !== answer && isEarlyAnswer(message)) {
+      // 앞 묶음 → 이 글 말풍선 → 이 메시지의 도구부터 새 묶음
+      rows.push(...runRows<S>([...run, { message, text: message.text, toolUses: [] }], message, false))
+      run = toolUses.length > 0 ? [{ message, text: '', toolUses }] : []
+    } else {
+      run.push({ message, text: message.text, toolUses })
+    }
     // 지금 화면처럼 메시지 안에서는 글·일반 도구 다음에 relay·질문 카드. 그 자리에서 묶음을 나눈다
     if (specials.length > 0) {
       rows.push(...runRows<S>(run, answer, false), ...specials)
@@ -109,7 +131,7 @@ function segmentRows<S>(segment: ChatMessage[], classify: (toolUse: ToolUse, mes
 
 /**
  * 대화 메시지 → 화면 줄. 사람 쪽·system 메시지(대기 중 포함)가 구간을 나누고, 구간 안의 claude 중간 설명 글과 일반 도구 호출
- * (classify 가 null 을 준 것)을 작업 묶음 하나로 접는다. 차례가 진행 중(isTurnInProgress)이고 대화 맨 끝(대기 메시지 제외)이
+ * (classify 가 null 을 준 것)을 작업 묶음으로 접는다 (답변이 여럿이면 답변마다 나눈다). 차례가 진행 중(isTurnInProgress)이고 대화 맨 끝(대기 메시지 제외)이
  * claude 메시지면 그 구간의 마지막 묶음은 아직 안 끝난 것이라 진행 중이다. classify 는 도구 호출과 그 호출이 든 메시지를 받는다
  */
 export function buildChatRows<S>(
