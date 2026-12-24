@@ -39,6 +39,15 @@ describe('inlineCodeTarget', () => {
     }
   })
 
+  it('a drive path may have Korean letters and spaces', () => {
+    for (const text of ['C:\\Temp\\claude\\s\\1\\scratchpad\\이름_읽어보기.md', 'C:\\Program Files\\a b\\c.txt', 'D:/작업/보고.md:12']) {
+      expect(inlineCodeTarget(text), text).toEqual({ kind: 'path', path: text })
+    }
+    for (const text of ['C:\\a\\b.md ', 'C:\\a\\b.md 와 D:\\c.md', 'docs/설계 문서']) {
+      expect(inlineCodeTarget(text), text).toBe(null)
+    }
+  })
+
   it('a bare file name is a path candidate (linked only after the server finds exactly one)', () => {
     for (const text of ['Chat.tsx:422', 'package.json', '.gitignore']) {
       expect(inlineCodeTarget(text), text).toEqual({ kind: 'path', path: text })
