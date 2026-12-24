@@ -11,7 +11,7 @@ import { dateLabelAt, rowTimes, type RowStamp, type RowTime } from './chatTime'
 import { ScrollDate } from './ScrollDate'
 import { ChatSearch } from './ChatSearchBar'
 import type { SearchTarget } from './chatSearch'
-import { Composer, QuoteIcon, type ComposerHandle } from './Composer'
+import { COMPACT_QUERY, Composer, QuoteIcon, type ComposerHandle } from './Composer'
 import { restoreToComposerDraft } from './composerDraft'
 import { handoverBandText, isSuggestionVisible } from './composerText'
 import { approvalKeyAction, type ApprovalKeyFocus } from './approvalKeys'
@@ -38,6 +38,7 @@ import { formatDateTime, type AskQuestion, type ChatMessage, type ScheduledMessa
 import { isWorkOpen, type ChatStyle } from './appearance'
 import { appearance, subscribeTheme } from './theme'
 import { asPlainText, sentAsTextIds, unknownCommandTitle } from './unknownCommand'
+import { useMediaQuery } from './useMediaQuery'
 import { lastLoginNeededId } from './loginNeeded'
 import { AddAccountModal } from './Accounts'
 import { enqueueInput, SUBMIT_ENTER_DELAY_MS } from './sessionInput'
@@ -1761,6 +1762,8 @@ export function Chat({
     })
   }, [])
 
+  /** 버튼 묶음을 원 버튼으로 띄우는 화면 (터치·폰 폭) */
+  const isCompact = useMediaQuery(COMPACT_QUERY)
   /** 대화 속 경로로 연 작업 파일 창 요청. 이 대화의 폴더 버튼(FilesButton)이 그 폴더·파일로 창을 열고 비운다 */
   const [workFilesRequest, setWorkFilesRequest] = useState<(WorkFilesOpenRequest & { id: number }) | null>(null)
   const nextWorkFilesRequestIdRef = useRef(1)
@@ -2358,6 +2361,25 @@ export function Chat({
     if (canDropFiles) composerRef.current?.attach(droppedFiles(event.dataTransfer))
   }
 
+  /**
+   * 대화 버튼 묶음 (있는 것만 보인다). 터치·폰은 대화 오른쪽 아래의 원 버튼으로 위부터 shell → Artifact → 마크 → 폴더,
+   * 마우스 화면은 입력 상자 아래 줄 왼쪽의 작은 아이콘으로 왼쪽부터 폴더 → 마크 → Artifact → shell (오른쪽에 붙은 내 말을 가리지 않게).
+   * 자주 뜨고 숨는 것일수록 끝에 둔다: shell 이 뜨고 끝나도 폴더는 그대로다
+   */
+  const paneButtons = [
+    <ShellsButton key={`shells:${sessionId}`} sessionId={sessionId} shells={shells} isReapOff={isShellReapOff} request={shellRequest} onRequestHandled={onShellRequestHandled} />,
+    <ArtifactsButton key={`artifacts:${sessionId}`} messages={messages} markedDeleted={markedDeleted} onGo={goToMark} onMarkDeleted={setArtifactDeleted} />,
+    <MarksButton key={`marks:${sessionId}`} marks={marks} messages={messages} onGo={goToMark} onSetMark={setMark} />,
+    <FilesButton
+      key={sessionId}
+      sessionId={sessionId}
+      version={version}
+      request={workFilesRequest}
+      onRequestHandled={clearWorkFilesRequest}
+      ownerOf={memberOf}
+    />,
+  ]
+
   return (
     <div className="chat" onDragEnter={onFileDragOver} onDragOver={onFileDragOver} onDragLeave={onFileDragLeave} onDrop={onFileDrop}>
       {isFileOver && canDropFiles && (
@@ -2501,21 +2523,7 @@ export function Chat({
             ↓{hasUnread && <span className="to-bottom-dot" />}
           </button>
         )}
-        {/* 오른쪽 아래 원 버튼 묶음. 화면에서는 아래부터 폴더 → 마크 → shell 로 쌓인다.
-            자주 뜨고 숨는 것일수록 위에 둔다: shell 이 뜨고 끝나도 폴더는 그대로다 */}
-        <div className="pane-buttons">
-          <ShellsButton key={`shells:${sessionId}`} sessionId={sessionId} shells={shells} isReapOff={isShellReapOff} request={shellRequest} onRequestHandled={onShellRequestHandled} />
-          <ArtifactsButton key={`artifacts:${sessionId}`} messages={messages} markedDeleted={markedDeleted} onGo={goToMark} onMarkDeleted={setArtifactDeleted} />
-          <MarksButton key={`marks:${sessionId}`} marks={marks} messages={messages} onGo={goToMark} onSetMark={setMark} />
-          <FilesButton
-            key={sessionId}
-            sessionId={sessionId}
-            version={version}
-            request={workFilesRequest}
-            onRequestHandled={clearWorkFilesRequest}
-            ownerOf={memberOf}
-          />
-        </div>
+        {isCompact && <div className="pane-buttons">{paneButtons}</div>}
       </div>
       {isWritable && question?.questions.length ? (
         <QuestionCard key={`${sessionId}:${question.questions.map((item) => item.question).join('\n')}`} sessionId={sessionId} questions={question.questions} />
@@ -2608,53 +2616,56 @@ export function Chat({
         onScheduled={handleScheduled}
         liveTyping={liveTyping}
       />
-      {isWritable && (contextSize || turnCache || modelText || isModelRestarting || onChangeModel) && (
-        <div className="composer-meta">
-          {[
-            contextSize &&
-              (onHandOver ? (
+      <div className={isWritable ? 'composer-foot' : 'composer-foot is-alone'}>
+        {!isCompact && <div className="pane-buttons is-inline">{paneButtons.reverse()}</div>}
+        {isWritable && (contextSize || turnCache || modelText || isModelRestarting || onChangeModel) && (
+          <div className="composer-meta">
+            {[
+              contextSize &&
+                (onHandOver ? (
+                  <button
+                    key="context"
+                    type="button"
+                    className={`context-size ${contextSize.level} composer-hand-over`}
+                    title={[contextSize.title, handOverTitle].filter(Boolean).join('\n')}
+                    onClick={onHandOver}
+                  >
+                    {contextSize.text}
+                  </button>
+                ) : (
+                  <span key="context" className={`context-size ${contextSize.level}`} role="img" title={contextSize.title} aria-label={contextSize.title}>
+                    {contextSize.text}
+                  </span>
+                )),
+              turnCache && (
+                <span key="cache" title={turnCache.title} aria-label={turnCache.title}>
+                  {turnCache.text}
+                </span>
+              ),
+              isModelRestarting ? (
+                <span key="model" title="Restarting with the new model / effort">
+                  Restarting…
+                </span>
+              ) : onChangeModel ? (
                 <button
-                  key="context"
+                  key="model"
                   type="button"
-                  className={`context-size ${contextSize.level} composer-hand-over`}
-                  title={[contextSize.title, handOverTitle].filter(Boolean).join('\n')}
-                  onClick={onHandOver}
+                  className="composer-model"
+                  title={[modelFullName, modelNextText && `Next: ${modelNextText}`, 'Change model & effort'].filter(Boolean).join('\n')}
+                  onClick={onChangeModel}
                 >
-                  {contextSize.text}
+                  {modelText ?? 'Model'}
+                  {modelNextText && <span className="model-next"> → {modelNextText}</span>}
                 </button>
               ) : (
-                <span key="context" className={`context-size ${contextSize.level}`} role="img" title={contextSize.title} aria-label={contextSize.title}>
-                  {contextSize.text}
-                </span>
-              )),
-            turnCache && (
-              <span key="cache" title={turnCache.title} aria-label={turnCache.title}>
-                {turnCache.text}
-              </span>
-            ),
-            isModelRestarting ? (
-              <span key="model" title="Restarting with the new model / effort">
-                Restarting…
-              </span>
-            ) : onChangeModel ? (
-              <button
-                key="model"
-                type="button"
-                className="composer-model"
-                title={[modelFullName, modelNextText && `Next: ${modelNextText}`, 'Change model & effort'].filter(Boolean).join('\n')}
-                onClick={onChangeModel}
-              >
-                {modelText ?? 'Model'}
-                {modelNextText && <span className="model-next"> → {modelNextText}</span>}
-              </button>
-            ) : (
-              modelText && <span key="model">{modelText}</span>
-            ),
-          ]
-            .filter(Boolean)
-            .flatMap((part, index) => (index === 0 ? [part] : [' · ', part]))}
-        </div>
-      )}
+                modelText && <span key="model">{modelText}</span>
+              ),
+            ]
+              .filter(Boolean)
+              .flatMap((part, index) => (index === 0 ? [part] : [' · ', part]))}
+          </div>
+        )}
+      </div>
       {!isWritable && (footer ?? <p className="hint">Started from a terminal or IDE, so this session is view-only</p>)}
       {isSigningIn && <AddAccountModal title="Sign in to Claude" onClose={() => setIsSigningIn(false)} onAdded={() => {}} />}
     </div>

@@ -19,6 +19,7 @@ import type { RowView } from './chatWindow'
 import { addToComposerDraft } from './composerDraft'
 import { hasUnsavedEdit, confirmDiscardUnsaved, whenLeavingAllowed } from './unsavedEdits'
 import { RESUME_HASH, sessionIdFromHash, shouldRestoreLastSession } from './sessionLink'
+import { useMediaQuery } from './useMediaQuery'
 import { useSwipeBack } from './useSwipeBack'
 import { PANEL_STATE, isPanelState, panelHistoryStep, shouldClosePanelOnPop } from './panelHistory'
 import { parseCollapsedGroupIds, statusSummary, summaryLabel, toggleCollapsedGroup, type StatusCount } from './listCollapse'
@@ -222,19 +223,6 @@ const SESSION_TRUST_FAILED_MESSAGE =
 interface MemberNameSuggestion {
   name: string
   gender?: 'male' | 'female'
-}
-
-/** 미디어 쿼리 일치 여부. 창 폭이 바뀌면 따라간다 */
-function useMediaQuery(query: string): boolean {
-  const [isMatched, setIsMatched] = useState(() => window.matchMedia(query).matches)
-  useEffect(() => {
-    const list = window.matchMedia(query)
-    const onChange = () => setIsMatched(list.matches)
-    onChange()
-    list.addEventListener('change', onChange)
-    return () => list.removeEventListener('change', onChange)
-  }, [query])
-  return isMatched
 }
 
 /** 화면에 쓰는 세션 이름: 사용자 지정 → 자동 제목 → ID 앞 8자리 */

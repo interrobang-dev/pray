@@ -99,7 +99,7 @@ export function ArtifactCard({ artifact, jumpKey, markClass, children }: { artif
 }
 
 /**
- * 대화 오른쪽 아래 버튼 묶음의 Artifact 버튼: 이 세션이 올리거나 연 claude.ai 페이지가 있을 때만. 누르면 목록 창
+ * 대화 버튼 묶음(Chat.tsx paneButtons)의 Artifact 버튼: 이 세션이 올리거나 연 claude.ai 페이지가 있을 때만. 누르면 목록 창
  * (줄 = [제목 · 설명 · 시각] ↗ — 제목을 누르면 대화의 그 카드로, ↗ 은 페이지를 새 탭으로).
  * 이 세션이 지운 것은 줄을 흐리게 남기고 시각 자리에 "Deleted · 시각", ↗ 없음. 버튼 개수는 살아 있는 것만 센다.
  * 살아 있는 줄의 휴지통 = Pray 에서만 지운 것으로 표시(모든 세션, claude.ai 는 그대로), 표시한 줄은 "Marked deleted · 시각" 과 되돌리기

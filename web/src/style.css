@@ -3889,7 +3889,7 @@ li.group.drop-after::after {
   font-size: calc(11px * var(--font-scale));
   color: var(--muted);
 }
-/* 대화 오른쪽 아래의 40px 원 버튼 묶음 (Chat.tsx. 폰에서도 누르기 쉽다). 아래부터 작업 파일 폴더(Files.tsx) → 마크 → 실행 중인 shell(Shells.tsx).
+/* 터치·폰 폭: 대화 오른쪽 아래의 40px 원 버튼 묶음 (Chat.tsx. 마우스 화면은 아래 .pane-buttons.is-inline). 아래부터 작업 파일 폴더(Files.tsx) → 마크 → 실행 중인 shell(Shells.tsx).
    아래에 붙어 위로 쌓이므로 없는 버튼은 자리를 차지하지 않는다. 자주 뜨고 숨는 것이 위라 아래 버튼을 움직이지 않는다. 빈 자리는 클릭이 대화로 지나간다.
    z-index 를 주지 않는다: 폴더·shell 버튼의 모달이 이 안에 렌더돼 묶음의 쌓임 맥락에 갇힌다 */
 .pane-buttons {
@@ -4004,7 +4004,53 @@ li.group.drop-after::after {
   background: var(--text);
   color: var(--panel);
 }
-/* 마크 창 (MarksButton.tsx): 북마크 원 버튼 왼쪽 위로 뜬다. 줄 = [You·Claude · 첫 줄 · 시각] ×. 대화에 없는 말풍선은 흐리게 */
+/* 마우스 화면: 입력 상자 아래 줄(.composer-foot) 왼쪽의 작은 아이콘 묶음. 오른쪽에 붙은 내 말을 가리지 않게 대화 밖에 둔다. 개수는 아이콘 옆 글자 */
+.pane-buttons.is-inline {
+  position: static;
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+}
+.is-inline :is(.files-button, .shells-button, .marks-button) {
+  gap: 3px;
+  width: auto;
+  min-width: 26px;
+  height: 24px;
+  padding: 0 5px;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+}
+.is-inline :is(.files-button, .shells-button, .marks-button):is(:hover, [aria-expanded='true']) {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.is-inline :is(.files-button, .shells-button, .marks-button) > svg {
+  width: 16px;
+  height: 16px;
+}
+.is-inline :is(.shells-button-count, .marks-button-count) {
+  position: static;
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: calc(11px * var(--font-scale));
+  font-weight: 400;
+  line-height: 1;
+}
+.is-inline .shells-button-reap {
+  position: static;
+  width: auto;
+  height: auto;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+/* 마크 창 (MarksButton.tsx): 북마크 원 버튼 왼쪽 위로 뜬다 (마우스 화면은 입력 상자 아래 줄의 왼쪽 끝에 맞춰 그 위로). 줄 = [You·Claude · 첫 줄 · 시각] ×. 대화에 없는 말풍선은 흐리게 */
 .marks {
   position: relative;
 }
@@ -4023,6 +4069,15 @@ li.group.drop-after::after {
   background: var(--pop-bg);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-pop);
+}
+/* 창은 아이콘이 아니라 줄(.composer-foot) 기준: 좁은 패널에서 오른쪽으로 넘치지 않게 */
+.is-inline .marks {
+  position: static;
+}
+.is-inline .marks-popover {
+  right: auto;
+  left: 0;
+  width: min(360px, 100%);
 }
 .marks-head {
   padding: 2px 8px 6px;
@@ -5795,7 +5850,7 @@ li.group.drop-after::after {
   display: flex;
   align-items: center;
   gap: 8px;
-  /* 오른쪽 아래 원 버튼(40px, .pane-buttons) + 간격 8px 을 비운다. 글이 길어 끝까지 늘어나도 맨 아래에서 [중지] 가 폴더·shell 버튼에 가리지 않게 */
+  /* 터치·폰의 오른쪽 아래 원 버튼(40px, .pane-buttons) + 간격 8px 을 비운다. 글이 길어 끝까지 늘어나도 맨 아래에서 [중지] 가 폴더·shell 버튼에 가리지 않게 */
   max-width: calc(100% - 48px);
 }
 .typing {
@@ -7014,9 +7069,29 @@ li.group.drop-after::after {
   position: relative;
   z-index: 1;
 }
-/* 입력 상자 오른쪽 아래 "143k · Opus 5.5" (Chat.tsx). 상자의 아래 간격 12px 안으로 끌어올려 상자에 붙인다 */
-.composer-meta {
+/* 입력 상자 아래 줄 (Chat.tsx): 왼쪽 버튼 묶음(마우스 화면) · 오른쪽 "143k · Opus 5.5". 상자의 아래 간격 12px 안으로 끌어올려 상자에 붙인다 */
+.composer-foot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
   margin: -8px calc(var(--chat-gutter, 16px) + 10px) 6px;
+}
+/* 버튼 묶음이 있는 화면은 버튼이 생기고 없어져도 대화 높이가 흔들리지 않게 버튼 높이(24px)를 늘 비운다 */
+.composer-foot:has(> .is-inline) {
+  min-height: 24px;
+  margin: -7px calc(var(--chat-gutter, 16px) + 10px) 3px calc(var(--chat-gutter, 16px) + 6px);
+}
+/* 입력 상자가 없는 세션(휴식·퇴근·외부): 버튼이 있을 때만 안내 위 한 줄 */
+.composer-foot.is-alone:has(> .is-inline) {
+  margin-top: 4px;
+}
+.composer-foot:not(:has(button, .composer-meta)) {
+  display: none;
+}
+.composer-meta {
+  flex: 1;
+  min-width: 0;
   text-align: right;
   color: var(--muted);
   font-size: calc(11px * var(--font-scale));
@@ -10836,7 +10911,7 @@ button.machine-row:hover:not(:disabled) {
   /* 입력칸에 포커스가 있으면(= 폰 키보드가 열려 있으면) 폴더 줄과 입력 상자 아래 문맥·모델 줄을 숨겨 대화 칸을 넓힌다.
      키보드가 열린 높이(400)에서 대화가 195px 뿐이었다. 포커스가 빠지면 다시 보인다 */
   .panel:has(.composer textarea:focus) .panel-header .cwd,
-  .chat:has(.composer textarea:focus) .composer-meta {
+  .chat:has(.composer textarea:focus) .composer-foot {
     display: none;
   }
   /* 입력 상자 아래 모델·문맥 버튼은 손가락으로 누르게 높인다 (그 줄이 그만큼 높아진다) */

@@ -37,7 +37,7 @@ export function MarkButton({ messageKey, isMarked, onSetMark }: { messageKey: st
 }
 
 /**
- * 대화 오른쪽 아래 버튼 묶음의 북마크 원 버튼 + 개수 (마크가 있을 때만). 누르면 버튼 왼쪽 위에 작은 창:
+ * 대화 버튼 묶음(Chat.tsx paneButtons)의 북마크 버튼 + 개수 (마크가 있을 때만). 누르면 그 위에 작은 창:
  * 줄 = You·Claude · 글 첫 줄 · 말풍선 시각 · ×(마크 해제), 대화 순서. 대화에 없는 말풍선은 흐리게 "Message not found" 이고 × 로만 지운다.
  * 줄을 누르면 창을 닫고 onGo(key) — Chat 이 점프와 같은 방식으로 그 말풍선까지 그리고 스크롤·강조한다. 세션이 바뀌면 Chat 이 key 로 새로 만든다
  */
