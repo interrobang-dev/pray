@@ -24,6 +24,7 @@ export function isSameMessage(a: ChatMessage, b: ChatMessage): boolean {
     a.isInterrupt === b.isInterrupt &&
     a.unknownCommand?.command === b.unknownCommand?.command &&
     a.isLoginNeeded === b.isLoginNeeded &&
+    a.isUpdate === b.isUpdate &&
     a.from?.sessionId === b.from?.sessionId &&
     a.from?.name === b.from?.name &&
     a.toolUses.length === b.toolUses.length &&

@@ -43,6 +43,11 @@ export interface ChatMessage {
   unknownCommand?: { command: string }
   /** 로그인이 끊겨 Claude Code 가 남긴 API 오류 응답(jsonl `error: "authentication_failed"`, 예 "Login reached its time limit · Please run /login")에만 있다 */
   isLoginNeeded?: true
+  /**
+   * text 가 claude 가 쓴 글이 아니라 Claude Code 가 남긴 중간 안내 요약일 때만 있다: 도구를 부르기 전 글을 가끔 원문 없이
+   * thinking 블록(jsonl `thinkingDisplay: "updates"`)의 짧은 요약으로만 남긴다. 화면은 작업 묶음 안에 넣고 답변으로 보지 않는다
+   */
+  isUpdate?: true
 }
 
 /** instructions.jsonl 한 줄. 서버가 팀원 터미널에 지시를 보낼 때 남긴다 */
@@ -58,6 +63,7 @@ export interface InstructionRecord {
 interface Block {
   type: string
   text?: string
+  thinking?: string
   id?: string
   name?: string
   input?: unknown
@@ -158,7 +164,7 @@ export type MessageLine =
       content: HumanContent
       toolResults: ToolResultLine[]
     }
-  | { type: 'assistant'; uuid: string | undefined; timestamp: string; messageId: unknown; blocks: Block[]; isLoginNeeded: boolean }
+  | { type: 'assistant'; uuid: string | undefined; timestamp: string; messageId: unknown; blocks: Block[]; update: string | null; isLoginNeeded: boolean }
 
 /** user 줄의 도구 결과. 앞서 나온 도구 호출(이름을 아는 것)에 붙는 것만 남기고 결과 글은 그 이름으로 이미 잘랐다 */
 interface ToolResultLine {
@@ -254,7 +260,15 @@ export class MessageLineParser {
     if (isCommitted) {
       for (const block of blocks) if (block.type === 'tool_use') this.toolNames.set(block.id!, block.name ?? '?')
     }
-    return { type, uuid, timestamp, messageId: message?.id, blocks, isLoginNeeded: record.error === LOGIN_NEEDED_ERROR }
+    // 중간 안내 요약만 (표시가 없는 thinking 은 생각 원문일 수 있어 내보내지 않는다)
+    const update =
+      record.thinkingDisplay === 'updates'
+        ? content
+            .map((block) => (block.type === 'thinking' ? (block.thinking ?? '').trim() : ''))
+            .filter(Boolean)
+            .join('\n')
+        : ''
+    return { type, uuid, timestamp, messageId: message?.id, blocks, update: update || null, isLoginNeeded: record.error === LOGIN_NEEDED_ERROR }
   }
 }
 
@@ -389,7 +403,7 @@ function userTextMessage(id: string, timestamp: string, content: unknown): ChatM
 }
 
 /**
- * jsonl 전체를 채팅 메시지 배열로 바꾼다. 사이드체인·메타·thinking 은 뺀다. 압축 요약(isCompactSummary)은 system 이다.
+ * jsonl 전체를 채팅 메시지 배열로 바꾼다. 사이드체인·메타·thinking 은 뺀다 (중간 안내 요약만 isUpdate 글로 남긴다). 압축 요약(isCompactSummary)은 system 이다.
  * 작업 중에 보낸 메시지는 user 로 남지 않는다: 보낼 때 queue-operation enqueue, 차례 중간에 받아들이면 remove +
  * queued_command 첨부(그 위치에 user 로 넣는다), 차례가 끝난 뒤 받으면 dequeue + 일반 user, ↑ 로 입력칸에 꺼내면 popAll.
  * 아직 대기 중인 것(지금 프로세스가 넣은 것만. applyQueueRecord)은 맨 끝에 isQueued 로 붙인다
@@ -469,8 +483,17 @@ export function buildMessages(lines: readonly (MessageLine | null)[]): ChatMessa
       messages.push(target)
     }
     if (line.isLoginNeeded) target.isLoginNeeded = true
+    if (line.update && !target.text) {
+      target.text = line.update
+      target.isUpdate = true
+    }
     for (const block of line.blocks) {
       if (block.type === 'text' && block.text) {
+        // 진짜 글이 있으면 요약은 버린다
+        if (target.isUpdate) {
+          target.text = ''
+          delete target.isUpdate
+        }
         target.text = target.text ? `${target.text}\n${block.text}` : block.text
       }
       if (block.type === 'tool_use' && block.id) {

@@ -90,10 +90,10 @@ function runRows<S>(run: RunItem[], answer: ChatMessage | undefined, isInProgres
 
 /**
  * 마지막 글이 아니어도 접지 않는 답변인지: 도구를 부르지 않은 글(거기서 차례가 끝났고, 사람 글 없이 다음 차례가 이어졌다 — 사용 한도가 풀려
- * 저절로 이어 할 때 등)이거나 긴 글
+ * 저절로 이어 할 때 등)이거나 긴 글. 중간 안내 요약(isUpdate)은 답변이 아니다
  */
 function isEarlyAnswer(message: ChatMessage): boolean {
-  return message.text !== '' && (message.toolUses.length === 0 || message.text.length >= LONG_TEXT_LENGTH)
+  return message.text !== '' && !message.isUpdate && (message.toolUses.length === 0 || message.text.length >= LONG_TEXT_LENGTH)
 }
 
 /**
@@ -101,7 +101,7 @@ function isEarlyAnswer(message: ChatMessage): boolean {
  * isLive 면 이 구간이 진행 중인 차례의 끝이라 마지막 relay·질문 카드 뒤의 묶음이 진행 중이다
  */
 function segmentRows<S>(segment: ChatMessage[], classify: (toolUse: ToolUse, message: ChatMessage) => S | null, isLive: boolean): ChatRow<S>[] {
-  const answer = [...segment].reverse().find((message) => message.text)
+  const answer = [...segment].reverse().find((message) => message.text && !message.isUpdate)
   const rows: ChatRow<S>[] = []
   let run: RunItem[] = []
   for (const message of segment) {

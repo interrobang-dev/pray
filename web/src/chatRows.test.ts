@@ -25,6 +25,17 @@ const shape = (rows: ChatRow<string>[]) =>
   )
 
 describe('buildChatRows', () => {
+  it('중간 안내 요약(isUpdate)은 길거나 마지막 글이어도 묶음 안에 든다', () => {
+    const update = (text: string, toolUses: ToolUse[]) => message('assistant', text, toolUses, { isUpdate: true })
+    const first = update('요'.repeat(LONG_TEXT_LENGTH), [tool('Bash')])
+    const done = build([message('user', '해 줘'), first, message('assistant', '답', [tool('Read')]), update('더 본다', [tool('Bash')])], false)
+    expect(shape(done)).toEqual(['message:해 줘', `work:${first.id}`, 'text:답'])
+    expect(works(done)[0].parts.map((part) => part.text?.slice(0, 4) ?? null)).toEqual(['요요요요', null, '더 본다'])
+    // 도구 줄이 아직 안 온 요약도 답변으로 빼지 않는다
+    const live = build([message('user', '해 줘'), first, update('쓰는 중', [])], true)
+    expect(shape(live)).toEqual(['message:해 줘', `work:${first.id}`])
+  })
+
   it('끝난 차례: 중간 설명 글·도구는 묶음 하나, 마지막 글은 그 아래 답변', () => {
     const first = message('assistant', '찾아본다', [tool('Read')])
     const messages = [message('user', '고쳐 줘'), first, message('assistant', '', [tool('Bash')]), message('assistant', '고쳤다')]

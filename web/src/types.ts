@@ -258,6 +258,8 @@ export interface ChatMessage {
   unknownCommand?: { command: string }
   /** 로그인이 끊겨 Claude Code 가 남긴 API 오류 응답 (예 "Login reached its time limit · Please run /login"). 옛 서버 응답에는 없다 */
   isLoginNeeded?: true
+  /** text 가 claude 의 원문이 아니라 Claude Code 가 남긴 중간 안내 요약 (작업 묶음 안에 넣고 답변으로 보지 않는다). 옛 서버 응답에는 없다 */
+  isUpdate?: true
 }
 
 /** 세션 작업 폴더(scratchpad)의 파일 하나 (`GET /api/sessions/:id/files`) */

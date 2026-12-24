@@ -499,10 +499,10 @@ const READ_MESSAGE_LIMIT = 1_500
 export const READ_DEFAULT_COUNT = 6
 export const READ_MAX_COUNT = 20
 
-/** 세션 최근 대화: 사람·claude 글만 (도구 호출·시스템 줄 빼고) 뒤에서 count 개, 글은 앞 1,500자 */
+/** 세션 최근 대화: 사람·claude 글만 (도구 호출·중간 안내 요약·시스템 줄 빼고) 뒤에서 count 개, 글은 앞 1,500자 */
 export function recentConversationOf(messages: readonly ChatMessage[], count: number): { role: 'user' | 'assistant'; at: string; text: string; from: string | null; isQueued: boolean }[] {
   return messages
-    .filter((m): m is ChatMessage & { role: 'user' | 'assistant' } => (m.role === 'user' || m.role === 'assistant') && m.text.trim() !== '')
+    .filter((m): m is ChatMessage & { role: 'user' | 'assistant' } => (m.role === 'user' || m.role === 'assistant') && m.text.trim() !== '' && !m.isUpdate)
     .slice(-count)
     .map((m) => ({ role: m.role, at: m.timestamp, text: clip(m.text, READ_MESSAGE_LIMIT) ?? '', from: m.from?.name ?? null, isQueued: m.isQueued === true }))
 }

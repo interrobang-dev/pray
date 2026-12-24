@@ -14,6 +14,29 @@ import {
 const line = (record: unknown) => JSON.stringify(record)
 
 describe('parseMessages', () => {
+  it('keeps the update summary of a thinking block as an isUpdate text, never plain thinking', () => {
+    const assistant = (id: string, content: unknown[], extra: object = {}) => line({ type: 'assistant', uuid: `${id}-${content.length}`, timestamp: 't', message: { id, content }, ...extra })
+    const thinking = (text: string) => ({ type: 'thinking', thinking: text })
+    const tool = (id: string) => ({ type: 'tool_use', id, name: 'Bash', input: {} })
+    const updates = { thinkingDisplay: 'updates' }
+    const messages = parseMessages(
+      [
+        assistant('m1', [thinking('이제 고칩니다\n\n')], updates),
+        assistant('m1', [tool('t1')]),
+        assistant('m2', [thinking('속생각'), tool('t2')]),
+        assistant('m3', [thinking(''), tool('t3')], updates),
+        assistant('m4', [thinking('요약')], updates),
+        assistant('m4', [{ type: 'text', text: '원문' }]),
+      ].join('\n'),
+    )
+    expect(messages.map((m) => [m.text, m.isUpdate, m.toolUses.length])).toEqual([
+      ['이제 고칩니다', true, 1],
+      ['', undefined, 1],
+      ['', undefined, 1],
+      ['원문', undefined, 0],
+    ])
+  })
+
   it('builds user/assistant turns, merges assistant blocks by message id, attaches tool results', () => {
     const jsonl = [
       line({ type: 'user', uuid: 'u1', timestamp: 't1', message: { role: 'user', content: '안녕' } }),
