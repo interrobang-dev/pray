@@ -1,7 +1,7 @@
 /**
  * 앱 전체 Live(비서와 말로 대화)의 순수 함수: 상태 전이 `liveReducer`, 비서 상태 줄이기 `assistantStateOf`, 차례의 마지막 답 `lastReplyOf`.
  * 듣기(마이크)는 listening 일 때 연다 — 보낸 뒤·비서 작업 중에는 닫고, 읽는 중에는 끼어들기를 할 수 있을 때(canBargeIn)만 높은 문턱으로 연다.
- * 규칙 → .claude/rules/voice.md "앱 전체 Live". 마이크·요청·읽기는 useAssistantLive.ts
+ * 규칙 → .claude/rules/voice-live.md "앱 전체 Live". 마이크·요청·읽기는 useAssistantLive.ts
  */
 import { speakableText } from './speechText'
 import { attendanceOf, type ChatMessage, type Session } from './types'

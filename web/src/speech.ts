@@ -4,7 +4,7 @@ import { onDeviceKoreanVoices, pickSpeechVoice, speechChunks, speechErrorText } 
 
 /**
  * 비서 답 읽기(TTS). 엔진 둘 (설정 창 Voice 탭): PC 목소리(pcSpeech.ts, 이 PC 서버가 만든 소리 → .claude/rules/voice-pc.md) 또는
- * 기기 내장 음성 — 규칙 → .claude/rules/voice.md "앱 전체 Live". 기기 음성 경로:
+ * 기기 내장 음성 — 규칙 → .claude/rules/voice-live.md "앱 전체 Live". 기기 음성 경로:
  * - app: 안드로이드 앱 0.2.8+ 의 네이티브 TextToSpeech (`PrayApp.ttsSpeak`, 'pray-tts' 이벤트). 앱이 기기 내장 한국어 음성만 고른다
  * - browser: `speechSynthesis` 의 한국어이고 `localService === true` 인 음성 (클라우드 음성은 글을 밖으로 보낸다)
  * 고른 음성·속도는 읽을 때마다 speechSettings() 에서 읽는다 (설정 창 Voice 탭)

@@ -1,6 +1,6 @@
 /**
  * Live 답 읽기(TTS) 설정: 엔진(PC 목소리·기기 음성)과 엔진마다 고른 음성·읽기 속도. 이 기기 localStorage `pray.liveVoice` 에 둔다 (음성 목록이 기기마다 달라서).
- * 규칙 → .claude/rules/voice.md "앱 전체 Live". 설정 창 Voice 탭(VoiceTab.tsx)이 바꾸고 speech.ts 가 읽을 때마다 본다
+ * 규칙 → .claude/rules/voice-live.md "앱 전체 Live". 설정 창 Voice 탭(VoiceTab.tsx)이 바꾸고 speech.ts 가 읽을 때마다 본다
  */
 
 export type SpeechRate = 'slower' | 'slow' | 'normal' | 'fast'

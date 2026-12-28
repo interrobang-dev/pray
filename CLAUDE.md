@@ -50,7 +50,8 @@
 | `assistant-tools.md` | 비서가 사람 확인 뒤 화면 대신 하는 일(승인·질문 답·팀 세션 띄우기·끝내기·중지·모델·퇴근 세션에 보내기)·확인 없는 화면에 세션 열기(SSE `assistant-open`)·비서가 지시한 세션의 자동 보고(`assistantReport.ts`, `<pray-report>`) |
 | `screen-control.md` | PC 조작: 비서가 이 PC 화면을 보며 마우스·키보드를 대신 조작 — 비서 도구 `assistant_screen_*`·`/api/screen-control`(상태·Stop)·SSE `screen-control`·PowerShell 도우미(`screenHelper.ts`)·좌표 환산·사람이 마우스를 움직이면 멈추기·웹 카드(`ScreenControlCard.tsx`, 진행 요약·Stop·결과)·트레이 표시 카드와 멈춤 단축키(`desktop/src/screenControlCard.ts`) |
 | `live-call.md` | 앱 전체 Live 통화 카드(`LiveCall.tsx`, 얼굴·단계·파형·자막·음소거·따라가기·끊기)와 비서 지시 연출: 따라가는 화면 SSE `/api/assistant/live-follow`·보내기 전 연출 시간만큼 미루기(`liveShow.ts`)·그 세션 열기·입력칸에 치는 모습(`LiveTyping.tsx`) |
-| `voice.md` | 음성 입력(눌러서 말하기·Live 계속 듣고 자동 보내기): config `voice`·`/api/voice`·받아쓰기 힌트·whisper-server 수명(`whisperServer.ts`)·입력 상자 마이크·Live 버튼·Live 말 감지(VAD)·부분 자막·카운트다운·녹음 두 경로(브라우저·안드로이드 앱 브리지 계약 `PrayApp.voice*`) |
+| `voice.md` | 음성 입력(눌러서 말하기): config `voice`·`/api/voice`·받아쓰기 힌트·whisper-server 수명(`whisperServer.ts`)·입력 상자 마이크·녹음 두 경로(브라우저·안드로이드 앱 브리지 계약 `PrayApp.voice*`) |
+| `voice-live.md` | 앱 전체 Live: Live 버튼·단계·말 감지(VAD)·부분 자막·자동 보내기·답 읽기(TTS)·끼어들기·목소리·속도·앱 브리지 |
 | `voice-pc.md` | PC 목소리(Supertonic 3, onnxruntime-node): 모델 받기(`ttsModel.ts`, `~/.claude/pray/tts/`)·워커 수명(`ttsServer.ts`·`ttsWorker.ts`)·`/api/voice/tts*`·화면 읽기와 기기 음성으로 넘어가기(`pcSpeech.ts`)·안드로이드 AudioContext |
 
 저절로 읽히는 경로는 각 파일 머리의 `paths:` 를 본다.

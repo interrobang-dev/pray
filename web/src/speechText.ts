@@ -1,6 +1,6 @@
 /**
  * 비서 답 읽기(TTS)의 순수 함수: 마크다운 답 → 소리로 읽기 좋은 글, 끊어 읽을 조각, 기기 내장 한국어 음성 고르기.
- * 규칙 → .claude/rules/voice.md "앱 전체 Live". 읽기 자체는 speech.ts
+ * 규칙 → .claude/rules/voice-live.md "앱 전체 Live". 읽기 자체는 speech.ts
  */
 
 /** 이보다 긴 인라인 코드는 읽지 않는다 (명령·식별자 한두 낱말만 읽는다) */

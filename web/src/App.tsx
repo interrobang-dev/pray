@@ -426,7 +426,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   const [reorderDrag, setReorderDrag] = useState<{ scope: ReorderScope; id: string; dropIndex: number | null } | null>(null)
   const listRef = useRef<HTMLUListElement>(null)
   const isNarrow = useMediaQuery(NARROW_QUERY)
-  /** 앱 전체 Live (헤더 Live 버튼·통화 카드 → voice.md "앱 전체 Live"·live-call.md) */
+  /** 앱 전체 Live (헤더 Live 버튼·통화 카드 → voice-live.md "앱 전체 Live"·live-call.md) */
   const assistantLive = useAssistantLive({ sessions: snapshot.sessions, ensureAssistant })
   /** 마우스가 없는 기기. 세션 줄 ⋯ 는 hover 로 나타나서 두지 않는다 */
   const isTouch = useMediaQuery(TOUCH_QUERY)

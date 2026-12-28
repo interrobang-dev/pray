@@ -1,6 +1,6 @@
 /**
  * Live 음성 입력(계속 듣기 → 말 감지 → 받아쓰기 → 카운트다운 → 자동 보내기)의 순수 함수.
- * 말소리 감지(VAD) 상태 기계 `LiveVad`(끼어들기 문턱 포함), 부분 자막 요청 판정, 끼어든 말의 되울림 판정 `isEchoOfReply`. 규칙 → .claude/rules/voice.md
+ * 말소리 감지(VAD) 상태 기계 `LiveVad`(끼어들기 문턱 포함), 부분 자막 요청 판정, 끼어든 말의 되울림 판정 `isEchoOfReply`. 규칙 → .claude/rules/voice-live.md
  * 마이크·브리지·요청은 voiceLiveInput.ts
  */
 import { SPEECH_RMS, VOICE_SAMPLE_RATE } from './voice'

@@ -32,7 +32,7 @@ import { isEchoOfReply } from './voiceLive'
 import { liveKind, useLiveListen } from './voiceLiveInput'
 
 /**
- * 앱 전체 Live: 헤더 Live 버튼 하나로 비서 세션과 말로 대화한다. 규칙 → .claude/rules/voice.md "앱 전체 Live", 통화 카드·따라가기 → live-call.md
+ * 앱 전체 Live: 헤더 Live 버튼 하나로 비서 세션과 말로 대화한다. 규칙 → .claude/rules/voice-live.md "앱 전체 Live", 통화 카드·따라가기 → live-call.md
  * 듣기(useLiveListen) → 받아쓴 말을 바로 비서 입력으로(sessionInput 줄) → 비서 작업 중 쉬기(도중에 한 말은 적히는 대로 읽기) → 차례 끝 → 마지막 답 읽기(speech.ts) → 다시 듣기.
  * 따라가기를 켜 두면 서버의 보내기 연출(show)을 받는다 (App 이 그 세션을 연다)
  */

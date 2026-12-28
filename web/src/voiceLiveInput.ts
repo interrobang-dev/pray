@@ -5,7 +5,7 @@ import { micFailure, openMicrophone, transcribe, type VoiceKind } from './voiceI
 import { BARGE_TAIL_GUARD_MS, isReadyToSend, LiveVad, shouldRequestPartial } from './voiceLive'
 
 /**
- * Live 듣기 엔진 (앱 전체 Live, useAssistantLive.ts 가 쓴다). 규칙 → .claude/rules/voice.md
+ * Live 듣기 엔진 (앱 전체 Live, useAssistantLive.ts 가 쓴다). 규칙 → .claude/rules/voice-live.md
  * 계속 듣기 → 말 감지(LiveVad) → 말하는 동안 1초마다 부분 자막 → 말 끝 → 받아쓰기 → 받아쓴 말 한 번(onUtterance).
  * 마이크 경로는 눌러서 말하기와 같다: A 브라우저(getUserMedia), B 안드로이드 앱 브리지(`PrayApp.voiceLiveStart`, 'pray-voice-live' 이벤트의 pcm 조각)
  */
