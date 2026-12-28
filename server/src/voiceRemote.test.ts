@@ -65,7 +65,7 @@ describe('VoiceRemote.status', () => {
 describe('VoiceRemote.transcribe·synthesize', () => {
   it('힌트·partial 을 쿼리로, wav 를 본문 그대로 넘기고 응답을 그대로 준다', async () => {
     const { remote, fetchMock } = setup(async () => json({ text: '승인' }))
-    const reply = await remote.transcribe(Buffer.from('RIFF'), 'Andrew, Pray', true, signal())
+    const reply = await remote.transcribe(Buffer.from('RIFF'), 'Andrew, Pray', { isPartial: true, isLive: false }, signal())
     expect(reply.status).toBe(200)
     expect(JSON.parse(reply.body.toString())).toEqual({ text: '승인' })
     const [url, init] = fetchMock.mock.calls[0]
@@ -76,6 +76,19 @@ describe('VoiceRemote.transcribe·synthesize', () => {
     expect(Buffer.from(init?.body as Uint8Array).toString()).toBe('RIFF')
   })
 
+  it('Live 가 보낼 말이면 live=1 을 같이 넘긴다 (추임새 거르기는 받는 쪽이 한다)', async () => {
+    let asked = ''
+    const remote = new VoiceRemote('http://1-home:4710', {
+      now: () => 0,
+      fetch: (async (url: string) => {
+        asked = url
+        return Response.json({ text: '' })
+      }) as typeof fetch,
+    })
+    await remote.transcribe(Buffer.alloc(0), '', { isPartial: false, isLive: true }, new AbortController().signal)
+    expect(new URL(asked).searchParams.get('live')).toBe('1')
+    expect(new URL(asked).searchParams.has('partial')).toBe(false)
+  })
   it('받는 쪽 { message } 실패는 상태·문구 그대로', async () => {
     const { remote } = setup(async () => json({ message: "PC voice isn't downloaded" }, 404))
     const reply = await remote.synthesize({ text: '가', voice: 'F1', speed: 1 }, signal())
@@ -92,19 +105,19 @@ describe('VoiceRemote.transcribe·synthesize', () => {
 
   it('401·403 은 502 문구로 (화면이 이 PC 로그인으로 읽지 않게)', async () => {
     const { remote } = setup(async () => json({ message: 'Login required' }, 401))
-    await expect(remote.transcribe(Buffer.alloc(0), '', false, signal())).rejects.toThrow(new VoiceRemoteError('The voice PC (1-home) refused the request (HTTP 401)'))
+    await expect(remote.transcribe(Buffer.alloc(0), '', { isPartial: false, isLive: false }, signal())).rejects.toThrow(new VoiceRemoteError('The voice PC (1-home) refused the request (HTTP 401)'))
   })
 
   it('message 없는 실패는 영어 문구로', async () => {
     const { remote } = setup(async () => new Response('<html>', { status: 500, headers: { 'content-type': 'text/html' } }))
-    await expect(remote.transcribe(Buffer.alloc(0), '', false, signal())).rejects.toThrow('Transcription failed on 1-home (HTTP 500)')
+    await expect(remote.transcribe(Buffer.alloc(0), '', { isPartial: false, isLive: false }, signal())).rejects.toThrow('Transcription failed on 1-home (HTTP 500)')
   })
 
   it('연결 실패·시간 초과', async () => {
     const unreachable = setup(async () => {
       throw new TypeError('fetch failed')
     })
-    await expect(unreachable.remote.transcribe(Buffer.alloc(0), '', false, signal())).rejects.toThrow("Couldn't reach the voice PC (1-home)")
+    await expect(unreachable.remote.transcribe(Buffer.alloc(0), '', { isPartial: false, isLive: false }, signal())).rejects.toThrow("Couldn't reach the voice PC (1-home)")
     const slow = setup(async () => {
       throw new DOMException('timed out', 'TimeoutError')
     })
@@ -119,7 +132,7 @@ describe('VoiceRemote.transcribe·synthesize', () => {
           init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
         }),
     )
-    const pending = remote.transcribe(Buffer.alloc(0), '', true, controller.signal)
+    const pending = remote.transcribe(Buffer.alloc(0), '', { isPartial: true, isLive: false }, controller.signal)
     controller.abort()
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
   })

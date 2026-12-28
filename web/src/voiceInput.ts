@@ -172,11 +172,14 @@ export function fetchVoiceAvailable(): Promise<boolean> {
 
 export type VoiceState = 'idle' | 'starting' | 'recording' | 'transcribing'
 
-/** 받아쓰기 API. 성공이면 글(빈 글일 수 있다), 실패면 던진다 (영어 문구). isPartial = Live 부분 자막 (서버가 로그를 안 남기고, 끊기면 whisper 에 안 보낸다) */
-export async function transcribe(wav: Uint8Array, sessionId: string, signal: AbortSignal, isPartial = false): Promise<string> {
+/**
+ * 받아쓰기 API. 성공이면 글(말이 없거나 지어낸 문구면 빈 글), 실패면 던진다 (영어 문구).
+ * live = Live 가 자동으로 보낼 말 (서버가 추임새도 빈 글로), partial = Live 부분 자막 (서버가 로그를 안 남기고, 끊기면 whisper 에 안 보낸다)
+ */
+export async function transcribe(wav: Uint8Array, sessionId: string, signal: AbortSignal, mode?: 'live' | 'partial'): Promise<string> {
   let response: Response
   try {
-    response = await fetch(`/api/voice/transcribe?sessionId=${encodeURIComponent(sessionId)}${isPartial ? '&partial=1' : ''}`, {
+    response = await fetch(`/api/voice/transcribe?sessionId=${encodeURIComponent(sessionId)}${mode ? `&${mode}=1` : ''}`, {
       method: 'POST',
       headers: { 'Content-Type': 'audio/wav' },
       body: new Blob([wav as Uint8Array<ArrayBuffer>], { type: 'audio/wav' }),

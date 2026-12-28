@@ -83,9 +83,10 @@ export class VoiceRemote {
   }
 
   /** 받아쓰기 넘기기: 이 PC 가 만든 힌트를 ?prompt= 로 (받는 쪽 세션 목록에는 이 PC 의 세션이 없다) */
-  transcribe(wav: Buffer, prompt: string, isPartial: boolean, signal: AbortSignal): Promise<RemoteReply> {
+  transcribe(wav: Buffer, prompt: string, { isPartial, isLive }: { isPartial: boolean; isLive: boolean }, signal: AbortSignal): Promise<RemoteReply> {
     const query = new URLSearchParams({ prompt })
     if (isPartial) query.set('partial', '1')
+    if (isLive) query.set('live', '1')
     return this.forward(`/api/voice/transcribe?${query}`, { 'content-type': 'audio/wav' }, wav, REMOTE_TRANSCRIBE_TIMEOUT_MS, signal, 'Transcription failed')
   }
 

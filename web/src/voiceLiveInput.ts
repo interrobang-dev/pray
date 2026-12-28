@@ -223,7 +223,7 @@ export function useLiveListen({ isActive, isStrict = false, onBargeIn, onStarted
       if (!hasSpeech(samples)) return
       pendingFinals += 1
       // 받은 차례대로 잇는다 (끊어 보낸 긴 말이 뒤섞이지 않게)
-      const request = transcribe(encodeWav(samples), sessionRef.current ?? '', controller.signal)
+      const request = transcribe(encodeWav(samples), sessionRef.current ?? '', controller.signal, 'live')
       finals = finals.then(async () => {
         try {
           const text = await request
@@ -247,7 +247,7 @@ export function useLiveListen({ isActive, isStrict = false, onBargeIn, onStarted
       const own = new AbortController()
       partial = own
       lastPartialAt = Date.now()
-      transcribe(encodeWav(samples), sessionRef.current ?? '', own.signal, true)
+      transcribe(encodeWav(samples), sessionRef.current ?? '', own.signal, 'partial')
         .then((text) => {
           if (!isStopped && id === utteranceId && vad.isSpeaking && text) setCaption(text)
         })

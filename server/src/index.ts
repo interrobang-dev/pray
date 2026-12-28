@@ -153,6 +153,7 @@ import { dataDir } from '@pray/host/dataDir'
 import { createFocusFolder, focusDirOf, isInFocusDir } from '@pray/host/focusZone'
 import { readConfig } from './config.js'
 import { buildVoicePrompt, cleanTranscript, MAX_PROMPT_CHARS, MAX_VOICE_BYTES, onDutyVoiceWords, MAX_VOICE_SECONDS, wavPcmBytes, type VoiceContext } from './voice.js'
+import { transcribeSpeech } from './voiceFilter.js'
 import { makeWhisperServer, VoiceError } from './whisperServer.js'
 import { RELAY_HEADER, VoiceRemote, VoiceRemoteError, type RemoteReply } from './voiceRemote.js'
 import { parseTtsRequest, TTS_MODEL_BYTES, TTS_VOICES } from './tts.js'
@@ -2016,7 +2017,8 @@ async function onDutyWordsFor(assistantId: string): Promise<string[]> {
 
 /**
  * 받아쓰기: 본문 = 16kHz mono 16bit PCM wav (60초까지) → `{ text }` (빈 글일 수 있다). 힌트는 ?sessionId= 세션의 이름·역할·팀·파트 + 고정 낱말.
- * ?partial=1 = Live 부분 자막 (로그 없음, 끊긴 요청은 whisper 에 안 보냄).
+ * ?partial=1 = Live 부분 자막 (로그 없음, 끊긴 요청은 whisper 에 안 보냄). ?live=1 = Live 가 자동으로 보낼 말 (추임새도 버린다).
+ * 사람 말이 없거나 지어낸 문구면 빈 글 (voiceFilter.ts)
  * whisper-server 는 첫 요청 때 띄우고, 요청은 한 번에 하나씩 보낸다
  */
 app.post('/api/voice/transcribe', async (req, res) => {
@@ -2058,10 +2060,11 @@ app.post('/api/voice/transcribe', async (req, res) => {
   }
   // Live 부분 자막(?partial=1): 성공 로그를 남기지 않고(1초마다 온다), 차례가 오기 전에 화면이 끊었으면 whisper 에 보내지 않는다
   const isPartial = req.query.partial === '1'
+  const isLive = req.query.live === '1'
   if (voiceRemote) {
     const prompt = buildVoicePrompt(await voiceContextOf(sessionId ?? null))
     const startedAt = Date.now()
-    const reply = await sendRemoteReply(res, () => voiceRemote.transcribe(wav, prompt, isPartial, closeSignal(res)))
+    const reply = await sendRemoteReply(res, () => voiceRemote.transcribe(wav, prompt, { isPartial, isLive }, closeSignal(res)))
     if (reply?.status === 200 && !isPartial) console.log(`받아쓰기(${voiceRemote.name}) ${(pcmBytes / 32000).toFixed(1)}초, ${Date.now() - startedAt}ms`)
     return
   }
@@ -2073,11 +2076,11 @@ app.post('/api/voice/transcribe', async (req, res) => {
   if (!whisper) return // remote 모드가 아니면 맨 위에서 404 로 걸렀다 (타입 좁히기)
   try {
     const startedAt = Date.now()
-    const raw = await whisper.transcribe(wav, prompt, isPartial ? () => isClosed : undefined)
-    if (raw === null) return
-    const text = cleanTranscript(raw)
-    if (!isPartial) console.log(`받아쓰기 ${(pcmBytes / 32000).toFixed(1)}초 → ${text.length}자, ${Date.now() - startedAt}ms`)
-    res.json({ text })
+    const seconds = pcmBytes / 32000
+    const result = await transcribeSpeech(whisper, wav, { prompt, seconds, isLive: isLive && !isPartial, clean: cleanTranscript, isCancelled: isPartial ? () => isClosed : undefined })
+    if (result === null) return
+    if (!isPartial) console.log(`받아쓰기 ${seconds.toFixed(1)}초 → ${result.dropped ? `버림(${result.dropped})` : `${result.text.length}자`}, ${Date.now() - startedAt}ms`)
+    res.json({ text: result.text })
   } catch (error) {
     if (!(error instanceof VoiceError)) console.error(`받아쓰기 실패: ${error}`)
     res.status(502).json({ message: error instanceof VoiceError ? error.message : 'Transcription failed' })

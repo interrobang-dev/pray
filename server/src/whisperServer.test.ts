@@ -109,3 +109,60 @@ describe('WhisperServer', () => {
     expect(world.inferences.map((i) => i.prompt)).toEqual(['a', 'final'])
   })
 })
+
+describe('hasSpeech (VAD)', () => {
+  const vadModel = 'C:/ggml-silero.bin'
+  /** speechMs = 소리에 있는 가장 긴 말. isVadLoaded false = -vm 없이 뜬 서버 (VAD 요청이 늘 500) */
+  function vadWorld(opts: { speechMs: number; isVadLoaded?: boolean; initial?: 'ok' | 'down' }) {
+    const world = fakeWorld({ initial: opts.initial ?? 'ok', readyAfterSpawnMs: 500 })
+    const origFetch = world.deps.fetch!
+    const asked: number[] = []
+    world.deps.vadModel = vadModel
+    world.deps.fetch = (async (url: string, init?: RequestInit) => {
+      const form = init?.body as FormData | undefined
+      if (!form?.has('vad')) return origFetch(url, init)
+      expect(Number(form.get('audio_ctx'))).toBeGreaterThan(1500)
+      const minMs = Number(form.get('vad_min_speech_duration_ms'))
+      const isProbe = (form.get('file') as File).size > wav.length
+      if (!isProbe) asked.push(minMs)
+      const isSpeech = opts.isVadLoaded === false || (!isProbe && opts.speechMs >= minMs)
+      return isSpeech ? Response.json({ error: 'failed to process audio' }, { status: 500 }) : Response.json({ text: '' })
+    }) as typeof fetch
+    return { ...world, asked }
+  }
+  it('500 이면 말이 있고 200 빈 글이면 없다', async () => {
+    const world = vadWorld({ speechMs: 150 })
+    const server = new WhisperServer(config, world.deps)
+    expect(await server.hasSpeech(wav, 100)).toBe(true)
+    expect(await server.hasSpeech(wav, 400)).toBe(false)
+    expect(world.asked).toEqual([100, 400])
+    expect(world.inferences).toEqual([])
+  })
+  it('무음에도 500 이면(VAD 없이 뜬 서버) 판정하지 않는다', async () => {
+    const world = vadWorld({ speechMs: 0, isVadLoaded: false })
+    expect(await new WhisperServer(config, world.deps).hasSpeech(wav, 100)).toBeNull()
+    expect(world.asked).toEqual([])
+  })
+  it('모델이 없으면 묻지 않고 null, 요청이 실패해도 null', async () => {
+    const none = vadWorld({ speechMs: 500 })
+    expect(await new WhisperServer(config, { ...none.deps, vadModel: null }).hasSpeech(wav, 100)).toBeNull()
+    const broken = vadWorld({ speechMs: 500 })
+    const okFetch = broken.deps.fetch!
+    broken.deps.fetch = (async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/inference')) throw new TypeError('fetch failed')
+      return okFetch(url, init)
+    }) as typeof fetch
+    expect(await new WhisperServer(config, broken.deps).hasSpeech(wav, 100)).toBeNull()
+  })
+  it('띄울 때 -vm 만 주고 --vad 는 켜지 않는다', async () => {
+    const world = vadWorld({ speechMs: 0, initial: 'down' })
+    expect(await new WhisperServer(config, world.deps).hasSpeech(wav, 100)).toBe(false)
+    expect(world.spawns[0].slice(-2)).toEqual(['-vm', vadModel])
+    expect(world.spawns[0]).not.toContain('--vad')
+  })
+  it('끊긴 요청은 보내지 않고 null', async () => {
+    const world = vadWorld({ speechMs: 500 })
+    expect(await new WhisperServer(config, world.deps).hasSpeech(wav, 100, () => true)).toBeNull()
+    expect(world.asked).toEqual([])
+  })
+})
