@@ -1,7 +1,7 @@
 import { app, BrowserWindow, Menu, Notification, Tray, dialog, nativeImage, nativeTheme, powerMonitor, shell, type NativeImage } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import { execSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -453,6 +453,13 @@ const prayToasts = new PrayToasts({
   },
   bundleIcon: (kind) => noticeDataUrl(kind),
   openWindow: () => void showWindow(),
+  onSwallowedClick: () => {
+    try {
+      appendFileSync(join(logDir, 'toast.log'), `${new Date().toISOString()} swallowed click\n`)
+    } catch (error) {
+      console.warn(`toast.log 를 못 썼다: ${String(error)}`)
+    }
+  },
 })
 
 /** 알림 하나를 Pray 토스트로 띄운다 (위치·크기·시간·소리는 지금 설정). 소리 파일이 없으면 shell.beep */

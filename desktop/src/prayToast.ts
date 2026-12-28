@@ -60,6 +60,8 @@ export interface PrayToastDeps {
   bundleIcon: (kind: NoticeRingKind | null) => string
   /** 묶음 카드를 누르면 (창만 연다) */
   openWindow: () => void
+  /** Windows 가 버린 클릭을 대신 눌렀을 때 (기록용) */
+  onSwallowedClick: () => void
 }
 
 interface Card {
@@ -76,6 +78,9 @@ interface Card {
 }
 
 const MORE_KEY = 'more'
+
+const WM_MOUSEACTIVATE = 0x0021
+const WM_LBUTTONDOWN = 0x0201
 
 export class PrayToasts {
   private items: ToastItem[] = []
@@ -234,6 +239,11 @@ export class PrayToasts {
       },
     })
     win.setAlwaysOnTop(true, 'pop-up-menu')
+    // 활성화하지 않는 창은 바깥 창(HWND)에 닿은 클릭을 Windows 에 "버려라"(MA_NOACTIVATEANDEAT)로 답한다. 평소에는 그 위의 웹 화면용 자식 창이
+    // 먼저 받아 문제없지만, 자식 창이 빠지거나 가려진 동안은 본문도 × 도 안 눌린다. 이 메시지는 버려질 클릭에만 바깥 창으로 온다 — 대신 누른다
+    win.hookWindowMessage(WM_MOUSEACTIVATE, (_wParam, lParam) => {
+      if (lParam.readUInt16LE(2) === WM_LBUTTONDOWN) this.clickAtCursor(win)
+    })
     win.webContents.on('will-navigate', (event) => event.preventDefault())
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     win.webContents.on('page-title-updated', (event, title) => {
@@ -247,6 +257,16 @@ export class PrayToasts {
       this.dropCard(key)
     })
     return win
+  }
+
+  /** 커서 아래의 것을 페이지 안에서 누른다 (Windows 가 버린 클릭 대신) */
+  private clickAtCursor(win: BrowserWindow): void {
+    const point = screen.getCursorScreenPoint()
+    const bounds = win.getContentBounds()
+    win.webContents
+      .executeJavaScript(`document.elementFromPoint(${point.x - bounds.x}, ${point.y - bounds.y})?.click()`)
+      .catch((error: unknown) => console.warn(`토스트의 버려진 클릭을 못 전했다: ${String(error)}`))
+    this.deps.onSwallowedClick()
   }
 
   private render(card: Card, content: ToastCard, hasSound: boolean): void {
