@@ -146,4 +146,58 @@ describe('TtsServer', () => {
     await expect(a).rejects.toThrow('The PC voice timed out after 30s')
     expect(world.children[0].killed).toBe(true)
   })
+
+  it('같은 짧은 글은 워커에 다시 보내지 않고, 앞 요청이 만드는 중이어도 바로 준다', async () => {
+    const world = fakeWorld({ autoReady: true })
+    const server = new TtsServer('C:/model', world.deps)
+    const first = server.synthesize(request('네'))
+    await tick()
+    await tick()
+    const child = world.children[0]
+    child.emit('message', { type: 'audio', id: child.sent[0].id, wav: new Uint8Array([7]) })
+    await first
+    void server.synthesize(request('다른 말'))
+    expect([...(await server.synthesize(request('네')))!]).toEqual([7])
+    await tick()
+    expect(child.sent.map((m) => m.text)).toEqual(['네', '다른 말'])
+  })
+
+  it('목소리·속도가 다르거나 긴 글이면 다시 만든다', async () => {
+    const world = fakeWorld({ autoReady: true, autoAudio: true })
+    const server = new TtsServer('C:/model', world.deps)
+    const long = '가'.repeat(31)
+    await server.synthesize(request('네'))
+    await server.synthesize({ ...request('네'), voice: 'M1' })
+    await server.synthesize({ ...request('네'), speed: 0.95 })
+    await server.synthesize(request(long))
+    await server.synthesize(request(long))
+    expect(world.children[0].sent).toHaveLength(5)
+  })
+
+  it('담아 둔 소리로 답해도 꺼진 워커를 깨우고, 다시 쉬면 끈다', async () => {
+    const world = fakeWorld({ autoReady: true, autoAudio: true })
+    const server = new TtsServer('C:/model', world.deps)
+    await server.synthesize(request('네'))
+    world.fire(TTS_IDLE_MS)
+    await tick()
+    expect((await server.synthesize(request('네')))?.toString()).toBe('네')
+    expect(world.children).toHaveLength(2)
+    expect(world.children[1].sent).toHaveLength(0)
+    world.fire(TTS_IDLE_MS)
+    expect(world.children[1].killed).toBe(true)
+  })
+
+  it('실패한 요청은 담지 않는다', async () => {
+    const world = fakeWorld({ autoReady: true })
+    const server = new TtsServer('C:/model', world.deps)
+    const a = server.synthesize(request('네'))
+    await tick()
+    await tick()
+    const child = world.children[0]
+    child.emit('message', { type: 'error', id: child.sent[0].id, message: 'bad' })
+    await expect(a).rejects.toThrow("Couldn't make the PC voice")
+    void server.synthesize(request('네'))
+    await tick()
+    expect(child.sent).toHaveLength(2)
+  })
 })
