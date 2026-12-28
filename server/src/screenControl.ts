@@ -24,11 +24,14 @@ import type { ScreenLogEntry } from './screenLog.js'
 /**
  * PC 조작(Screen control)의 상태와 진행. 사람이 확인한 지시 하나 = 조작 하나(run), 한 번에 하나만.
  * 비서가 보기·동작·끝을 부르고, 사람은 언제든 멈춘다: Stop(stop) 또는 마우스를 직접 움직이기(넘겨받기).
+ * 모드(turnOnMode)를 켜 두면 켠 것이 승낙이라 조작마다 확인하지 않는다. 마우스는 하던 조작만, Stop 은 모드까지 끝낸다.
  * 서버 메모리에만 있다 — 서버를 재시작하면 조작도 끝난다
  */
 
 /** 비서가 이만큼 아무 도구도 부르지 않으면 멈춘다 (끝 도구를 잊거나 사람이 답하지 않은 확인이 계속 살아 있지 않게) */
 export const SCREEN_IDLE_MS = 5 * 60_000
+/** 모드를 켜 둔 채 조작·도구 호출이 이만큼 없으면 끈다 (켜 둔 것을 잊어도 확인 없는 조작이 계속 열려 있지 않게) */
+export const SCREEN_MODE_IDLE_MS = 30 * 60_000
 /** 조작 중 커서를 보는 간격 (서버가 tick 을 이 간격으로 부른다) */
 export const SCREEN_TICK_MS = 500
 /** 동작 뒤 화면이 가라앉기를 기다렸다 찍는다: 이 간격으로 비교해 */
@@ -49,6 +52,9 @@ export type ScreenPhase = 'thinking' | 'acting'
 
 export type ScreenStopReason = 'user' | 'mouse' | 'timeout' | 'assistant' | 'error'
 
+/** user = Stop·단축키, assistant = 비서가 끔·비서 세션이 끝나거나 바뀜, timeout = SCREEN_MODE_IDLE_MS, error = 도우미가 죽음 */
+export type ScreenModeEndReason = 'user' | 'assistant' | 'timeout' | 'error'
+
 /** 화면·트레이가 받는 상태 (그림·창 제목은 싣지 않는다 — 폰에는 요약만). message 는 화면 글자라 영어, goal·notes·summary 는 비서가 쓴 글 그대로 */
 export interface ScreenControlState {
   id: string | null
@@ -62,6 +68,13 @@ export interface ScreenControlState {
   summary: string | null
   stopReason: ScreenStopReason | null
   message: string | null
+  /** 모드가 켜져 있는지. 위 칸들은 모드 안의 조작에도 그대로 쓴다 */
+  isMode: boolean
+  /** 켤 때마다 새로 만들고, 끈 뒤에도 다음에 켤 때까지 남는다 */
+  modeId: string | null
+  modeStartedAt: string | null
+  modeEndedAt: string | null
+  modeEndReason: ScreenModeEndReason | null
 }
 
 const STOP_MESSAGES: Record<ScreenStopReason, string> = {
@@ -78,9 +91,17 @@ const STOPPED_TEXTS: Record<ScreenStopReason, string> = {
   user: `사람이 멈췄다. 더 조작하지 말고 어디까지 했는지 짧게 말한 뒤 어떻게 할지 물어라. ${RESTART_HINT}`,
   mouse: `사람이 멈췄다 (마우스를 직접 움직여 넘겨받았다). 더 조작하지 말고 어디까지 했는지 짧게 말한 뒤 어떻게 할지 물어라. ${RESTART_HINT}`,
   timeout: `5분 동안 아무 동작이 없어 조작이 끝났다. ${RESTART_HINT}`,
-  assistant: `비서 세션이 바뀌어 조작이 끝났다. ${RESTART_HINT}`,
+  assistant: `PC 조작 모드를 껐거나 비서 세션이 바뀌어 조작이 끝났다. ${RESTART_HINT}`,
   error: `화면 도우미가 멈춰 조작이 끝났다. 사람에게 알려라. ${RESTART_HINT}`,
 }
+
+const MODE_WAIT_HINT = 'PC 조작 모드는 켜져 있지만 스스로 다시 시작하지 마라. 사람이 다음 지시를 하면 assistant_prepare_screen_control 로 바로 시작해라.'
+/** 조작은 멈췄고 모드는 남았을 때 */
+const MODE_KEPT_TEXTS: Partial<Record<ScreenStopReason, string>> = {
+  mouse: `사람이 멈췄다 (마우스를 직접 움직여 넘겨받았다). 더 조작하지 말고 어디까지 했는지 짧게 말한 뒤 차례를 끝내라. ${MODE_WAIT_HINT}`,
+  timeout: `5분 동안 아무 동작이 없어 이 조작은 끝났다. ${MODE_WAIT_HINT}`,
+}
+const MODE_OFF_TEXT = 'PC 조작 모드도 꺼져 이제 지시마다 확인을 받아야 한다.'
 
 /** 도구 호출 거절 (문구는 비서가 읽는다) */
 export class ScreenRefusal extends Error {
@@ -137,6 +158,14 @@ interface Run {
   lastUsedAt: number
 }
 
+interface Mode {
+  id: string
+  /** 마지막으로 조작을 시작했거나 도구를 부른 때 */
+  lastUsedAt: number
+  /** 사람이 마우스로 멈춘 뒤 아직 새로 말하지 않았다 — 비서가 스스로 다시 시작하지 못하게 한다 */
+  isWaitingForHuman: boolean
+}
+
 const IDLE_STATE: ScreenControlState = {
   id: null,
   status: 'idle',
@@ -148,6 +177,11 @@ const IDLE_STATE: ScreenControlState = {
   summary: null,
   stopReason: null,
   message: null,
+  isMode: false,
+  modeId: null,
+  modeStartedAt: null,
+  modeEndedAt: null,
+  modeEndReason: null,
 }
 
 /** 멈추면 바로 깨는 잠자기 */
@@ -167,6 +201,9 @@ export function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
 export class ScreenControl {
   private current: ScreenControlState = IDLE_STATE
   private run: Run | null = null
+  private mode: Mode | null = null
+  /** 지금(또는 마지막) 조작을 모드 안에서 시작했는지 */
+  private isRunInMode = false
 
   constructor(private readonly deps: ScreenControlDeps) {}
 
@@ -183,15 +220,40 @@ export class ScreenControl {
     const line = parseLine(goal, MAX_GOAL)
     if (!line) throw new ScreenRefusal(400, 'invalid', `goal 은 1~${MAX_GOAL}자 한 줄`)
     if (this.run) throw new ScreenRefusal(409, 'active', '이미 PC 를 조작하는 중이다. 그 조작을 assistant_screen_finish 로 끝낸 뒤 해라')
+    if (this.mode?.isWaitingForHuman) throw new ScreenRefusal(409, 'stopped', `사람이 마우스로 멈춘 뒤 아직 새로 말하지 않았다. ${MODE_WAIT_HINT}`)
     return line
   }
 
-  /** 사람이 확인한 지시 하나를 시작한다 */
+  /** 모드를 켠다 (켜는 것이 승낙이다 — 부르는 쪽이 사람의 버튼이나 확인을 받았다). 이미 켜져 있으면 그대로 */
+  turnOnMode(): ScreenControlState {
+    if (this.mode) return this.current
+    if (this.run) throw new ScreenRefusal(409, 'active', '이미 PC 를 조작하는 중이다. 그 조작을 끝낸 뒤 켜라')
+    const id = randomUUID().slice(0, 8)
+    this.mode = { id, lastUsedAt: this.deps.now(), isWaitingForHuman: false }
+    this.log(id, { action: 'mode-on', result: 'ok' })
+    this.update({ ...IDLE_STATE, isMode: true, modeId: id, modeStartedAt: this.timeText() })
+    return this.current
+  }
+
+  /** 비서가 사람의 말대로 모드를 끈다 (하던 조작도 멈춘다). 꺼져 있으면 아무것도 하지 않고 false */
+  turnOffMode(): boolean {
+    return this.mode !== null && this.stop('assistant', 'Stopped: PC control mode was turned off')
+  }
+
+  /** 비서에게 사람의 새 말이 왔다 */
+  noteHumanPrompt(): void {
+    if (this.mode) this.mode.isWaitingForHuman = false
+  }
+
+  /** 사람이 확인한(또는 모드 중의) 지시 하나를 시작한다 */
   start(goal: string): ScreenControlState {
     const line = this.checkStart(goal)
     const id = randomUUID().slice(0, 8)
     this.run = { id, driver: this.deps.openDriver(), abort: new AbortController(), expected: null, shot: null, isBusy: false, isPolling: false, stopReason: null, lastUsedAt: this.deps.now() }
-    this.update({ ...IDLE_STATE, id, status: 'active', phase: 'thinking', goal: line, startedAt: this.timeText() })
+    this.isRunInMode = this.mode !== null
+    if (this.mode) this.mode.lastUsedAt = this.deps.now()
+    const { isMode, modeId, modeStartedAt, modeEndedAt, modeEndReason } = this.current
+    this.update({ ...IDLE_STATE, isMode, modeId, modeStartedAt, modeEndedAt, modeEndReason, id, status: 'active', phase: 'thinking', goal: line, startedAt: this.timeText() })
     return this.current
   }
 
@@ -225,7 +287,7 @@ export class ScreenControl {
         let partial: ScreenPartial | undefined
         for (const [index, action] of actions.entries()) {
           // 마지막 동작의 줄은 찍기까지 끝난 뒤 남긴다 (logged)
-          if (index > 0) this.log(run, entry)
+          if (index > 0) this.log(run.id, entry)
           entry = { action: action.kind, note, result: 'ok' }
           if (isBatch) entry.step = `${index + 1}/${actions.length}`
           if ('at' in action) entry.at = action.at
@@ -303,16 +365,29 @@ export class ScreenControl {
     })
   }
 
-  /** 멈춘다. 진행 중이 아니면 false */
-  stop(reason: ScreenStopReason): boolean {
-    if (!this.run) return false
-    this.end({ status: 'stopped', stopReason: reason, message: STOP_MESSAGES[reason] })
+  /** 멈춘다. mouse·timeout 은 하던 조작만, 나머지는 모드도 끈다. 멈추거나 끈 것이 없으면 false */
+  stop(reason: ScreenStopReason, message = STOP_MESSAGES[reason]): boolean {
+    const { mode } = this
+    const isModeEnding = mode !== null && reason !== 'mouse' && reason !== 'timeout'
+    if (!this.run && !isModeEnding) return false
+    if (mode && reason === 'mouse') mode.isWaitingForHuman = true
+    // 조작과 모드가 함께 끝나면 화면에는 한 번에 알린다
+    const modePatch = isModeEnding ? this.closeMode(reason) : {}
+    if (this.run) this.end({ status: 'stopped', stopReason: reason, message, ...modePatch })
+    else this.update({ ...this.current, ...modePatch })
     return true
   }
 
-  /** SCREEN_TICK_MS 마다: 동작 사이에 사람이 마우스를 움직였는지, 너무 오래 조용한지. 던지지 않는다 */
+  private closeMode(reason: ScreenModeEndReason): Partial<ScreenControlState> {
+    if (this.mode) this.log(this.mode.id, { action: 'mode-off', result: reason })
+    this.mode = null
+    return { isMode: false, modeEndedAt: this.timeText(), modeEndReason: reason }
+  }
+
+  /** SCREEN_TICK_MS 마다: 동작 사이에 사람이 마우스를 움직였는지, 너무 오래 조용한지 (조작이 없으면 모드가). 던지지 않는다 */
   async tick(): Promise<void> {
-    const { run } = this
+    const { run, mode } = this
+    if (!run && mode && this.deps.now() - mode.lastUsedAt > SCREEN_MODE_IDLE_MS) this.update({ ...this.current, ...this.closeMode('timeout') })
     if (!run || run.isBusy || run.isPolling) return
     if (this.deps.now() - run.lastUsedAt > SCREEN_IDLE_MS) {
       this.stop('timeout')
@@ -354,6 +429,7 @@ export class ScreenControl {
     } finally {
       run.isBusy = false
       run.lastUsedAt = this.deps.now()
+      if (this.mode) this.mode.lastUsedAt = run.lastUsedAt
       if (this.run !== run) run.driver.close()
     }
   }
@@ -459,7 +535,7 @@ export class ScreenControl {
       entryOf().result = this.resultOf(run, error)
       throw error
     } finally {
-      this.log(run, entryOf())
+      this.log(run.id, entryOf())
       if (this.run === run) this.update({ ...this.current, phase: 'thinking' })
     }
   }
@@ -472,9 +548,9 @@ export class ScreenControl {
     return error instanceof ScreenHelperGoneError ? 'failed (helper gone)' : 'failed'
   }
 
-  private log(run: Run, entry: ScreenLogEntry): void {
+  private log(id: string, entry: ScreenLogEntry): void {
     try {
-      this.deps.log(run.id, this.timeText(), entry)
+      this.deps.log(id, this.timeText(), entry)
     } catch (error) {
       console.error(`PC 조작 로그를 쓰지 못함: ${error}`)
     }
@@ -486,7 +562,10 @@ export class ScreenControl {
 
   private notActive(): ScreenRefusal {
     const { status, stopReason } = this.current
-    if (status === 'stopped' && stopReason) return new ScreenRefusal(409, 'stopped', STOPPED_TEXTS[stopReason])
+    if (status === 'stopped' && stopReason) {
+      const text = (this.mode && MODE_KEPT_TEXTS[stopReason]) ?? STOPPED_TEXTS[stopReason]
+      return new ScreenRefusal(409, 'stopped', this.isRunInMode && !this.mode ? `${text} ${MODE_OFF_TEXT}` : text)
+    }
     return new ScreenRefusal(409, 'not-started', '시작한 PC 조작이 없다. assistant_prepare_screen_control 로 준비하고 사람의 확인을 받아라')
   }
 
@@ -501,7 +580,7 @@ export class ScreenControl {
     this.run = null
     run.stopReason = patch.stopReason ?? null
     run.abort.abort()
-    this.log(run, { action: 'end', result: run.stopReason ? `stopped ${run.stopReason}` : 'finished' })
+    this.log(run.id, { action: 'end', result: run.stopReason ? `stopped ${run.stopReason}` : 'finished' })
     // 동작 중이면 그 동작이 단추를 떼고 나서 닫는다 (use)
     if (!run.isBusy) run.driver.close()
     this.update({ ...this.current, ...patch, phase: null, endedAt: this.timeText() })

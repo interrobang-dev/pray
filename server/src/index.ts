@@ -2474,7 +2474,7 @@ async function interruptRoute(req: Request<{ id: string }>, res: Response): Prom
     res.status(404).json({ message: 'Not a web session' })
     return
   }
-  // 비서의 [Stop] 은 비서가 하던 PC 조작도 멈춘다 (중지를 받을 수 없는 때라도)
+  // 비서의 [Stop] 은 비서가 하던 PC 조작도 멈추고 모드도 끈다 (중지를 받을 수 없는 때라도)
   if (sessionId === screenControlSessionId) screenControl.stop('user')
   const conflict = interrupts.has(sessionId) ? 'Already stopping' : interruptConflict(sessionId)
   if (conflict) {
@@ -4536,7 +4536,7 @@ const screenControl = new ScreenControl({
   },
   log: (id, at, entry) => appendScreenLog(join(dataDir(), 'logs', 'screen-control.log'), id, at, entry),
 })
-/** 지금 조작을 시작한 비서 세션. 그 세션이 끝나거나 바뀌면(/clear·Hand over) 조작도 멈춘다 */
+/** 지금 조작을 시작했거나 모드가 묶인 비서 세션. 그 세션이 끝나거나 바뀌면(/clear·Hand over) 조작도 멈추고 모드도 끈다 */
 let screenControlSessionId: string | null = null
 /** 비서가 지시한 세션 지켜보기 (자동 보고, assistantReport.ts). 서버 메모리 */
 const reportWatches = new ReportWatches()
@@ -4641,7 +4641,7 @@ function noteAssistantPrompt(sessionId: string, prompt: unknown): void {
     assistantGate.reset()
     assistantGateSessionId = assistantId
   }
-  assistantGate.notePrompt(prompt)
+  if (assistantGate.notePrompt(prompt)) screenControl.noteHumanPrompt()
 }
 
 /**
@@ -5672,7 +5672,7 @@ app.post('/api/assistant/tools/open-session', async (req, res) => {
   res.json({ outcome: subscribers.size > 0 ? 'opened' : 'no-screen', note: subscribers.size > 0 ? `열려 있는 Pray 화면에 ${spokenNameOf(session)} 을(를) 띄웠다` : '열려 있는 Pray 화면이 없다' })
 })
 
-// ---------- PC 조작 (screenControl.ts). 시작만 확인 2단계이고, 보기·동작·끝은 시작한 조작이 있을 때만 된다 ----------
+// ---------- PC 조작 (screenControl.ts). 시작만 확인 2단계이고(모드 중이면 확인 없이), 보기·동작·끝은 시작한 조작이 있을 때만 된다 ----------
 
 /** 거절(ScreenRefusal)이면 그 상태로 답한다. 그 밖의 오류는 500 */
 async function answerScreen(res: Response, work: () => unknown): Promise<void> {
@@ -5688,8 +5688,18 @@ async function answerScreen(res: Response, work: () => unknown): Promise<void> {
   }
 }
 
-/** PC 조작 1단계 `{ goal }` (아직 아무것도 하지 않는다) */
-app.post('/api/assistant/tools/screen-control', (req, res) => {
+const SCREEN_START_NOTE = 'assistant_screen_look 으로 화면을 보고 시작해라. 다 했으면 assistant_screen_finish 를 꼭 불러라'
+
+function startScreenControl(goal: string): void {
+  const { id, isMode } = screenControl.start(goal)
+  screenControlSessionId = readAssistant()?.sessionId ?? null
+  console.log(`PC 조작 시작 (${id}${isMode ? ', 모드' : ''})`)
+}
+
+/** PC 조작 1단계 `{ goal }` (아직 아무것도 하지 않는다). 모드 중이면 켠 것이 승낙이라 바로 시작한다 */
+app.post('/api/assistant/tools/screen-control', async (req, res) => {
+  // 모드는 켠 비서 세션의 것이다 (바뀐 비서의 옛 세션이 아직 끝나지 않은 틈)
+  if (screenControl.state().isMode && screenControlSessionId !== readAssistant()?.sessionId) screenControl.stop('assistant')
   let goal: string
   try {
     goal = screenControl.checkStart((req.body as { goal?: unknown } | undefined)?.goal)
@@ -5703,6 +5713,13 @@ app.post('/api/assistant/tools/screen-control', (req, res) => {
     res.status(409).json({ message: '이 PC 화면이 잠겨 있어 조작할 수 없다. 사람이 PC 잠금을 풀어야 한다고 알려라', code: 'blocked' })
     return
   }
+  if (screenControl.state().isMode) {
+    await answerScreen(res, () => {
+      startScreenControl(goal)
+      return { outcome: 'started', goal, note: `PC 조작 모드가 켜져 있어 확인 없이 바로 시작했다. 사람에게 다시 묻지 말고 ${SCREEN_START_NOTE}` }
+    })
+    return
+  }
   prepareConfirm(res, { kind: 'screen-control', goal }, `이 PC 의 마우스와 키보드를 제가 움직여서 이렇게 할게요: ${goal}. 하는 동안 마우스를 움직이시면 바로 멈춰요.`, '시작할지')
 })
 
@@ -5710,11 +5727,72 @@ app.post('/api/assistant/tools/screen-control/:confirmId/confirm', async (req, r
   const action = confirmOrReject(res, 'screen-control', req.params.confirmId)
   if (!action) return
   await answerScreen(res, () => {
-    const { id, goal } = screenControl.start(action.goal)
-    screenControlSessionId = readAssistant()?.sessionId ?? null
-    console.log(`PC 조작 시작 (${id})`)
-    return { outcome: 'started', goal, note: 'assistant_screen_look 으로 화면을 보고 시작해라. 다 했으면 assistant_screen_finish 를 꼭 불러라' }
+    startScreenControl(action.goal)
+    return { outcome: 'started', goal: action.goal, note: SCREEN_START_NOTE }
   })
+})
+
+/** 모드를 켤 수 없는 까닭: message 는 화면(영어), text·code 는 비서가 받는다 */
+interface ScreenModeProblem {
+  message: string
+  text: string
+  code: 'not-running' | 'blocked' | 'active'
+}
+
+/** 모드를 켠다. 이미 켜져 있으면 그대로 */
+function turnOnScreenMode(): ScreenModeProblem | null {
+  if (screenControl.state().isMode) return null
+  const problem = screenModeProblem()
+  if (problem) return problem
+  const { modeId } = screenControl.turnOnMode()
+  screenControlSessionId = readAssistant()?.sessionId ?? null
+  console.log(`PC 조작 모드 켜짐 (${modeId})`)
+  return null
+}
+
+function screenModeProblem(): ScreenModeProblem | null {
+  const assistantId = readAssistant()?.sessionId
+  if (!host.sessions.some((session) => session.sessionId === assistantId)) return { message: "The assistant isn't running", text: '비서 세션이 근무 중이 아니다', code: 'not-running' }
+  if (isPcLocked(pcActivity, Date.now())) return { message: 'This PC is locked', text: '이 PC 화면이 잠겨 있어 켤 수 없다. 사람이 PC 잠금을 풀어야 한다고 알려라', code: 'blocked' }
+  if (screenControl.isActive) return { message: 'PC control is already running', text: '확인받고 시작한 PC 조작이 진행 중이다. assistant_screen_finish 로 끝낸 뒤 켜라', code: 'active' }
+  return null
+}
+
+const SCREEN_MODE_ON_NOTE = 'PC 조작 모드가 켜져 있다. 이제 PC 조작 지시는 되읽거나 묻지 말고 assistant_prepare_screen_control 로 바로 시작해라'
+
+/** PC 조작 모드 켜기 1단계 (아직 켜지 않는다) */
+app.post('/api/assistant/tools/screen-mode', (_req, res) => {
+  if (screenControl.state().isMode) {
+    res.json({ outcome: 'already-on', note: SCREEN_MODE_ON_NOTE })
+    return
+  }
+  const problem = screenModeProblem()
+  if (problem) {
+    res.status(409).json({ message: problem.text, code: problem.code })
+    return
+  }
+  const readBack = 'PC 조작 모드를 켤까요? 켜 두는 동안에는 시키시는 일마다 묻지 않고 바로 이 PC 의 마우스와 키보드를 움직여요. 마우스를 움직이시면 하던 일만 멈추고, 모드 종료라고 하시거나 Stop 을 누르시면 모드가 꺼져요.'
+  prepareConfirm(res, { kind: 'screen-mode' }, readBack, '켤지')
+})
+
+app.post('/api/assistant/tools/screen-mode/:confirmId/confirm', (req, res) => {
+  if (!confirmOrReject(res, 'screen-mode', req.params.confirmId)) return
+  const problem = turnOnScreenMode()
+  if (problem) {
+    res.status(409).json({ message: `확인은 됐지만 켤 수 없다: ${problem.text}`, code: problem.code })
+    return
+  }
+  res.json({ outcome: 'on', note: SCREEN_MODE_ON_NOTE })
+})
+
+/** 모드 끄기 (확인 없음 — 안전한 쪽이다). 하던 조작도 멈춘다 */
+app.delete('/api/assistant/tools/screen-mode', (_req, res) => {
+  if (!screenControl.turnOffMode()) {
+    res.json({ outcome: 'not-on', note: 'PC 조작 모드가 켜져 있지 않다. 진행 중인 조작이 있으면 assistant_screen_finish 로 끝내라' })
+    return
+  }
+  console.log('PC 조작 모드 꺼짐 (비서)')
+  res.json({ outcome: 'off', note: 'PC 조작 모드를 껐다. 하던 조작도 멈췄다. 이제 PC 조작은 지시마다 확인을 받는다' })
 })
 
 /** 보기. `{ region }` 을 주면 그 부분만 확대 (보기 전용) */
@@ -5736,7 +5814,7 @@ app.post('/api/assistant/tools/screen/finish', (req, res) =>
   answerScreen(res, async () => {
     const state = await screenControl.finish((req.body as { summary?: unknown } | undefined)?.summary)
     console.log(`PC 조작 끝 (${state.id}, 동작 메모 ${state.notes.length}개)`)
-    return { outcome: 'finished' }
+    return state.isMode ? { outcome: 'finished', note: 'PC 조작 모드는 그대로 켜져 있다' } : { outcome: 'finished' }
   }),
 )
 
@@ -5746,7 +5824,17 @@ app.get('/api/screen-control', (_req, res) => {
   res.json(screenControl.state())
 })
 
-/** 멈추기. 어느 기기에서든 (로그인한 폰도). 진행 중이 아니면 isStopped false 로 200 */
+/** 화면 버튼으로 모드 켜기. 누른 것이 승낙이라 확인이 없다. 어느 기기에서든 (로그인한 폰도) */
+app.post('/api/screen-control/mode', (_req, res) => {
+  const problem = turnOnScreenMode()
+  if (problem) {
+    res.status(409).json({ message: problem.message })
+    return
+  }
+  res.json({ isOn: true, state: screenControl.state() })
+})
+
+/** 멈추기. 하던 조작을 멈추고 모드도 끈다. 어느 기기에서든 (로그인한 폰도). 둘 다 없으면 isStopped false 로 200 */
 app.post('/api/screen-control/stop', (_req, res) => {
   const isStopped = screenControl.stop('user')
   if (isStopped) console.log('PC 조작 멈춤 (Stop)')

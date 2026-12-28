@@ -31,7 +31,7 @@ export function sendAtOf(at: string | undefined, inMinutes: number | undefined, 
   return reminderAtOf(at, inMinutes, now)
 }
 
-/** 비서 도구 29개. 설명은 비서 claude 가 읽는다 (한국어) */
+/** 비서 도구 32개. 설명은 비서 claude 가 읽는다 (한국어) */
 export function createAssistantServer(api: AssistantApi): McpServer {
   const server = new McpServer({ name: 'pray', version: '0.1.0' })
   const run = async (work: () => Promise<unknown>) => {
@@ -287,12 +287,30 @@ export function createAssistantServer(api: AssistantApi): McpServer {
   server.registerTool(
     'assistant_prepare_screen_control',
     {
-      description: `이 PC 의 화면을 보면서 마우스·키보드를 대신 조작하기 위한 1단계 (아직 조작하지 않는다). 다른 비서 도구로 할 수 있는 일이면 그 도구를 쓴다. 확인은 지시 하나에 한 번이고, 시작한 뒤의 보기·동작은 확인 없이 한다. ${PREPARE_TAIL}`,
+      description: `이 PC 의 화면을 보면서 마우스·키보드를 대신 조작하기 위한 1단계 (아직 조작하지 않는다). 다른 비서 도구로 할 수 있는 일이면 그 도구를 쓴다. 확인은 지시 하나에 한 번이고, 시작한 뒤의 보기·동작은 확인 없이 한다. 단 PC 조작 모드가 켜져 있으면 확인 없이 바로 시작하고 outcome: started 를 준다 — 그때는 묻지 말고 assistant_screen_look 으로 이어 간다. confirmId 가 오면 모드가 꺼져 있는 것이다: ${PREPARE_TAIL}`,
       inputSchema: { goal: z.string().describe('할 일 요약 한 줄 (1~300자). 사람이 말한 범위만 쓴다. 사람 화면(폰 포함)에 보인다') },
     },
     ({ goal }) => run(() => api.prepare('screen-control', { goal })),
   )
   confirmTool('assistant_confirm_screen_control', 'screen-control', 'assistant_prepare_screen_control', 'PC 조작 시작', '결과 outcome: started. 그 뒤 assistant_screen_look 으로 시작하고, 다 하면 assistant_screen_finish 로 끝낸다.')
+
+  server.registerTool(
+    'assistant_prepare_screen_mode',
+    {
+      description: `PC 조작 모드를 켜기 위한 1단계 (아직 켜지 않는다). 켜 두는 동안에는 PC 조작 지시마다 확인하지 않고 바로 시작한다. 사람이 모드를 켜 달라고 말했을 때만 부른다. 이미 켜져 있으면 outcome: already-on (물을 것 없음). ${PREPARE_TAIL}`,
+      inputSchema: {},
+    },
+    () => run(() => api.prepare('screen-mode', {})),
+  )
+  confirmTool('assistant_confirm_screen_mode', 'screen-mode', 'assistant_prepare_screen_mode', 'PC 조작 모드 켜기', '결과 outcome: on. 30분 동안 조작이 없으면 저절로 꺼진다.')
+  server.registerTool(
+    'assistant_end_screen_mode',
+    {
+      description: 'PC 조작 모드를 끄고 하던 조작도 멈춘다 (확인 없음). 사람이 "모드 종료"·"그만" 처럼 말하면 바로 부른다. 결과 outcome: off, 켜져 있지 않았으면 not-on.',
+      inputSchema: {},
+    },
+    () => run(() => api.endScreenMode()),
+  )
 
   const runScreen = async (work: () => Promise<unknown>) => {
     try {
@@ -301,7 +319,7 @@ export function createAssistantServer(api: AssistantApi): McpServer {
       return failure(error)
     }
   }
-  const SCREEN_RULE = '시작 확인(assistant_confirm_screen_control)이 끝난 조작이 있을 때만 된다. "사람이 멈췄다" 는 응답이 오면 더 조작하지 않는다.'
+  const SCREEN_RULE = '시작한 조작(assistant_confirm_screen_control 로 확인했거나, 모드 중 assistant_prepare_screen_control 로 바로 시작한 것)이 있을 때만 된다. "사람이 멈췄다" 는 응답이 오면 더 조작하지 않는다.'
 
   server.registerTool(
     'assistant_screen_look',
@@ -347,7 +365,7 @@ export function createAssistantServer(api: AssistantApi): McpServer {
   server.registerTool(
     'assistant_screen_finish',
     {
-      description: 'PC 조작을 끝낸다. 일을 다 했거나 더 할 수 없을 때 꼭 부른다 (부르기 전까지 사람 화면에 조작 중으로 보인다).',
+      description: 'PC 조작을 끝낸다. 일을 다 했거나 더 할 수 없을 때 꼭 부른다 (부르기 전까지 사람 화면에 조작 중으로 보인다). PC 조작 모드는 꺼지지 않는다.',
       inputSchema: { summary: z.string().describe('결과 한두 문장 (1~500자). 사람 화면에 보인다. 못 한 것이 있으면 그대로 쓴다') },
     },
     ({ summary }) => run(() => api.screen('finish', { summary })),

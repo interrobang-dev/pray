@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Point, RawInput, Region, Size } from './screenAction.js'
-import { ScreenControl, SCREEN_IDLE_MS, SETTLE_MAX_MS, SETTLE_MIN_MS, type ScreenControlState, type ScreenRefusal } from './screenControl.js'
+import { ScreenControl, SCREEN_IDLE_MS, SCREEN_MODE_IDLE_MS, SETTLE_MAX_MS, SETTLE_MIN_MS, type ScreenControlState, type ScreenRefusal } from './screenControl.js'
 import { ScreenHelperGoneError, ScreenRequestError, type ScreenDriver } from './screenHelper.js'
 import type { ScreenLogEntry } from './screenLog.js'
 
@@ -230,6 +230,112 @@ describe('ScreenControl', () => {
     world.now += 1
     await control.tick()
     expect(control.state().stopReason).toBe('timeout')
+  })
+})
+
+describe('모드', () => {
+  const MODE_ON = { isMode: true, modeEndedAt: null, modeEndReason: null }
+
+  it('켜면 조작 없이 idle, 조작을 여러 번 해도 켜져 있고 ID 가 같다', async () => {
+    const { control, world } = setup()
+    expect(control.state()).toMatchObject({ isMode: false, modeId: null, modeStartedAt: null, modeEndedAt: null, modeEndReason: null })
+    const { modeId } = control.turnOnMode()
+    expect(control.state()).toMatchObject({ ...MODE_ON, status: 'idle', modeStartedAt: new Date(0).toISOString() })
+    expect(control.turnOnMode().modeId).toBe(modeId)
+    control.start('하나')
+    expect(control.state()).toMatchObject({ ...MODE_ON, modeId, status: 'active', goal: '하나' })
+    await control.finish('끝')
+    expect(control.state()).toMatchObject({ ...MODE_ON, modeId, status: 'finished', summary: '끝' })
+    control.start('둘')
+    expect(control.state()).toMatchObject({ ...MODE_ON, modeId, status: 'active', summary: null })
+    control.stop('user')
+    expect(control.turnOnMode().modeId).not.toBe(modeId)
+    expect(world.log.map(({ action, result }) => `${action} ${result}`)).toEqual(['mode-on ok', 'end finished', 'mode-off user', 'end stopped user', 'mode-on ok'])
+  })
+
+  it('확인받은 조작이 진행 중이면 켜지 못한다', () => {
+    const { control } = setup()
+    control.start('일')
+    expect(() => control.turnOnMode()).toThrow('조작하는 중')
+    expect(control.state()).toMatchObject({ status: 'active', isMode: false })
+  })
+
+  it('마우스는 하던 조작만 멈추고, 사람이 새로 말해야 다시 시작한다', async () => {
+    const { control, world } = setup()
+    control.turnOnMode()
+    control.start('일')
+    await control.look()
+    await control.act(click)
+    world.cursor = { x: 900, y: 10 }
+    await control.tick()
+    expect(control.state()).toMatchObject({ ...MODE_ON, status: 'stopped', stopReason: 'mouse' })
+    expect((await refusal(control.look())).message).toContain('모드는 켜져 있지만')
+    expect(() => control.start('다시')).toThrow('아직 새로 말하지 않았다')
+    control.noteHumanPrompt()
+    expect(control.start('다시')).toMatchObject({ ...MODE_ON, status: 'active' })
+  })
+
+  it.each(['user', 'assistant', 'error'] as const)('%s 로 멈추면 조작과 모드가 한 번에 끝난다', async (reason) => {
+    const { control, world, states } = setup()
+    const { modeId } = control.turnOnMode()
+    control.start('일')
+    const count = states.length
+    expect(control.stop(reason)).toBe(true)
+    expect(states).toHaveLength(count + 1)
+    expect(control.state()).toMatchObject({ status: 'stopped', stopReason: reason, isMode: false, modeId, modeEndReason: reason, modeEndedAt: new Date(0).toISOString() })
+    expect(world.isClosed).toBe(true)
+    expect((await refusal(control.look())).message).toContain('모드도 꺼져')
+    expect(control.stop(reason)).toBe(false)
+  })
+
+  it('조작이 없어도 Stop 이 모드를 끄고 마지막 결과는 남긴다', async () => {
+    const { control } = setup()
+    control.turnOnMode()
+    control.start('일')
+    await control.finish('끝')
+    expect(control.stop('user')).toBe(true)
+    expect(control.state()).toMatchObject({ status: 'finished', summary: '끝', isMode: false, modeEndReason: 'user' })
+  })
+
+  it('비서가 끄면 하던 조작도 멈춘다. 모드가 아니면 조작을 건드리지 않는다', () => {
+    const { control } = setup()
+    control.start('일')
+    expect(control.turnOffMode()).toBe(false)
+    expect(control.isActive).toBe(true)
+    control.stop('user')
+    control.turnOnMode()
+    control.start('일')
+    expect(control.turnOffMode()).toBe(true)
+    expect(control.state()).toMatchObject({ status: 'stopped', stopReason: 'assistant', message: 'Stopped: PC control mode was turned off', isMode: false, modeEndReason: 'assistant' })
+  })
+
+  it('5분 조용하면 조작만, 마지막 도구 호출 뒤 30분이면 모드도 끝난다', async () => {
+    const { control, world } = setup()
+    control.turnOnMode()
+    world.now = SCREEN_MODE_IDLE_MS
+    await control.tick()
+    expect(control.state().isMode).toBe(true)
+    control.start('일')
+    await control.look()
+    const usedAt = world.now
+    world.now = usedAt + SCREEN_IDLE_MS + 1
+    await control.tick()
+    expect(control.state()).toMatchObject({ ...MODE_ON, status: 'stopped', stopReason: 'timeout' })
+    world.now = usedAt + SCREEN_MODE_IDLE_MS
+    await control.tick()
+    expect(control.state().isMode).toBe(true)
+    world.now += 1
+    await control.tick()
+    expect(control.state()).toMatchObject({ isMode: false, modeEndReason: 'timeout', status: 'stopped' })
+  })
+
+  it('도우미가 죽으면 모드도 꺼진다', async () => {
+    const { control, world } = setup()
+    control.turnOnMode()
+    control.start('일')
+    world.failPosition = new ScreenHelperGoneError('죽음')
+    await refusal(control.look())
+    expect(control.state()).toMatchObject({ status: 'stopped', stopReason: 'error', isMode: false, modeEndReason: 'error' })
   })
 })
 

@@ -107,6 +107,8 @@ const DEFAULT_LIGHT = {
   'shadow-pop': '0 1px 3px rgba(43, 47, 58, 0.06), 0 6px 20px rgba(43, 47, 58, 0.1)',
   'pop-ring': 'rgba(43, 47, 58, 0.08)',
   'claude-mark': '#d97757',
+  'scene-bg': '#0a0c10',
+  'scene-text': '#ffffff',
   'shadow-modal': '0 2px 8px rgba(43, 47, 58, 0.08), 0 18px 48px rgba(43, 47, 58, 0.18)',
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatElapsed, letterSteps, parseScreenControl, screenControlMotion, screenControlView, type ScreenControlState } from './screenControl'
+import { formatElapsed, letterSteps, modeTransition, parseScreenControl, screenControlCardKey, screenControlMotion, screenControlView, type ScreenControlState } from './screenControl'
 
 const START = '2026-12-28T01:00:00.000Z'
 const active: ScreenControlState = {
@@ -16,7 +16,14 @@ const active: ScreenControlState = {
   summary: null,
   stopReason: null,
   message: null,
+  isMode: false,
+  modeId: null,
+  modeStartedAt: null,
+  modeEndedAt: null,
+  modeEndReason: null,
 }
+/** 모드를 켠 직후: 작업이 아직 없다 */
+const modeIdle: ScreenControlState = { ...active, id: null, status: 'idle', phase: null, goal: null, startedAt: null, notes: [], isMode: true, modeId: 'm1', modeStartedAt: START }
 
 describe('parseScreenControl', () => {
   it('꼴이 맞으면 그대로, 모르는 상태·빈 응답은 null', () => {
@@ -28,6 +35,12 @@ describe('parseScreenControl', () => {
   it('단계가 없거나(옛 서버) 모르는 값이면 null', () => {
     expect(parseScreenControl({ ...active, phase: undefined })?.phase).toBeNull()
     expect(parseScreenControl({ ...active, phase: 'resting' })?.phase).toBeNull()
+  })
+  it('모드 칸: 옛 서버(칸 없음)는 null 로 두고 상태는 그대로 읽는다', () => {
+    const { isMode, modeId, modeStartedAt, modeEndedAt, modeEndReason, ...old } = active
+    expect(parseScreenControl(old)).toEqual({ ...active, isMode: null })
+    expect(parseScreenControl(modeIdle)).toEqual(modeIdle)
+    expect(parseScreenControl({ ...modeIdle, modeEndReason: 'other' })?.modeEndReason).toBeNull()
   })
   it('꼴이 틀린 메모·모르는 멈춘 이유는 버린다', () => {
     const parsed = parseScreenControl({ ...active, notes: [null, { at: START }, { at: START, text: 'a' }], stopReason: 'other' })
@@ -64,6 +77,41 @@ describe('screenControlView', () => {
     expect(screenControlView(finished, 'a1')).toBeNull()
     expect(screenControlView({ ...finished, id: 'b2' }, 'a1')).not.toBeNull()
     expect(screenControlView(active, 'a1')).not.toBeNull()
+  })
+})
+
+describe('모드', () => {
+  const finished: ScreenControlState = { ...active, status: 'finished', phase: null, summary: '다 썼어요', isMode: true, modeId: 'm1', modeStartedAt: START }
+  it('작업이 없으면 대기 카드, 작업 중은 모드 밖과 같다', () => {
+    expect(screenControlView(modeIdle, null)).toMatchObject({ kind: 'ready', main: { text: 'Ready. What should I do?' }, previous: null })
+    expect(screenControlView({ ...active, isMode: true, modeId: 'm1' }, null)).toEqual(screenControlView(active, null))
+  })
+  it('직전 작업의 결과·멈춘 이유를 작게, 닫은 작업이어도 카드는 남는다', () => {
+    expect(screenControlView(finished, 'a1')).toMatchObject({ kind: 'ready', previous: '다 썼어요' })
+    expect(screenControlView({ ...finished, status: 'stopped', stopReason: 'mouse', message: 'Stopped: the mouse was moved' }, null)?.previous).toBe('Stopped: the mouse was moved')
+  })
+  it('모드가 꺼지면 끝남 카드로 돌아가고, 작업이 없었으면 사라진다', () => {
+    expect(screenControlView({ ...finished, isMode: false }, null)?.kind).toBe('finished')
+    expect(screenControlView({ ...finished, isMode: false }, 'a1')).toBeNull()
+    expect(screenControlView({ ...modeIdle, isMode: false }, null)).toBeNull()
+  })
+  it('대기 중에는 움직이지 않는다', () => {
+    expect(screenControlMotion(modeIdle, false)).toEqual({ isThinking: false, isLooping: false })
+  })
+  it('카드는 모드 동안과 끈 뒤 이어지고, 모드 밖의 다음 작업은 새 카드다', () => {
+    const ended = { ...finished, isMode: false, modeEndedAt: '2026-12-28T01:10:00.000Z' }
+    expect([modeIdle, finished, ended].map(screenControlCardKey)).toEqual(['m1', 'm1', 'm1'])
+    expect(screenControlCardKey({ ...ended, id: 'b2', startedAt: '2026-12-28T01:20:00.000Z' })).toBe('b2')
+    expect(screenControlCardKey(active)).toBe('a1')
+  })
+  it('바뀌는 것을 본 때만 전환 효과', () => {
+    const off = { ...modeIdle, isMode: false }
+    expect(modeTransition(off, modeIdle)).toBe('enter')
+    expect(modeTransition(modeIdle, off)).toBe('exit')
+    expect(modeTransition(null, modeIdle)).toBeNull()
+    expect(modeTransition(modeIdle, finished)).toBeNull()
+    expect(modeTransition({ ...off, isMode: null }, modeIdle)).toBeNull()
+    expect(modeTransition(modeIdle, { ...off, isMode: null })).toBeNull()
   })
 })
 

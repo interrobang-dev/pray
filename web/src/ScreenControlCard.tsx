@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import { alertDialog } from './Dialog'
-import { formatElapsed, letterSteps, parseScreenControl, screenControlMotion, screenControlView, type ScreenControlState, type ScreenControlView } from './screenControl'
+import { formatElapsed, letterSteps, screenControlCardKey, screenControlMotion, screenControlView, type ScreenControlState, type ScreenControlView } from './screenControl'
+import { postScreenControl } from './ScreenControlMode'
 import { formatAgo } from './types'
 
 /** 이 화면(브라우저)에서 닫은 마지막 조작 ID */
@@ -102,6 +102,8 @@ interface CardProps {
   /** 비서의 이름과 머리 그림 (설정에서 고른 인물. 그림을 못 읽었으면 null — 로고) */
   name: string
   faceUrl: string | null
+  /** 모드 켜기 효과가 도는 중 — 조준 틀이 카드 자리로 모일 때까지 자리만 차지하고 숨어 있다 */
+  isWaiting: boolean
 }
 
 /** PC 조작 카드: 지금 하는 일 요약과 Stop, 끝난 뒤 결과. 그림은 없다. 규칙 → .claude/rules/screen-control.md "웹 화면" */
@@ -109,7 +111,8 @@ export function ScreenControlCard({ state, ...rest }: Omit<CardProps, 'state'> &
   const [dismissedId, setDismissedId] = useState(readDismissed)
   const view = screenControlView(state, dismissedId)
   if (!state || !view) return null
-  function dismiss(id: string) {
+  function dismiss(id: string | null) {
+    if (!id) return
     setDismissedId(id)
     try {
       localStorage.setItem(DISMISSED_KEY, id)
@@ -117,23 +120,27 @@ export function ScreenControlCard({ state, ...rest }: Omit<CardProps, 'state'> &
       // 저장하지 못하면 이 페이지에서만 닫힌다
     }
   }
-  // key: 다음 조작이 시작되면 펼침·보내는 중을 처음으로
-  return <Card key={view.id} state={state} view={view} {...rest} onDismiss={() => dismiss(view.id)} />
+  // key: 다음 조작(모드에서는 다음 모드)이 시작되면 새 카드로
+  return <Card key={screenControlCardKey(state)} state={state} view={view} {...rest} onDismiss={() => dismiss(view.id)} />
 }
 
-function Card({ state, view, onState, isLocal, name, faceUrl, onDismiss }: CardProps & { view: ScreenControlView; onDismiss: () => void }) {
-  const [isOpen, setIsOpen] = useState(false)
+function Card({ state, view, onState, isLocal, name, faceUrl, isWaiting, onDismiss }: CardProps & { view: ScreenControlView; onDismiss: () => void }) {
+  /** Details 를 펼친 조작 (모드에서는 카드가 이어져 다음 조작은 접힌 채 시작한다) */
+  const [openId, setOpenId] = useState<string | null>(null)
   const [isStopping, setIsStopping] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   const [isAppearing, setIsAppearing] = useState(true)
   const faceRef = useRef<HTMLSpanElement>(null)
   const headRef = useRef<HTMLElement>(null)
   const isActive = view.kind === 'active'
+  const isReady = view.kind === 'ready'
+  const isOpen = !isReady && openId !== null && openId === view.id
   const { isThinking, isLooping } = screenControlMotion(state, isLocal)
   useEffect(() => {
+    if (isWaiting) return
     const timer = setTimeout(() => setIsAppearing(false), APPEAR_MS)
     return () => clearTimeout(timer)
-  }, [])
+  }, [isWaiting])
   useEffect(() => {
     setNow(Date.now())
     const timer = setInterval(() => setNow(Date.now()), isActive ? 1000 : 30_000)
@@ -148,26 +155,14 @@ function Card({ state, view, onState, isLocal, name, faceUrl, onDismiss }: CardP
 
   async function stop() {
     setIsStopping(true)
-    try {
-      const response = await fetch('/api/screen-control/stop', { method: 'POST' })
-      const body = (await response.json().catch(() => ({}))) as { state?: unknown; message?: string }
-      if (!response.ok) {
-        void alertDialog(`Couldn't stop: ${body.message ?? `HTTP ${response.status}`}`)
-        return
-      }
-      const next = parseScreenControl(body.state)
-      if (next) onState(next)
-    } catch {
-      void alertDialog("Couldn't stop: Network error")
-    } finally {
-      setIsStopping(false)
-    }
+    await postScreenControl('stop', onState)
+    setIsStopping(false)
   }
 
   const elapsed = formatElapsed(state.startedAt, state.endedAt ? Date.parse(state.endedAt) : now)
   const time = [elapsed, state.endedAt ? formatAgo(state.endedAt, now) : null].filter(Boolean).join(' · ')
   const hasDetails = view.earlier.length > 0 || view.goal.length > LONG_GOAL_LENGTH
-  const className = ['screen-control', view.kind, isOpen && 'open', isAppearing && 'appear', isLocal && 'local', isThinking && 'thinking', isLooping && 'looping'].filter(Boolean).join(' ')
+  const className = ['screen-control', view.kind, isOpen && 'open', isWaiting ? 'waiting' : isAppearing && 'appear', isLocal && 'local', isThinking && 'thinking', isLooping && 'looping'].filter(Boolean).join(' ')
   // 멈춤은 이유를 크게, 마지막으로 하던 일은 그 아래 작게
   const said = view.message ?? view.main?.text ?? ''
   return (
@@ -197,18 +192,19 @@ function Card({ state, view, onState, isLocal, name, faceUrl, onDismiss }: CardP
       <div className="screen-control-content">
         <div className="screen-control-head">
           <div className="screen-control-title">
-            <strong>{name}</strong>
-            <span className="screen-control-time">{[view.title, time].filter(Boolean).join(' · ')}</span>
+            <strong>{isReady ? `${name} ${view.title}` : name}</strong>
+            {!isReady && <span className="screen-control-time">{[view.title, time].filter(Boolean).join(' · ')}</span>}
           </div>
-          {!isActive && (
+          {!isActive && !isReady && (
             <button type="button" className="modal-close" onClick={onDismiss} title="Close" aria-label="Close">
               ×
             </button>
           )}
         </div>
         <div className="screen-control-body">
-          <div className="screen-control-goal">{view.goal}</div>
+          {!isReady && <div className="screen-control-goal">{view.goal}</div>}
           {said && <Say text={said} isError={view.isError} spreadMs={isLocal ? LETTER_SPREAD_MS.local : LETTER_SPREAD_MS.remote} onSpeak={nod} />}
+          {view.previous && <div className="screen-control-previous">{view.previous}</div>}
           {view.message && view.main && (
             <div>
               <span className="screen-control-label">{view.main.label}</span>
@@ -226,14 +222,14 @@ function Card({ state, view, onState, isLocal, name, faceUrl, onDismiss }: CardP
             </ol>
           )}
         </div>
-        {(isActive || hasDetails) && (
+        {(isActive || isReady || hasDetails) && (
           <div className="screen-control-actions">
             {hasDetails && (
-              <button type="button" onClick={() => setIsOpen(!isOpen)} aria-expanded={isOpen}>
+              <button type="button" onClick={() => setOpenId(isOpen ? null : view.id)} aria-expanded={isOpen}>
                 {isOpen ? 'Hide details' : 'Details'}
               </button>
             )}
-            {isActive && (
+            {(isActive || isReady) && (
               <button type="button" className="screen-control-stop" onClick={() => void stop()} disabled={isStopping}>
                 {isStopping ? 'Stopping…' : 'Stop'}
               </button>

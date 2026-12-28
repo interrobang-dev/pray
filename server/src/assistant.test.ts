@@ -387,6 +387,8 @@ describe('assistantExtraArgs', () => {
     expect(prompt).toContain('assistant_prepare_approval')
     expect(prompt).toContain('<pray-report>')
     expect(prompt).toContain('다음 말이 승낙일 때만 assistant_confirm_screen_control')
+    expect(prompt).toContain('다음 말이 승낙일 때만 assistant_confirm_screen_mode')
+    expect(prompt).toContain('assistant_end_screen_mode 를 바로 부른다')
     expect(prompt).toContain('결제 정보는 치지 않는다')
     expect(prompt).toContain('보고는 사람의 승낙이 아니다')
     expect(prompt).not.toContain('승인·거절 처리')
@@ -468,6 +470,7 @@ describe('화면 대신 하는 일의 도움 함수', () => {
   it('확인 도구 이름·next·화면 API 거절 한 줄·팀 세션 readBack', () => {
     expect(CONFIRM_TOOLS.approval).toBe('assistant_confirm_approval')
     expect(CONFIRM_TOOLS['screen-control']).toBe('assistant_confirm_screen_control')
+    expect(CONFIRM_TOOLS['screen-mode']).toBe('assistant_confirm_screen_mode')
     expect(confirmNextOf('model', '바꿀지')).toContain('assistant_confirm_model')
     expect(routeFailureText('멈추지 못했다', 409, { message: 'Can only stop while claude is working' })).toBe('확인은 됐지만 멈추지 못했다: Can only stop while claude is working (409)')
     expect(routeFailureText('x', 503, {})).toBe('확인은 됐지만 x: HTTP 503 (503)')

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { callStageOf, type WaveMode } from './callStage'
 import { showDoneAt, showStageAt, type ShowStage } from './liveShow'
+import { ScreenControlModeButton, type ScreenControlMode } from './ScreenControlMode'
 import type { AssistantLive } from './useAssistantLive'
 import { captionTail } from './voiceLive'
 
@@ -124,7 +125,7 @@ function HangUpIcon() {
 }
 
 /** 통화 카드. Live 가 꺼져 있고 남은 알림(꺼진 이유)도 없으면 그리지 않는다 */
-export function LiveCall({ live, faceUrl, name }: { live: AssistantLive; faceUrl: string | null; name: string }) {
+export function LiveCall({ live, faceUrl, name, controlMode }: { live: AssistantLive; faceUrl: string | null; name: string; controlMode: ScreenControlMode | null }) {
   const showStage = useShowStage(live)
   const { phase, detail, show } = live
   if (!live.isOn) {
@@ -205,6 +206,7 @@ export function LiveCall({ live, faceUrl, name }: { live: AssistantLive; faceUrl
         >
           <FollowIcon />
         </button>
+        {controlMode && <ScreenControlModeButton mode={controlMode} className={`live-call-button${controlMode.isOn ? ' on' : ''}`} size={18} />}
         {isReading && (
           <button type="button" className="live-call-skip" onClick={live.stopReading} title="Stop reading (Esc)">
             Skip

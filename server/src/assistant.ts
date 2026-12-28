@@ -111,6 +111,11 @@ export interface ScreenControlAction {
   goal: string
 }
 
+/** PC 조작 모드 켜기. 켜 두는 동안은 지시마다 확인하지 않아, 켤 때 한 번 확인한다 */
+export interface ScreenModeAction {
+  kind: 'screen-mode'
+}
+
 export type AssistantAction =
   | SendAction
   | CreateTeamAction
@@ -122,6 +127,7 @@ export type AssistantAction =
   | StopAction
   | ModelAction
   | ScreenControlAction
+  | ScreenModeAction
 
 /** 일 종류 → 그 확인 도구 이름 (거절 문구·next 에 쓴다) */
 export const CONFIRM_TOOLS: Record<AssistantAction['kind'], string> = {
@@ -135,6 +141,7 @@ export const CONFIRM_TOOLS: Record<AssistantAction['kind'], string> = {
   stop: 'assistant_confirm_stop',
   model: 'assistant_confirm_model',
   'screen-control': 'assistant_confirm_screen_control',
+  'screen-mode': 'assistant_confirm_screen_mode',
 }
 
 /** prepare 응답의 next (비서가 읽는다) */
@@ -166,10 +173,11 @@ export class ConfirmGate {
   private promptCount = 0
   private pending: PendingConfirm | null = null
 
-  /** 비서 세션의 UserPromptSubmit. `<` 로 시작하는 글(백그라운드 작업 알림 등 Claude Code 가 넣는 것)은 사람 입력으로 세지 않는다 */
-  notePrompt(prompt: unknown): void {
-    if (typeof prompt === 'string' && prompt.trimStart().startsWith('<')) return
+  /** 비서 세션의 UserPromptSubmit. `<` 로 시작하는 글(백그라운드 작업 알림 등 Claude Code 가 넣는 것)은 사람 입력으로 세지 않는다. 셌으면 true */
+  notePrompt(prompt: unknown): boolean {
+    if (typeof prompt === 'string' && prompt.trimStart().startsWith('<')) return false
     this.promptCount += 1
+    return true
   }
 
   prepare(input: AssistantAction & { id: string }, now: number): PendingConfirm {

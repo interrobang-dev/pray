@@ -15,6 +15,10 @@ export interface ScreenControlStatus {
   note: string
   /** 끝난 결과 한 줄: 비서의 요약 또는 멈춘 이유 */
   result: string
+  /** PC 조작 모드가 켜져 있는지 (옛 서버는 보내지 않아 늘 false) */
+  isMode: boolean
+  /** 모드를 켤 때마다 새 ID */
+  modeId: string | null
 }
 
 /** 멈춤 전역 단축키. 비서가 누르는 조합에서는 서버가 거절한다 (server/src/screenAction.ts parseKeys — 같이 고친다) */
@@ -26,7 +30,7 @@ const textOf = (value: unknown): string => (typeof value === 'string' ? value : 
 /** GET /api/screen-control 응답(또는 Stop 응답의 state). 꼴이 다르면 null */
 export function parseScreenControl(value: unknown): ScreenControlStatus | null {
   if (typeof value !== 'object' || value === null) return null
-  const { id, status, phase, goal, notes, summary, message } = value as Record<string, unknown>
+  const { id, status, phase, goal, notes, summary, message, isMode, modeId } = value as Record<string, unknown>
   if (!STATUSES.includes(status)) return null
   const last = Array.isArray(notes) ? (notes[notes.length - 1] as { text?: unknown } | undefined) : undefined
   return {
@@ -35,6 +39,8 @@ export function parseScreenControl(value: unknown): ScreenControlStatus | null {
     isThinking: status === 'active' && phase === 'thinking',
     note: textOf(last?.text) || textOf(goal),
     result: textOf(summary) || textOf(message),
+    isMode: isMode === true,
+    modeId: typeof modeId === 'string' ? modeId : null,
   }
 }
 
@@ -42,15 +48,23 @@ export function parseScreenControl(value: unknown): ScreenControlStatus | null {
 export type CardMode =
   | { kind: 'hidden' }
   | { kind: 'active'; control: ScreenControlStatus }
+  /** 조작 모드가 켜져 있고 하는 작업은 없다 */
+  | { kind: 'standby'; control: ScreenControlStatus }
   | { kind: 'result'; control: ScreenControlStatus; until: number }
 
 const HIDDEN: CardMode = { kind: 'hidden' }
 
-/** 서버 상태를 받았을 때. 끝난 상태는 다음 조작까지 서버에 남으므로 진행 중인 것을 본 뒤에만 결과를 띄운다 */
+/** 사람이 멈출 것이 있는 카드 (작업 중이거나 모드가 켜져 있음) */
+export function isStoppable(mode: CardMode): mode is Extract<CardMode, { kind: 'active' | 'standby' }> {
+  return mode.kind === 'active' || mode.kind === 'standby'
+}
+
+/** 서버 상태를 받았을 때. 끝난 상태는 다음 조작까지 서버에 남으므로 진행 중인 것을 본 뒤에만 결과를 띄운다. 모드가 꺼졌으면 결과 없이 치운다 */
 export function nextMode(previous: CardMode, control: ScreenControlStatus, now: number): CardMode {
   if (control.status === 'active') return { kind: 'active', control }
+  if (control.isMode) return { kind: 'standby', control }
   // idle = 서버가 다시 떴다 (조작도 사라졌다)
-  if (previous.kind === 'active' && control.status !== 'idle') return { kind: 'result', control, until: now + FIXED_TOAST_SECONDS * 1000 }
+  if (previous.kind === 'active' && !previous.control.isMode && control.status !== 'idle') return { kind: 'result', control, until: now + FIXED_TOAST_SECONDS * 1000 }
   return previous.kind === 'result' && now < previous.until ? previous : HIDDEN
 }
 
@@ -58,14 +72,22 @@ export function nextMode(previous: CardMode, control: ScreenControlStatus, now: 
 export const MAX_FAILURES = 3
 
 export function modeAfterFailure(previous: CardMode, failures: number, now: number): CardMode {
-  if (previous.kind === 'active') return failures >= MAX_FAILURES ? HIDDEN : previous
+  if (isStoppable(previous)) return failures >= MAX_FAILURES ? HIDDEN : previous
   return previous.kind === 'result' && now < previous.until ? previous : HIDDEN
 }
 
-/** 다음 확인까지 (ms). 떠 있으면 자주, 서버에 못 닿으면 드물게 */
+/** 다음 확인까지 (ms). 떠 있지 않아도 자주 본다 (켜기 효과가 늦지 않게). 떠 있지 않고 서버에 못 닿으면 드물게 */
 export function pollDelay(mode: CardMode, failures: number): number {
-  if (mode.kind !== 'hidden') return 500
-  return failures > 0 ? 5000 : 1000
+  return mode.kind === 'hidden' && failures > 0 ? 5000 : 500
+}
+
+/**
+ * 켜지거나 꺼지는 것을 봤는지 = 전환 효과를 낼지. seen 은 앞서 본 모드 ID (꺼짐 null, 아직 서버 상태를 본 적 없으면 undefined).
+ * 트레이가 뜰 때 이미 켜져 있던 모드는 켜지는 것을 본 것이 아니다
+ */
+export function modeChangeOf(seen: string | null | undefined, control: ScreenControlStatus): 'enter' | 'exit' | null {
+  if (control.isMode) return seen !== undefined && seen !== control.modeId ? 'enter' : null
+  return typeof seen === 'string' ? 'exit' : null
 }
 
 export interface CardView {
@@ -77,20 +99,27 @@ export interface CardView {
   hint: string
   hasStop: boolean
   isThinking: boolean
+  /** 도는 움직임을 멈춘다: 끝난 결과, 그리고 오래 떠 있을 수 있는 모드 대기 */
+  isStill: boolean
   /** 비서가 끝냈을 때만 얼굴 옆 체크 (멈춘 것에는 없다) */
   hasCheck: boolean
 }
 
 export function cardViewOf(mode: Exclude<CardMode, { kind: 'hidden' }>, name: string, isShortcutOn: boolean, hasStopFailed: boolean): CardView {
   if (mode.kind === 'result') {
-    return { name, status: 'stopped controlling this PC', body: mode.control.result, hint: '', hasStop: false, isThinking: false, hasCheck: mode.control.status === 'finished' }
+    return { name, status: 'stopped controlling this PC', body: mode.control.result, hint: '', hasStop: false, isThinking: false, isStill: true, hasCheck: mode.control.status === 'finished' }
+  }
+  if (mode.kind === 'standby') {
+    // 작업이 없을 때는 마우스를 움직여도 멈추지 않으니 그렇게 적지 않는다
+    const hint = hasStopFailed ? "Couldn't stop. Try again" : isShortcutOn ? `Press ${STOP_SHORTCUT.label} to stop` : 'Click Stop to stop'
+    return { name, status: 'has control of this PC', body: mode.control.result || 'Ready. What should I do?', hint, hasStop: true, isThinking: false, isStill: true, hasCheck: false }
   }
   const hint = hasStopFailed
     ? "Couldn't stop. Move the mouse to take over"
     : isShortcutOn
       ? `Press ${STOP_SHORTCUT.label} to stop`
       : 'Click Stop or move the mouse to stop'
-  return { name, status: 'is controlling this PC', body: mode.control.note, hint, hasStop: true, isThinking: mode.control.isThinking, hasCheck: false }
+  return { name, status: 'is controlling this PC', body: mode.control.note, hint, hasStop: true, isThinking: mode.control.isThinking, isStill: false, hasCheck: false }
 }
 
 /** 카드 폭 (DIP. 얼굴 방울 포함) */
@@ -117,12 +146,17 @@ export function isStopTitle(title: string): boolean {
   return /^pray-screen:\d+:stop$/.test(title)
 }
 
-const CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src file:"
+/** 강조색에서 색조만 돌린 빛 색 (카드·전체 화면 효과) */
+export const GLOW_VARS = `--g2: oklch(from var(--accent) calc(l + 0.06) c calc(h + 85));
+  --g3: oklch(from var(--accent) calc(l + 0.04) c calc(h + 155));`
+
+export const CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src file:"
 
 /**
  * 카드 페이지. 모양·움직임은 웹 카드(web/src/style.css `.screen-control`)와 같은 시안이다: 얼굴 방울과 말풍선을 SVG 필터로 녹여 붙이고, 빛 색은 강조색에서 색조만 돌린다.
  * 비서가 쓴 글은 HTML 에 넣지 않고 페이지의 `show(view)` 가 textContent 로만 넣는다 — 메모가 바뀔 때마다 페이지를 다시 읽지 않아 깜빡이지 않는다.
- * show 는 카드 높이와 Stop 버튼 자리(페이지 기준)를 돌려준다. 카드는 처음에 숨어 있고 창을 띄운 뒤 `appear()` 로 나타난다
+ * show 는 카드 높이와 Stop 버튼 자리(페이지 기준)를 돌려준다. 카드는 처음에 숨어 있고 창을 띄운 뒤 `appear()` 로 나타난다.
+ * 모드가 꺼지면 `leave()` 로 사라진다 (다 사라지면 끝나는 Promise)
  */
 export function cardHtml(page: { theme: DialogTheme | null; fontCss: string; faceDataUrl: string }): string {
   const fontSize = page.theme?.fontSize ?? DIALOG_LOOK.fontSize
@@ -142,8 +176,7 @@ ${colorsCss(page.theme)}
 html, body { margin: 0; background: transparent; color: var(--text); overflow: hidden; }
 body { font-family: ${DIALOG_LOOK.fontFamily}; font-size: ${px(13)}px; line-height: 1.5; user-select: none; padding: ${CARD_ROOM}px; }
 .card {
-  --g2: oklch(from var(--accent) calc(l + 0.06) c calc(h + 85));
-  --g3: oklch(from var(--accent) calc(l + 0.04) c calc(h + 155));
+  ${GLOW_VARS}
   --ring: color-mix(in srgb, var(--accent) 70%, transparent);
   --shade: oklch(from var(--panel) 0.15 c h);
   --soft: cubic-bezier(0.22, 0.9, 0.28, 1.06);
@@ -152,7 +185,9 @@ body { font-family: ${DIALOG_LOOK.fontFamily}; font-size: ${px(13)}px; line-heig
 }
 .card.before { visibility: hidden; }
 .card.thinking { --amp: 1; }
-.card.done { --loop: paused; }
+.card.still { --loop: paused; }
+.card.leave { animation: card-out 0.35s ease-in both; }
+@keyframes card-out { 0% { opacity: 1; transform: none; } 100% { opacity: 0; transform: scale(1.08); } }
 svg.filter { position: absolute; }
 feFlood { flood-color: var(--ring); }
 .liquid, .shadow { position: absolute; inset: 0; }
@@ -313,6 +348,7 @@ function nod() {
 async function show(view) {
   card.classList.toggle('thinking', view.isThinking)
   card.classList.toggle('done', !view.hasStop)
+  card.classList.toggle('still', view.isStill)
   byId('name').textContent = view.name
   byId('status').textContent = view.status
   byId('hint').textContent = view.hint
@@ -336,6 +372,10 @@ async function show(view) {
 function appear() {
   card.classList.replace('before', 'appear')
   setTimeout(() => card.classList.remove('appear'), 1800)
+}
+function leave() {
+  card.classList.add('leave')
+  return new Promise((resolve) => setTimeout(resolve, 350))
 }
 </script>
 </body>

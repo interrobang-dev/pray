@@ -6,6 +6,7 @@ import { formatSize } from './Files'
 import type { LiveShow } from './liveShow'
 import { LiveTyping } from './LiveTyping'
 import { ScheduleMessageModal } from './ScheduleMessageModal'
+import { ScreenControlModeButton, type ScreenControlMode } from './ScreenControlMode'
 import type { ScheduledMessage } from './types'
 import { formatRecordTime, insertTranscript } from './voice'
 import { useVoiceInput, type VoiceState } from './voiceInput'
@@ -100,6 +101,8 @@ interface Props {
   onScheduled: (message: ScheduledMessage) => void
   /** 앱 전체 Live 의 보내기 연출 (이 세션에 비서가 보낼 때). 입력칸 위를 덮어 치는 모습만 보인다 — 입력칸 글은 그대로 */
   liveTyping?: LiveShow | null
+  /** PC 조작 모드 버튼 (비서 세션이고 서버가 모드를 알 때만. 아니면 null) */
+  controlMode?: ScreenControlMode | null
 }
 
 /** 인용 아이콘: 왼쪽으로 꺾인 답장 화살표 (말풍선 인용 버튼·입력 상자 인용 칩) */
@@ -149,7 +152,7 @@ function VoiceNote({ state, startedAt, note }: { state: VoiceState; startedAt: n
  * 대화 입력 상자: 여러 줄 입력칸·첨부 칩·보내기. 글자 state 를 여기 두어 칠 때마다 대화(Chat)가 다시 그려지지 않는다.
  * 세션을 바꿔도 쓰던 글은 남고 첨부 칩은 비운다. 글·커서는 composerDraft 에도 적어 Files·터미널 탭을 다녀와도(언마운트) 되살린다
  */
-export function Composer({ ref, sessionId, isWritable, isAsking, isHandingOver, suggestion, onEmptyChange, onSend, onSendQueuedNow, onBtw, onOpenBtw, onGoQuote, onEmptyEnter, targetName, onScheduled, liveTyping }: Props) {
+export function Composer({ ref, sessionId, isWritable, isAsking, isHandingOver, suggestion, onEmptyChange, onSend, onSendQueuedNow, onBtw, onOpenBtw, onGoQuote, onEmptyEnter, targetName, onScheduled, liveTyping, controlMode }: Props) {
   /** 입력칸·첨부·보내기를 막는다 (질문 중·인계 중. 회색 상자) */
   const isLocked = isAsking || isHandingOver
   const [draft, setDraft] = useState(() => composerDraft.text)
@@ -512,6 +515,7 @@ export function Composer({ ref, sessionId, isWritable, isAsking, isHandingOver, 
           <MicIcon />
         </button>
       )}
+      {controlMode && <ScreenControlModeButton mode={controlMode} className="control-mode" size={20} />}
       <div className="composer-field" title={isSuggestionCut && suggestion ? suggestion : undefined}>
         <textarea
           ref={composerRef}

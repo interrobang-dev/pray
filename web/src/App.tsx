@@ -92,6 +92,7 @@ import { hasTitleBar } from './TitleBar'
 import { UpdateBand } from './UpdateBand'
 import { LiveButton, LiveCall } from './LiveCall'
 import { ScreenControlCard } from './ScreenControlCard'
+import { ScreenControlFx, useModeFx, useScreenControlMode } from './ScreenControlMode'
 import { parseScreenControl, type ScreenControlState } from './screenControl'
 import { useAssistantLive } from './useAssistantLive'
 import { NeedsYouTab, NeedsYouView } from './NeedsYouButton'
@@ -392,6 +393,8 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   const [comeBackCount, setComeBackCount] = useState(0)
   /** PC 조작 상태 (처음에는 GET, 그 뒤 전역 SSE screen-control). 아직 모르거나 옛 서버면 null */
   const [screenControl, setScreenControl] = useState<ScreenControlState | null>(null)
+  const controlMode = useScreenControlMode(screenControl, setScreenControl)
+  const modeFx = useModeFx(screenControl, isLocal)
   /** 목록 맨 아래 "Off Duty" 구역을 펼쳤는지. 기본 접힘 (localStorage) */
   const [isOffDutyOpen, setIsOffDutyOpen] = useState(() => readStored(OFF_DUTY_OPEN_KEY) === 'true')
   /** 목록에서 접은 그룹 ID·Focus Zone 을 접었는지. 기본 펼침 (localStorage) */
@@ -2465,9 +2468,10 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
       )}
       {hasTitleBar && <UpdateBand />}
       <div className="corner-cards">
-        <ScreenControlCard state={screenControl} onState={setScreenControl} isLocal={isLocal} name={assistantNameOf(assistantCharacter ?? 'amy')} faceUrl={assistantFaceUrl} />
-        <LiveCall live={assistantLive} faceUrl={assistantFaceUrl} name={assistantNameOf(assistantCharacter ?? 'amy')} />
+        <ScreenControlCard state={screenControl} onState={setScreenControl} isLocal={isLocal} name={assistantNameOf(assistantCharacter ?? 'amy')} faceUrl={assistantFaceUrl} isWaiting={modeFx?.isCardWaiting ?? false} />
+        <LiveCall live={assistantLive} faceUrl={assistantFaceUrl} name={assistantNameOf(assistantCharacter ?? 'amy')} controlMode={controlMode} />
       </div>
+      {!isLocal && <ScreenControlFx state={screenControl} fx={modeFx} name={assistantNameOf(assistantCharacter ?? 'amy')} />}
       <main
         ref={layoutRef}
         className={`layout${hasPanel ? ' with-panel' : ''}${isOfficeHiddenLayout ? ' office-hidden' : ''}${isPanelResizing ? ' panel-resizing' : ''}${isSidebarResizing ? ' sidebar-resizing' : ''}`}
@@ -2886,6 +2890,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
                 modelNextText={nextLabel(selected)}
                 isModelRestarting={restartingIds.has(selected.id)}
                 liveTyping={assistantLive.show?.sessionId === selected.id ? assistantLive.show : null}
+                controlMode={selected.isAssistant ? controlMode : null}
                 onChangeModel={() => setModelModalSessionId(selected.id)}
                 // 휴식·퇴근 세션은 훅 상태가 남아 있어도 작업 중·승인 대기로 보지 않는다
                 isApprovalNeeded={isSelectedPresent && selected.status === 'needs-approval'}

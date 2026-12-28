@@ -44,7 +44,7 @@ paths:
 - 위 줄: 얼굴 44px 원(`--accent-soft`, 머리 그림 pixelated, 읽는 중 `--accent` 고리가 퍼지고 내 말을 들으면 `--red` 고리) · 비서 이름(`name`, Amy·Pray) · 단계(`--accent-text`, 쉬면 `--muted`, 지시 중 `--relay-text`, `role=status`) · 파형 7막대(mic = `--red` 막대를 rAF 로 levelRef 높이, speak = `--accent` CSS 출렁임 — TTS 레벨은 얻지 못한다, rest = `--line-strong` 낮게).
 - 지시 중: `--relay-bg` 상자 "<비서 이름> → **Andrew** · Instructing" + 지시 글 2줄 (대화의 지시 말풍선 색).
 - 자막: 최근 3줄 You(`--muted`)·비서 이름(`--accent-text`) + 듣는 중 부분 자막(흐리게), 줄마다 2줄 말줄임. 알림 줄 `--muted`·오류 `--error`(`role=alert`).
-- 버튼: 음소거(켜면 `--red-fill`, aria-pressed, aria-label "Mute microphone") · 따라가기(켜면 `--accent-soft`, aria-label "Follow the assistant", title "Follow: on · Opens the session the assistant instructs"/"Follow: off · Stay on this screen") · 읽는 중 [Skip](title "Stop reading (Esc)") · 오른쪽 끝 끊기(`--red-fill` 알약, aria-label "End Live"). Live 가 꺼진 뒤 이유가 남았으면 알림 한 줄짜리 작은 카드.
+- 버튼: 음소거(켜면 `--red-fill`, aria-pressed, aria-label "Mute microphone") · 따라가기(켜면 `--accent-soft`, aria-label "Follow the assistant", title "Follow: on · Opens the session the assistant instructs"/"Follow: off · Stay on this screen") · PC 조작 모드(켜면 `--accent-soft`, 서버가 모드를 알 때만 → screen-control.md "모드 버튼") · 읽는 중 [Skip](title "Stop reading (Esc)") · 오른쪽 끝 끊기(`--red-fill` 알약, aria-label "End Live"). Live 가 꺼진 뒤 이유가 남았으면 알림 한 줄짜리 작은 카드.
 - 입력칸 연출 `.live-typing`: `--relay-bg`·`--relay-line` 테두리, 위에 "<show.fromName> is typing"/"<show.fromName> · Sending…"(`--relay-text`), 글 + 깜박이는 caret. 아래에 붙어 위로 자란다(8줄까지). opening 단계에는 안 보인다 (패널이 열리는 중).
 - reduced-motion: 고리·출렁임·caret 애니메이션 없음 (speak 막대는 중간 높이로 멈춤).
 

@@ -42,7 +42,7 @@ describe('sendAtOf', () => {
 })
 
 describe('createAssistantServer', () => {
-  it('비서 도구 스물아홉 개만 있고 팀장 도구는 없다', async () => {
+  it('비서 도구 서른두 개만 있고 팀장 도구는 없다', async () => {
     const client = await connect(new AssistantApi('http://x', 't'))
     const { tools } = await client.listTools()
     expect(tools.map((t) => t.name).sort()).toEqual([
@@ -53,11 +53,13 @@ describe('createAssistantServer', () => {
       'assistant_confirm_focus_session',
       'assistant_confirm_model',
       'assistant_confirm_screen_control',
+      'assistant_confirm_screen_mode',
       'assistant_confirm_send',
       'assistant_confirm_start_session',
       'assistant_confirm_stop',
       'assistant_daily',
       'assistant_end_focus_session',
+      'assistant_end_screen_mode',
       'assistant_open_session',
       'assistant_overview',
       'assistant_prepare_answer',
@@ -67,6 +69,7 @@ describe('createAssistantServer', () => {
       'assistant_prepare_focus_session',
       'assistant_prepare_model',
       'assistant_prepare_screen_control',
+      'assistant_prepare_screen_mode',
       'assistant_prepare_send',
       'assistant_prepare_start_session',
       'assistant_prepare_stop',
@@ -210,6 +213,17 @@ describe('createAssistantServer', () => {
     expect(look.content[0]).toEqual({ type: 'image', data: 'QUJD', mimeType: 'image/jpeg' })
     expect(JSON.parse(look.content[1].text!)).toEqual({ cursor: { x: 1, y: 2 }, activeWindow: '메모장', imageSize: { width: 1456, height: 819 } })
     expect(act.content[0].type).toBe('image')
+    await client.close()
+  })
+
+  it('PC 조작 모드: 켜기 준비·확인과 끄기', async () => {
+    const { calls, impl } = fakeFetch(() => ({ status: 200, body: { ok: true } }))
+    const client = await connect(new AssistantApi('http://x', 'secret', impl))
+    await client.callTool({ name: 'assistant_prepare_screen_mode', arguments: {} })
+    await client.callTool({ name: 'assistant_confirm_screen_mode', arguments: { confirmId: 'c1' } })
+    await client.callTool({ name: 'assistant_end_screen_mode', arguments: {} })
+    const base = 'http://x/api/assistant/tools/screen-mode'
+    expect(calls.map((c) => [c.init.method, c.url])).toEqual([['POST', base], ['POST', `${base}/c1/confirm`], ['DELETE', base]])
     await client.close()
   })
 

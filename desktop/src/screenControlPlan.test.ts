@@ -9,6 +9,7 @@ import {
   isStopTitle,
   MAX_FAILURES,
   modeAfterFailure,
+  modeChangeOf,
   nextMode,
   parseScreenControl,
   pollDelay,
@@ -61,8 +62,62 @@ describe('nextMode', () => {
     const active = nextMode(hidden, control(), NOW)
     expect(modeAfterFailure(active, MAX_FAILURES - 1, NOW)).toBe(active)
     expect(modeAfterFailure(active, MAX_FAILURES, NOW)).toEqual(hidden)
-    expect(pollDelay(active, 1)).toBeLessThan(pollDelay(hidden, 0))
+    expect(pollDelay(active, 1)).toBe(pollDelay(hidden, 0))
     expect(pollDelay(hidden, 1)).toBeGreaterThan(pollDelay(hidden, 0))
+  })
+})
+
+describe('조작 모드', () => {
+  const on = (patch: Record<string, unknown> = {}) => control({ id: null, status: 'idle', goal: null, isMode: true, modeId: 'm1', ...patch })
+  const off = control({ id: null, status: 'idle', isMode: false, modeId: 'm1' })
+
+  it('옛 서버(칸이 없음)는 모드가 없는 것이다', () => {
+    expect(control()).toMatchObject({ isMode: false, modeId: null })
+    expect(modeChangeOf(null, control())).toBeNull()
+  })
+  it('작업이 없어도 떠 있고, 작업이 끝나거나 마우스로 멈춰도 7초 뒤 사라지지 않는다', () => {
+    const standby = nextMode(hidden, on(), NOW)
+    expect(standby.kind).toBe('standby')
+    const active = nextMode(standby, on({ id: 'a1', status: 'active' }), NOW)
+    expect(active.kind).toBe('active')
+    expect(nextMode(active, on({ id: 'a1', status: 'stopped', stopReason: 'mouse', message: 'You moved the mouse' }), NOW).kind).toBe('standby')
+  })
+  it('모드가 꺼지면 작업 중이었어도 결과 없이 치운다', () => {
+    const active = nextMode(hidden, on({ id: 'a1', status: 'active' }), NOW)
+    expect(nextMode(active, control({ status: 'stopped', message: 'Stopped', isMode: false }), NOW)).toEqual(hidden)
+    expect(nextMode(nextMode(hidden, on(), NOW), off, NOW)).toEqual(hidden)
+  })
+  it('서버에 계속 못 닿으면 대기 카드도 치운다', () => {
+    const standby = nextMode(hidden, on(), NOW)
+    expect(modeAfterFailure(standby, MAX_FAILURES - 1, NOW)).toBe(standby)
+    expect(modeAfterFailure(standby, MAX_FAILURES, NOW)).toEqual(hidden)
+  })
+  it('켜지고 꺼지는 것을 본 때만 효과를 낸다', () => {
+    expect(modeChangeOf(undefined, on())).toBeNull()
+    expect(modeChangeOf(undefined, off)).toBeNull()
+    expect(modeChangeOf(null, on())).toBe('enter')
+    expect(modeChangeOf('m1', on())).toBeNull()
+    expect(modeChangeOf('m1', on({ modeId: 'm2' }))).toBe('enter')
+    expect(modeChangeOf('m1', off)).toBe('exit')
+    expect(modeChangeOf(null, off)).toBeNull()
+  })
+  it('대기 카드 글자', () => {
+    const view = (patch: Record<string, unknown> = {}, isShortcutOn = true, hasStopFailed = false) => cardViewOf({ kind: 'standby', control: on(patch) }, 'Amy', isShortcutOn, hasStopFailed)
+    expect(view()).toEqual({
+      name: 'Amy',
+      status: 'has control of this PC',
+      body: 'Ready. What should I do?',
+      hint: 'Press Ctrl+Alt+Esc to stop',
+      hasStop: true,
+      isThinking: false,
+      isStill: true,
+      hasCheck: false,
+    })
+    expect(view({ status: 'finished', summary: '메모를 저장했다' }).body).toBe('메모를 저장했다')
+    expect(view({ status: 'stopped', message: 'You moved the mouse' }).body).toBe('You moved the mouse')
+    // 대기 중에는 마우스로 멈추지 않는다
+    expect(view({}, false).hint).not.toMatch(/Ctrl|mouse/)
+    expect(view({}, true, true).hint).toContain("Couldn't stop")
   })
 })
 
@@ -76,6 +131,7 @@ describe('카드', () => {
       hint: 'Press Ctrl+Alt+Esc to stop',
       hasStop: true,
       isThinking: false,
+      isStill: false,
       hasCheck: false,
     })
     expect(cardViewOf(active, 'Amy', false, false).hint).not.toContain('Ctrl')

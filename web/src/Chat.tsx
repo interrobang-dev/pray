@@ -8,6 +8,7 @@ import { loadMessages, type HeldMessages } from './chatDelta'
 import { FETCH_TIMEOUT_MS, timeoutSignal } from './fetchTimeout'
 import { expandedStartIndex, resolveStartIndex, scrollTopRestoring, startIndexRevealing, windowStartAt, type RowView, type WindowStart } from './chatWindow'
 import { dateLabelAt, rowTimes, type RowStamp, type RowTime } from './chatTime'
+import type { ScreenControlMode } from './ScreenControlMode'
 import { ScrollDate } from './ScrollDate'
 import { ChatSearch } from './ChatSearchBar'
 import type { SearchTarget } from './chatSearch'
@@ -132,6 +133,8 @@ interface Props {
   onOpenScheduled: () => void
   /** 앱 전체 Live 의 보내기 연출 (이 세션에 비서가 보낼 때만). 입력 상자가 입력칸 위에 치는 모습을 보인다 */
   liveTyping?: LiveShow | null
+  /** 입력 상자의 PC 조작 모드 버튼 (비서 세션이고 서버가 모드를 알 때만) */
+  controlMode?: ScreenControlMode | null
 }
 
 function summarizeInput(name: string, input: unknown): string {
@@ -1416,6 +1419,7 @@ export function Chat({
   scheduledMessages,
   onScheduledChange,
   liveTyping,
+  controlMode,
   onOpenScheduled,
 }: Props) {
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -2615,6 +2619,7 @@ export function Chat({
         targetName={sessionNames[sessionId] ?? sessionId.slice(0, 8)}
         onScheduled={handleScheduled}
         liveTyping={liveTyping}
+        controlMode={controlMode}
       />
       <div className={isWritable ? 'composer-foot' : 'composer-foot is-alone'}>
         {!isCompact && <div className="pane-buttons is-inline">{paneButtons.reverse()}</div>}

@@ -138,6 +138,9 @@
   --pop-ring: rgba(43, 47, 58, 0.08);
   /* Claude 로고 색 (공식 색, 팔레트·모드와 무관) */
   --claude-mark: #d97757;
+  /* PC 조작 모드 전환 효과의 어두운 띠·흰 글자 (.sc-fx). 화면 위에 겹치는 장면이라 테마·팔레트와 관계없이 같다 */
+  --scene-bg: #0a0c10;
+  --scene-text: #ffffff;
   --shadow-modal: 0 2px 8px rgba(43, 47, 58, 0.08), 0 18px 48px rgba(43, 47, 58, 0.18);
   /* 둥글기 (색이 아니라 팔레트와 무관하다 — DEFAULT_VARS 에 없다): sm = 줄·작은 칸(예전 기본 6px), md = 메뉴·여러 줄 입력칸, lg = 카드, xl = 모달·입력 상자, pill = 버튼·칩·입력칸 */
   --radius-sm: 6px;
@@ -7202,6 +7205,7 @@ li.group.drop-after::after {
 .composer .attach:focus-visible,
 .composer .btw-open:focus-visible,
 .composer .voice:focus-visible,
+.composer .control-mode:focus-visible,
 .composer .schedule-open:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -7211,6 +7215,7 @@ li.group.drop-after::after {
 .composer .attach,
 .composer .btw-open,
 .composer .voice,
+.composer .control-mode,
 .composer .schedule-open {
   flex-shrink: 0;
   width: calc(1.4em + 12px);
@@ -7226,9 +7231,16 @@ li.group.drop-after::after {
 .composer .attach:hover:not(:disabled),
 .composer .btw-open:hover:not(:disabled),
 .composer .voice:hover:not(:disabled),
+.composer .control-mode:hover:not(:disabled),
 .composer .schedule-open:hover:not(:disabled) {
   background: var(--surface-2);
   color: var(--text);
+}
+/* PC 조작 모드가 켜짐 */
+.composer .control-mode[aria-pressed='true'],
+.composer .control-mode[aria-pressed='true']:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 /* 음성 입력 버튼 녹음 중 (voiceInput.ts): 채운 빨강 원 + 바깥으로 번지는 옅은 빨강 고리. 다시 누르거나 Esc 로 멈춘다 */
 .composer .voice.recording,
@@ -7841,11 +7853,15 @@ li.group.drop-after::after {
   inherits: true;
   initial-value: 0;
 }
+.screen-control,
+.sc-edge,
+.sc-fx {
+  --sc-g2: oklch(from var(--accent) calc(l + 0.06) c calc(h + 85));
+  --sc-g3: oklch(from var(--accent) calc(l + 0.04) c calc(h + 155));
+}
 .screen-control {
   --sc-loop: paused;
   --sc-amp: 0;
-  --sc-g2: oklch(from var(--accent) calc(l + 0.06) c calc(h + 85));
-  --sc-g3: oklch(from var(--accent) calc(l + 0.04) c calc(h + 155));
   --sc-ring: color-mix(in srgb, var(--accent) 70%, transparent);
   --sc-soft: cubic-bezier(0.22, 0.9, 0.28, 1.06);
   position: relative;
@@ -7862,6 +7878,14 @@ li.group.drop-after::after {
 /* 이 PC 화면은 동작이 시작되면 바로 가라앉는다 (비서가 화면이 멈추기를 기다렸다 찍는다) */
 .screen-control.local:not(.thinking) {
   transition-duration: 0.12s;
+}
+/* 모드 켜기 효과가 도는 동안: 조준 틀이 모일 자리만 차지하고, 보일 때 뜨는 움직임을 처음부터 한다 */
+.screen-control.waiting {
+  visibility: hidden;
+}
+.screen-control.waiting *,
+.screen-control.waiting *::before {
+  animation: none !important;
 }
 .screen-control-filter {
   position: absolute;
@@ -8272,6 +8296,10 @@ li.group.drop-after::after {
     filter: none;
   }
 }
+/* 모드 대기 중: 직전 작업의 결과·멈춘 이유 */
+.screen-control-previous {
+  color: var(--muted);
+}
 .screen-control-label {
   margin-right: 6px;
   color: var(--muted);
@@ -8329,6 +8357,373 @@ li.group.drop-after::after {
   }
   .sc-letter {
     opacity: 1;
+  }
+}
+/* PC 조작 모드의 테두리 빛과 전환 효과 (ScreenControlMode.tsx). 화면 전체를 덮고 누르는 것은 막지 않는다. 이 PC 화면에는 그리지 않는다.
+   켜기 2.1초: 선 → 띠가 열림 → 글자가 한 자씩 → 조준 틀이 카드 자리(--sc-lock)로 모임. 끄기 1.5초: 틀이 풀려 나감. 길이·카드가 뜨는 때는 ScreenControlMode.tsx 의 FX_MS·CARD_AT_MS 와 같이 */
+.sc-edge,
+.sc-fx {
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+  pointer-events: none;
+}
+.sc-edge {
+  opacity: 0.9;
+  box-shadow:
+    inset 0 0 0 2px color-mix(in srgb, var(--sc-g2) 75%, transparent),
+    inset 0 0 30px color-mix(in srgb, var(--accent) 50%, transparent);
+  animation: sc-edge-breathe 4s ease-in-out 2.3s infinite;
+}
+.sc-edge.enter {
+  animation:
+    sc-fade 0.6s ease-out 1.7s backwards,
+    sc-edge-breathe 4s ease-in-out 2.3s infinite;
+}
+.sc-edge.exit {
+  animation: sc-edge-out 0.4s ease-in forwards;
+}
+@keyframes sc-edge-breathe {
+  50% {
+    opacity: 0.5;
+  }
+}
+@keyframes sc-edge-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes sc-fade {
+  from {
+    opacity: 0;
+  }
+}
+.sc-fx {
+  --sc-fs: 5cqw;
+  --sc-band: 25cqh;
+  overflow: hidden;
+  container-type: size;
+}
+.sc-fx > * {
+  position: absolute;
+  inset: 0;
+}
+.sc-fx-dim {
+  opacity: 0;
+  background: radial-gradient(ellipse at center, color-mix(in srgb, var(--scene-bg) 40%, transparent), color-mix(in srgb, var(--scene-bg) 78%, transparent));
+}
+.sc-fx > .sc-fx-band {
+  inset: calc(50% - var(--sc-band) / 2) -5%;
+  overflow: hidden;
+  transform: skewY(-3deg);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--scene-bg) 90%, transparent), color-mix(in srgb, var(--scene-bg) 80%, transparent));
+}
+.sc-fx-band::before,
+.sc-fx-band::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: linear-gradient(90deg, var(--accent), var(--sc-g2), var(--sc-g3), var(--sc-g2));
+  box-shadow: 0 0 18px var(--sc-g2);
+}
+.sc-fx-band::before {
+  top: 0;
+}
+.sc-fx-band::after {
+  bottom: 0;
+}
+.sc-fx-streak {
+  --sc-streak: color-mix(in srgb, var(--scene-text) 4.5%, transparent);
+  position: absolute;
+  inset: 0 -300px 0 0;
+  background: repeating-linear-gradient(90deg, transparent 0 70px, var(--sc-streak) 70px 150px, transparent 150px 300px);
+  animation: sc-fx-streak 0.5s linear infinite;
+}
+@keyframes sc-fx-streak {
+  from {
+    transform: translateX(-300px);
+  }
+}
+.sc-fx-text {
+  display: grid;
+  place-items: center;
+  text-align: center;
+}
+.sc-fx-tilt {
+  transform: rotate(-3deg);
+}
+.sc-fx-sub {
+  margin: 0 -0.5em 0.9em 0;
+  font-size: max(9px, calc(var(--sc-fs) * 0.25));
+  font-weight: 600;
+  letter-spacing: 0.5em;
+  color: color-mix(in srgb, var(--sc-g2) 60%, var(--scene-text));
+}
+.sc-fx-title {
+  margin-right: -0.2em;
+  font-size: var(--sc-fs);
+  font-weight: 800;
+  font-style: italic;
+  line-height: 1;
+  letter-spacing: 0.2em;
+  white-space: nowrap;
+  color: var(--scene-text);
+}
+.sc-fx.enter .sc-fx-title {
+  filter: drop-shadow(0 0 14px color-mix(in srgb, var(--sc-g2) 65%, transparent));
+}
+.sc-fx.exit .sc-fx-title {
+  font-size: calc(var(--sc-fs) * 0.86);
+}
+.sc-fx-title > span {
+  display: inline-block;
+}
+.sc-fx.enter .sc-fx-title > span {
+  background: linear-gradient(180deg, var(--scene-text) 30%, color-mix(in srgb, var(--sc-g2) 60%, var(--scene-text)));
+  background-clip: text;
+  color: transparent;
+}
+.sc-fx-rule {
+  width: 64%;
+  height: 2px;
+  margin: 0.9em auto 0;
+  background: linear-gradient(90deg, transparent, var(--sc-g2), transparent);
+}
+.sc-fx > .sc-fx-frame {
+  inset: 4%;
+  opacity: 0;
+}
+.sc-fx-frame i {
+  position: absolute;
+  width: max(14px, 3.6cqw);
+  height: max(14px, 3.6cqw);
+  border: 0 solid color-mix(in srgb, var(--sc-g2) 80%, var(--scene-text));
+  filter: drop-shadow(0 0 8px var(--sc-g2));
+}
+.sc-fx-frame i:nth-child(1) {
+  left: 0;
+  top: 0;
+  border-width: 3px 0 0 3px;
+}
+.sc-fx-frame i:nth-child(2) {
+  right: 0;
+  top: 0;
+  border-width: 3px 3px 0 0;
+}
+.sc-fx-frame i:nth-child(3) {
+  left: 0;
+  bottom: 0;
+  border-width: 0 0 3px 3px;
+}
+.sc-fx-frame i:nth-child(4) {
+  right: 0;
+  bottom: 0;
+  border-width: 0 3px 3px 0;
+}
+.sc-fx.enter .sc-fx-dim {
+  animation: sc-fx-dim-in 2.1s ease both;
+}
+@keyframes sc-fx-dim-in {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  14%,
+  72% {
+    opacity: 1;
+  }
+}
+.sc-fx.enter .sc-fx-band {
+  animation: sc-fx-band-in 2.1s cubic-bezier(0.7, 0, 0.2, 1) both;
+}
+@keyframes sc-fx-band-in {
+  0% {
+    clip-path: inset(49% 100% 49% 0);
+  }
+  15% {
+    clip-path: inset(49% 0 49% 0);
+  }
+  28%,
+  72% {
+    clip-path: inset(0 0 0 0);
+  }
+  86% {
+    clip-path: inset(49% 0 49% 0);
+  }
+  100% {
+    clip-path: inset(49% 0 49% 100%);
+  }
+}
+.sc-fx.enter .sc-fx-text {
+  animation: sc-fx-text-in 2.1s ease-in both;
+}
+@keyframes sc-fx-text-in {
+  0%,
+  20% {
+    opacity: 0;
+    transform: none;
+  }
+  24% {
+    opacity: 1;
+  }
+  72% {
+    opacity: 1;
+    transform: none;
+  }
+  90%,
+  100% {
+    opacity: 0;
+    transform: translate(var(--sc-tx, 0), var(--sc-ty, 0)) scale(0.3);
+  }
+}
+.sc-fx.enter .sc-fx-title > span {
+  animation: sc-fx-letter-in 0.55s cubic-bezier(0.2, 0.9, 0.25, 1.1) calc(0.5s + var(--sc-index) * 30ms) both;
+}
+@keyframes sc-fx-letter-in {
+  from {
+    opacity: 0;
+    transform: translateX(1.2em) skewX(-20deg);
+  }
+}
+.sc-fx.enter .sc-fx-sub {
+  animation: sc-fade 0.4s ease-out 0.55s both;
+}
+.sc-fx-rule {
+  animation: sc-fx-rule 0.5s cubic-bezier(0.22, 0.9, 0.28, 1.06) 0.85s both;
+}
+@keyframes sc-fx-rule {
+  from {
+    transform: scaleX(0);
+  }
+}
+.sc-fx.enter .sc-fx-frame {
+  animation: sc-fx-frame-in 2.1s cubic-bezier(0.2, 0.9, 0.25, 1) both;
+}
+@keyframes sc-fx-frame-in {
+  0%,
+  10% {
+    inset: -8%;
+    opacity: 0;
+  }
+  32% {
+    inset: 4%;
+    opacity: 1;
+  }
+  38% {
+    inset: 5%;
+  }
+  44% {
+    inset: 4%;
+  }
+  72% {
+    inset: 4%;
+    opacity: 1;
+  }
+  90% {
+    inset: var(--sc-lock, 4%);
+    opacity: 1;
+  }
+  100% {
+    inset: var(--sc-lock, 4%);
+    opacity: 0;
+  }
+}
+.sc-fx.exit .sc-fx-dim {
+  animation: sc-fx-dim-out 1.5s ease both;
+}
+@keyframes sc-fx-dim-out {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  20%,
+  68% {
+    opacity: 0.75;
+  }
+}
+.sc-fx.exit .sc-fx-band {
+  animation: sc-fx-band-out 1.5s cubic-bezier(0.7, 0, 0.2, 1) both;
+}
+@keyframes sc-fx-band-out {
+  0% {
+    clip-path: inset(49% 0 49% 100%);
+  }
+  14% {
+    clip-path: inset(49% 0 49% 0);
+  }
+  26%,
+  70% {
+    clip-path: inset(0 0 0 0);
+  }
+  84% {
+    clip-path: inset(49% 0 49% 0);
+  }
+  100% {
+    clip-path: inset(49% 100% 49% 0);
+  }
+}
+.sc-fx.exit .sc-fx-text {
+  animation: sc-fx-text-out 1.5s ease both;
+}
+@keyframes sc-fx-text-out {
+  0%,
+  20% {
+    opacity: 0;
+  }
+  26%,
+  70% {
+    opacity: 1;
+    transform: none;
+  }
+  84% {
+    opacity: 0;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.sc-fx.exit .sc-fx-title > span {
+  animation: sc-fx-letter-out 0.45s cubic-bezier(0.2, 0.9, 0.25, 1.1) calc(0.36s + var(--sc-index) * 22ms) both;
+}
+@keyframes sc-fx-letter-out {
+  from {
+    opacity: 0;
+    transform: translateX(-1.2em) skewX(20deg);
+  }
+}
+.sc-fx.exit .sc-fx-sub {
+  animation: sc-fade 0.3s ease-out 0.4s both;
+}
+.sc-fx.exit .sc-fx-frame {
+  animation: sc-fx-frame-out 1.5s cubic-bezier(0.2, 0.9, 0.25, 1) both;
+}
+@keyframes sc-fx-frame-out {
+  0% {
+    inset: var(--sc-lock, 4%);
+    opacity: 1;
+  }
+  30%,
+  66% {
+    inset: 4%;
+    opacity: 1;
+  }
+  100% {
+    inset: -8%;
+    opacity: 0;
+  }
+}
+/* 움직임을 줄인 화면: 띠와 글자만 잠깐 멈춘 채 보이고, 테두리 빛은 숨 쉬지 않는다 */
+@media (prefers-reduced-motion: reduce) {
+  .sc-edge,
+  .sc-fx,
+  .sc-fx * {
+    animation: none !important;
+  }
+  .sc-edge.exit {
+    display: none;
   }
 }
 /* 앱 전체 Live 통화 카드 (LiveCall.tsx). 자리는 위 .corner-cards */
@@ -10665,6 +11060,10 @@ button.machine-row:hover:not(:disabled) {
   .screen-control-body {
     max-height: 30dvh;
   }
+  .sc-fx {
+    --sc-fs: 7.2cqw;
+    --sc-band: 17cqh;
+  }
   .screen-control-actions button {
     height: 44px;
     padding: 0 18px;
@@ -11184,6 +11583,7 @@ button.machine-row:hover:not(:disabled) {
   .composer .attach,
   .composer .btw-open,
   .composer .voice,
+  .composer .control-mode,
   .composer .schedule-open {
     order: 1;
     font-size: 16px;

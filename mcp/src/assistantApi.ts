@@ -73,7 +73,7 @@ export class AssistantApi {
     return this.call(`/focus-sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' })
   }
 
-  /** 확인 2단계 일의 1단계 (approvals·answers·stops·models·session-ends·team-sessions·screen-control) */
+  /** 확인 2단계 일의 1단계 (approvals·answers·stops·models·session-ends·team-sessions·screen-control·screen-mode) */
   prepare(kind: AssistantConfirmPath, input: Record<string, unknown>): Promise<unknown> {
     return this.call(`/${kind}`, { method: 'POST', body: JSON.stringify(input) })
   }
@@ -88,9 +88,13 @@ export class AssistantApi {
     return this.call(`/screen/${step}`, { method: 'POST', body: JSON.stringify(input) })
   }
 
+  endScreenMode(): Promise<unknown> {
+    return this.call('/screen-mode', { method: 'DELETE' })
+  }
+
   openSession(sessionId: string): Promise<unknown> {
     return this.call('/open-session', { method: 'POST', body: JSON.stringify({ sessionId }) })
   }
 }
 
-export type AssistantConfirmPath = 'approvals' | 'answers' | 'stops' | 'models' | 'session-ends' | 'team-sessions' | 'screen-control'
+export type AssistantConfirmPath = 'approvals' | 'answers' | 'stops' | 'models' | 'session-ends' | 'team-sessions' | 'screen-control' | 'screen-mode'

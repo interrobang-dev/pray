@@ -6,6 +6,7 @@
 const STATUSES = ['idle', 'active', 'finished', 'stopped'] as const
 const PHASES = ['thinking', 'acting'] as const
 const STOP_REASONS = ['user', 'mouse', 'timeout', 'assistant', 'error'] as const
+const MODE_END_REASONS = ['user', 'assistant', 'timeout', 'error'] as const
 
 export interface ScreenControlNote {
   at: string
@@ -24,6 +25,13 @@ export interface ScreenControlState {
   summary: string | null
   stopReason: (typeof STOP_REASONS)[number] | null
   message: string | null
+  /** PC 조작 모드가 켜져 있는지. 옛 서버(칸 없음)는 null — 버튼을 숨기고 모드 없이 그린다 */
+  isMode: boolean | null
+  /** 켤 때마다 새 ID. 꺼진 뒤에도 남을 수 있다 */
+  modeId: string | null
+  modeStartedAt: string | null
+  modeEndedAt: string | null
+  modeEndReason: (typeof MODE_END_REASONS)[number] | null
 }
 
 function textOrNull(value: unknown): string | null {
@@ -51,12 +59,19 @@ export function parseScreenControl(value: unknown): ScreenControlState | null {
     summary: textOrNull(raw.summary),
     stopReason: STOP_REASONS.find((name) => name === raw.stopReason) ?? null,
     message: textOrNull(raw.message),
+    isMode: typeof raw.isMode === 'boolean' ? raw.isMode : null,
+    modeId: textOrNull(raw.modeId),
+    modeStartedAt: textOrNull(raw.modeStartedAt),
+    modeEndedAt: textOrNull(raw.modeEndedAt),
+    modeEndReason: MODE_END_REASONS.find((name) => name === raw.modeEndReason) ?? null,
   }
 }
 
 export interface ScreenControlView {
-  id: string
-  kind: 'active' | 'finished' | 'stopped'
+  /** 닫기를 기억하는 조작 ID. 모드만 켜져 있고 조작이 없었으면 null (닫을 수 없다) */
+  id: string | null
+  /** ready = 모드가 켜져 있고 하는 작업이 없다 */
+  kind: 'active' | 'finished' | 'stopped' | 'ready'
   title: string
   goal: string
   /** 멈춘 이유 (서버가 준 영어 글자) */
@@ -66,13 +81,20 @@ export interface ScreenControlView {
   main: { label: string | null; text: string } | null
   /** 펼치면 보이는 앞의 메모 (최근 것부터) */
   earlier: ScreenControlNote[]
+  /** 모드 대기 중에 작게 보일 직전 작업의 결과·멈춘 이유 */
+  previous: string | null
 }
 
-/** 카드에 보일 것. 조작이 없거나, 끝난 조작을 이 화면에서 닫았으면 null. 진행 중에는 닫을 수 없다 */
+/** 카드에 보일 것. 조작이 없거나, 끝난 조작을 이 화면에서 닫았으면 null. 진행 중·모드 중에는 닫을 수 없다 */
 export function screenControlView(state: ScreenControlState | null, dismissedId: string | null): ScreenControlView | null {
-  if (!state || state.status === 'idle' || !state.id) return null
+  if (!state) return null
+  if (state.isMode && state.status !== 'active') {
+    const previous = state.status === 'finished' ? state.summary : state.status === 'stopped' ? state.message : null
+    return { id: state.id, kind: 'ready', title: 'has control of this PC', goal: '', message: null, isError: false, main: { label: null, text: 'Ready. What should I do?' }, earlier: [], previous }
+  }
+  if (state.status === 'idle' || !state.id) return null
   if (state.status !== 'active' && state.id === dismissedId) return null
-  const base = { id: state.id, kind: state.status, goal: state.goal ?? '', message: null, isError: false }
+  const base = { id: state.id, kind: state.status, goal: state.goal ?? '', message: null, isError: false, previous: null }
   const newestFirst = [...state.notes].reverse()
   if (state.status === 'finished') {
     return { ...base, title: 'PC control finished', main: state.summary ? { label: null, text: state.summary } : null, earlier: newestFirst }
@@ -89,6 +111,25 @@ export function screenControlView(state: ScreenControlState | null, dismissedId:
     }
   }
   return { ...base, title: 'Controlling this PC', main: { label: null, text: last?.text ?? 'Starting…' }, earlier }
+}
+
+/**
+ * 카드를 이어 쓸 단위 (React key): 모드에서 한 작업은 모드가 꺼진 뒤에도 같은 카드라 작업마다·끌 때 다시 솟지 않는다.
+ * 모드 밖의 작업은 작업마다 새 카드다 (꺼진 모드의 modeId 가 남아 있어도)
+ */
+export function screenControlCardKey(state: ScreenControlState): string | null {
+  const { modeId, modeStartedAt, modeEndedAt, startedAt } = state
+  const isInEndedMode = modeStartedAt !== null && modeEndedAt !== null && startedAt !== null && Date.parse(startedAt) >= Date.parse(modeStartedAt) && Date.parse(startedAt) <= Date.parse(modeEndedAt)
+  return modeId !== null && (state.isMode || isInEndedMode) ? modeId : state.id
+}
+
+export type ModeTransition = 'enter' | 'exit'
+
+/** 모드가 바뀌는 것을 본 때만 전환 효과. 처음 받은 상태(prev 없음)·옛 서버에서 넘어온 상태는 효과 없음 */
+export function modeTransition(prev: ScreenControlState | null, next: ScreenControlState | null): ModeTransition | null {
+  if (prev?.isMode === false && next?.isMode === true) return 'enter'
+  if (prev?.isMode === true && next?.isMode === false) return 'exit'
+  return null
 }
 
 /**
