@@ -91,6 +91,8 @@ import { HomePanel } from './HomePanel'
 import { hasTitleBar } from './TitleBar'
 import { UpdateBand } from './UpdateBand'
 import { LiveButton, LiveCall } from './LiveCall'
+import { ScreenControlCard } from './ScreenControlCard'
+import { parseScreenControl, type ScreenControlState } from './screenControl'
 import { useAssistantLive } from './useAssistantLive'
 import { NeedsYouTab, NeedsYouView } from './NeedsYouButton'
 import { AllTodosTab, AllTodosView } from './AllTodosButton'
@@ -388,6 +390,8 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   const [streamReopenCount, setStreamReopenCount] = useState(0)
   /** 화면이 앞으로 돌아온 횟수 (`eventStream.ts` isComeBack). 상태 표시줄 폴링을 바로 한 번 돌린다 */
   const [comeBackCount, setComeBackCount] = useState(0)
+  /** PC 조작 상태 (처음에는 GET, 그 뒤 전역 SSE screen-control). 아직 모르거나 옛 서버면 null */
+  const [screenControl, setScreenControl] = useState<ScreenControlState | null>(null)
   /** 목록 맨 아래 "Off Duty" 구역을 펼쳤는지. 기본 접힘 (localStorage) */
   const [isOffDutyOpen, setIsOffDutyOpen] = useState(() => readStored(OFF_DUTY_OPEN_KEY) === 'true')
   /** 목록에서 접은 그룹 ID·Focus Zone 을 접었는지. 기본 펼침 (localStorage) */
@@ -625,6 +629,11 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
     fetch('/api/office')
       .then((r) => r.json())
       .then(setOffice)
+    // 먼저 온 SSE 값이 더 새것이라 아직 모를 때만 채운다. 옛 서버(경로 없음)·실패면 카드 없음
+    fetch('/api/screen-control')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((value) => setScreenControl((prev) => prev ?? parseScreenControl(value)))
+      .catch(() => {})
     let source: EventSource | null = null
     let retryTimer: ReturnType<typeof setTimeout> | undefined
     /** 지금 연결의 조용함 감시 (eventStream.ts). 새 연결마다 새로 */
@@ -669,6 +678,10 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
       listen('assistant-open', (data) => {
         const { sessionId } = JSON.parse(data) as { sessionId: string }
         assistantOpenRef.current(sessionId)
+      })
+      listen('screen-control', (data) => {
+        const state = parseScreenControl(JSON.parse(data))
+        if (state) setScreenControl(state)
       })
       current.onerror = () => {
         if (source !== current) return
@@ -2451,7 +2464,10 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
         </div>
       )}
       {hasTitleBar && <UpdateBand />}
-      <LiveCall live={assistantLive} faceUrl={assistantFaceUrl} name={assistantNameOf(assistantCharacter ?? 'amy')} />
+      <div className="corner-cards">
+        <ScreenControlCard state={screenControl} onState={setScreenControl} />
+        <LiveCall live={assistantLive} faceUrl={assistantFaceUrl} name={assistantNameOf(assistantCharacter ?? 'amy')} />
+      </div>
       <main
         ref={layoutRef}
         className={`layout${hasPanel ? ' with-panel' : ''}${isOfficeHiddenLayout ? ' office-hidden' : ''}${isPanelResizing ? ' panel-resizing' : ''}${isSidebarResizing ? ' sidebar-resizing' : ''}`}

@@ -41,7 +41,7 @@ paths:
 - `POST sends` 넓힘 (→ assistant.md 보내기): **퇴근 세션도 바로 보내기면 받는다** (예약은 409 — 그 시각에 off-duty 실패라). readBack "퇴근해 있어요. 다시 출근시킨 뒤 이렇게 보낼게요", 응답 `attendance`. confirm 이 `resumeRoute`(화면 Clock in) → 호스트 목록에 뜨기를 최대 30초(`CLOCK_IN_WAIT_MS`) 기다리고 5초(`CLOCK_IN_SETTLE_MS`) 더 둔 뒤 보통 보내기 (못 뜨면 504). 휴식 세션도 받는다 — 예약 경로가 돌아올 때까지 미룬다
 - `POST open-session` `{ sessionId }` (확인 없음) → 모든 `/api/events` 구독자에 `assistant-open { sessionId }` → `{ outcome: opened·no-screen }`. 화면(App.tsx)은 **보이는 창(`visibilityState === 'visible'`)만**, Files 탭에 저장 안 한 편집이 있으면 그대로 두고, 목록에 있는 세션이면 고르고 Chat 탭. 확인 없는 이유: 보기만 바꾸고 되돌리기 쉽다. **Live 따라가기 SSE(`/api/assistant/live-follow`)를 쓰지 않은 이유**: 입력칸 치는 연출에 묶여 있고 Live + 따라가기 중에만 열리며, 넓히려면 Live 화면 파일을 고쳐야 했다
 
-## MCP 도구 (비서 모드 24개 중 새 13개)
+## MCP 도구 (비서 모드 29개 중 13개)
 
 `assistant_prepare_approval`·`assistant_confirm_approval`, `assistant_prepare_answer`·`assistant_confirm_answer`, `assistant_prepare_start_session`·`assistant_confirm_start_session`, `assistant_prepare_end_session`·`assistant_confirm_end_session`, `assistant_prepare_stop`·`assistant_confirm_stop`, `assistant_prepare_model`·`assistant_confirm_model`, `assistant_open_session`. 확인 도구는 일마다 따로다 (다른 일의 confirmId 면 `wrong-tool`). `assistant_read_session` 응답의 `waiting` = `{ kind: approval, tool, input }`·`{ kind: question, questions: [{ question, options, multiSelect }] }`·null — 비서가 무엇을 승인·답하는지 사람에게 말하게 한다.
 

@@ -105,6 +105,12 @@ export interface ModelAction {
   effort: string | null
 }
 
+/** PC 조작 시작 (screenControl.ts). 확인은 지시 하나에 한 번이고 그 뒤 보기·동작은 확인 없이 한다 */
+export interface ScreenControlAction {
+  kind: 'screen-control'
+  goal: string
+}
+
 export type AssistantAction =
   | SendAction
   | CreateTeamAction
@@ -115,6 +121,7 @@ export type AssistantAction =
   | EndSessionAction
   | StopAction
   | ModelAction
+  | ScreenControlAction
 
 /** 일 종류 → 그 확인 도구 이름 (거절 문구·next 에 쓴다) */
 export const CONFIRM_TOOLS: Record<AssistantAction['kind'], string> = {
@@ -127,6 +134,7 @@ export const CONFIRM_TOOLS: Record<AssistantAction['kind'], string> = {
   'end-session': 'assistant_confirm_end_session',
   stop: 'assistant_confirm_stop',
   model: 'assistant_confirm_model',
+  'screen-control': 'assistant_confirm_screen_control',
 }
 
 /** prepare 응답의 next (비서가 읽는다) */

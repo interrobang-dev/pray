@@ -42,7 +42,7 @@ describe('sendAtOf', () => {
 })
 
 describe('createAssistantServer', () => {
-  it('비서 도구 스물네 개만 있고 팀장 도구는 없다', async () => {
+  it('비서 도구 스물아홉 개만 있고 팀장 도구는 없다', async () => {
     const client = await connect(new AssistantApi('http://x', 't'))
     const { tools } = await client.listTools()
     expect(tools.map((t) => t.name).sort()).toEqual([
@@ -52,6 +52,7 @@ describe('createAssistantServer', () => {
       'assistant_confirm_end_session',
       'assistant_confirm_focus_session',
       'assistant_confirm_model',
+      'assistant_confirm_screen_control',
       'assistant_confirm_send',
       'assistant_confirm_start_session',
       'assistant_confirm_stop',
@@ -65,11 +66,15 @@ describe('createAssistantServer', () => {
       'assistant_prepare_end_session',
       'assistant_prepare_focus_session',
       'assistant_prepare_model',
+      'assistant_prepare_screen_control',
       'assistant_prepare_send',
       'assistant_prepare_start_session',
       'assistant_prepare_stop',
       'assistant_read_session',
       'assistant_remind',
+      'assistant_screen_act',
+      'assistant_screen_finish',
+      'assistant_screen_look',
     ])
     await client.close()
   })
@@ -176,6 +181,27 @@ describe('createAssistantServer', () => {
     expect(JSON.parse(calls[2].init.body as string)).toEqual({ sessionId: 's1', answers: { 'DB?': 'Postgres', '기능?': ['A', 'B'] } })
     expect(JSON.parse(calls[4].init.body as string)).toEqual({ team: 'pray', prompt: '테스트 돌려 줘' })
     expect(JSON.parse(calls[10].init.body as string)).toEqual({ sessionId: 's1', model: 'sonnet' })
+    await client.close()
+  })
+
+  it('PC 조작: 경로·본문을 맞게 보내고 그림은 image 블록으로 준다', async () => {
+    const { calls, impl } = fakeFetch((url) =>
+      url.includes('/screen/') && !url.endsWith('finish')
+        ? { status: 200, body: { image: { data: 'QUJD', mimeType: 'image/jpeg', width: 1456, height: 819 }, cursor: { x: 1, y: 2 }, activeWindow: '메모장' } }
+        : { status: 200, body: { ok: true } },
+    )
+    const client = await connect(new AssistantApi('http://x', 'secret', impl))
+    await client.callTool({ name: 'assistant_prepare_screen_control', arguments: { goal: '메모장에 적기' } })
+    await client.callTool({ name: 'assistant_confirm_screen_control', arguments: { confirmId: 'c1' } })
+    const look = (await client.callTool({ name: 'assistant_screen_look', arguments: {} })) as { content: { type: string; data?: string; text?: string }[] }
+    const act = (await client.callTool({ name: 'assistant_screen_act', arguments: { action: 'click', x: 3, y: 4, note: '누르기' } })) as { content: { type: string }[] }
+    await client.callTool({ name: 'assistant_screen_finish', arguments: { summary: '끝' } })
+    const base = 'http://x/api/assistant/tools'
+    expect(calls.map((c) => c.url)).toEqual([`${base}/screen-control`, `${base}/screen-control/c1/confirm`, `${base}/screen/look`, `${base}/screen/act`, `${base}/screen/finish`])
+    expect(JSON.parse(calls[3].init.body as string)).toEqual({ action: 'click', x: 3, y: 4, note: '누르기' })
+    expect(look.content[0]).toEqual({ type: 'image', data: 'QUJD', mimeType: 'image/jpeg' })
+    expect(JSON.parse(look.content[1].text!)).toEqual({ cursor: { x: 1, y: 2 }, activeWindow: '메모장', imageSize: { width: 1456, height: 819 } })
+    expect(act.content[0].type).toBe('image')
     await client.close()
   })
 

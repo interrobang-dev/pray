@@ -1,10 +1,10 @@
 /**
  * Pray 토스트: 트레이가 직접 그리는 알림 창 (알림 설정 toastStyle 'pray'). 규칙은 toastPlan.ts, HTML 은 toastHtml.ts.
- * 카드 한 장 = 테두리 없는 작은 창 하나. focusable false(WS_EX_NOACTIVATE) + showInactive 로 띄워 사용자가 치던 창의 포커스를 빼앗지 않고,
- * skipTaskbar(도구 창)라 작업 표시줄·Alt+Tab 에 없고, 늘 위라 Pray 창이 숨어 있어도 보인다.
+ * 카드 한 장 = 테두리 없는 작은 창 하나 (cardWindow.ts — 포커스를 빼앗지 않고 늘 위라 Pray 창이 숨어 있어도 보인다).
  * 창·타이머 실패는 로그만 남기고 그 알림을 버린다 (트레이 프로세스가 죽으면 호스트·서버가 같이 내려간다)
  */
-import { BrowserWindow, screen } from 'electron'
+import { screen, type BrowserWindow } from 'electron'
+import { createCardWindow, destroyCard, setCardBounds } from './cardWindow'
 import type { DialogTheme } from './confirmHtml'
 import type { ToastPosition, ToastSize } from './notificationSettings'
 import type { SnoozeChoice } from './reminderNotice'
@@ -79,9 +79,6 @@ interface Card {
 
 const MORE_KEY = 'more'
 
-const WM_MOUSEACTIVATE = 0x0021
-const WM_LBUTTONDOWN = 0x0201
-
 export class PrayToasts {
   private items: ToastItem[] = []
   private readonly inputs = new Map<string, PrayToastInput>()
@@ -136,7 +133,7 @@ export class PrayToasts {
     this.timer = null
     this.hovered.clear()
     this.watchHover()
-    for (const card of this.cards.values()) destroy(card.win)
+    for (const card of this.cards.values()) destroyCard(card.win)
     this.cards.clear()
   }
 
@@ -179,7 +176,7 @@ export class PrayToasts {
     }
     for (const [key, card] of this.cards) {
       if (wanted.has(key)) continue
-      destroy(card.win)
+      destroyCard(card.win)
       this.cards.delete(key)
     }
     const order = [...singles.map((item) => item.key), ...(more.length > 0 ? [MORE_KEY] : [])]
@@ -211,41 +208,11 @@ export class PrayToasts {
   }
 
   private createWindow(key: string): BrowserWindow {
-    const width = TOAST_WIDTHS[this.look.size]
-    const win = new BrowserWindow({
-      width,
-      height: 80,
-      useContentSize: true,
-      frame: false,
-      // 확인 창과 같이: resizable 을 끄면 Windows 11 둥근 모서리·그림자가 없어진다. 크기는 place 가 묶는다
-      resizable: true,
-      minimizable: false,
-      maximizable: false,
-      fullscreenable: false,
-      // 누르거나 띄워도 활성 창이 되지 않는다 (Windows 는 skipTaskbar 도 따라온다 — 도구 창이라 Alt+Tab 에 없다)
-      focusable: false,
-      skipTaskbar: true,
-      alwaysOnTop: true,
-      show: false,
-      title: 'Pray',
+    const win = createCardWindow({
+      width: TOAST_WIDTHS[this.look.size],
       backgroundColor: this.theme?.panel ?? undefined,
-      webPreferences: {
-        sandbox: true,
-        contextIsolation: true,
-        nodeIntegration: false,
-        spellcheck: false,
-        backgroundThrottling: false,
-        autoplayPolicy: 'no-user-gesture-required',
-      },
+      onSwallowedClick: this.deps.onSwallowedClick,
     })
-    win.setAlwaysOnTop(true, 'pop-up-menu')
-    // 활성화하지 않는 창은 바깥 창(HWND)에 닿은 클릭을 Windows 에 "버려라"(MA_NOACTIVATEANDEAT)로 답한다. 평소에는 그 위의 웹 화면용 자식 창이
-    // 먼저 받아 문제없지만, 자식 창이 빠지거나 가려진 동안은 본문도 × 도 안 눌린다. 이 메시지는 버려질 클릭에만 바깥 창으로 온다 — 대신 누른다
-    win.hookWindowMessage(WM_MOUSEACTIVATE, (_wParam, lParam) => {
-      if (lParam.readUInt16LE(2) === WM_LBUTTONDOWN) this.clickAtCursor(win)
-    })
-    win.webContents.on('will-navigate', (event) => event.preventDefault())
-    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     win.webContents.on('page-title-updated', (event, title) => {
       const action = toastActionOf(title)
       if (!action) return
@@ -257,16 +224,6 @@ export class PrayToasts {
       this.dropCard(key)
     })
     return win
-  }
-
-  /** 커서 아래의 것을 페이지 안에서 누른다 (Windows 가 버린 클릭 대신) */
-  private clickAtCursor(win: BrowserWindow): void {
-    const point = screen.getCursorScreenPoint()
-    const bounds = win.getContentBounds()
-    win.webContents
-      .executeJavaScript(`document.elementFromPoint(${point.x - bounds.x}, ${point.y - bounds.y})?.click()`)
-      .catch((error: unknown) => console.warn(`토스트의 버려진 클릭을 못 전했다: ${String(error)}`))
-    this.deps.onSwallowedClick()
   }
 
   private render(card: Card, content: ToastCard, hasSound: boolean): void {
@@ -314,12 +271,7 @@ export class PrayToasts {
     )
     ready.forEach((card, index) => {
       const rect = rects[index]
-      // resizable 창이라 최소·최대 크기로 묶어 둔다 — 바꾸기 전에 풀고 다시 묶는다
-      card.win.setMinimumSize(1, 1)
-      card.win.setMaximumSize(10_000, 10_000)
-      card.win.setBounds(rect)
-      card.win.setMinimumSize(rect.width, rect.height)
-      card.win.setMaximumSize(rect.width, rect.height)
+      setCardBounds(card.win, rect)
       if (!card.isShown) {
         card.isShown = true
         card.win.showInactive()
@@ -396,7 +348,7 @@ export class PrayToasts {
     const card = this.cards.get(key)
     if (!card) return
     this.cards.delete(key)
-    destroy(card.win)
+    destroyCard(card.win)
     const keys = new Set(card.itemKeys)
     this.dismissWhere((item) => keys.has(item.key))
   }
@@ -413,13 +365,5 @@ export class PrayToasts {
       if (expired.size > 0) this.dismissWhere((item) => expired.has(item.key))
       else this.schedule()
     }, wait + 20)
-  }
-}
-
-function destroy(win: BrowserWindow): void {
-  try {
-    if (!win.isDestroyed()) win.destroy()
-  } catch (error) {
-    console.warn(`토스트 창을 못 닫았다: ${String(error)}`)
   }
 }

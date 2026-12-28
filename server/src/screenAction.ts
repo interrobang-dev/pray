@@ -1,0 +1,296 @@
+/**
+ * PC 조작(Screen control)의 순수 부분: 스크린샷 크기·좌표 환산, 동작 검증, 동작 → 입력 단계, 넘겨받기 판정.
+ * 실제 화면·입력은 screenHelper.ts, 상태와 진행은 screenControl.ts. 거절 문구는 비서 claude 가 읽어 한국어다
+ */
+
+export interface Point {
+  x: number
+  y: number
+}
+export interface Size {
+  width: number
+  height: number
+}
+
+/** Claude 가 그림을 받아들이는 상한 (표준 단계 모델): 긴 변 px, 28px 조각 수. 넘으면 API 가 다시 줄여 비서가 보는 좌표와 우리가 아는 그림 크기가 어긋난다 */
+const MAX_EDGE = 1568
+const MAX_PATCHES = 1568
+const PATCH = 28
+
+function fitsClaude(width: number, height: number): boolean {
+  const columns = Math.ceil(width / PATCH)
+  const rows = Math.ceil(height / PATCH)
+  return columns * PATCH <= MAX_EDGE && rows * PATCH <= MAX_EDGE && columns * rows <= MAX_PATCHES
+}
+
+/** 화면 크기 → 보낼 그림 크기 (비율 유지, 다시 줄지 않는 가장 큰 크기. 1920×1080 → 1456×819) */
+export function shotSizeOf(screen: Size): Size {
+  const { width, height } = screen
+  if (fitsClaude(width, height)) return { width, height }
+  const long = Math.max(width, height)
+  const at = (edge: number): Size => ({
+    width: Math.max(1, Math.round((width * edge) / long)),
+    height: Math.max(1, Math.round((height * edge) / long)),
+  })
+  let low = 1
+  let high = long
+  while (low + 1 < high) {
+    const middle = Math.floor((low + high) / 2)
+    const size = at(middle)
+    if (fitsClaude(size.width, size.height)) low = middle
+    else high = middle
+  }
+  return at(low)
+}
+
+/** 그림 좌표 → 실제 화면 픽셀 (그 그림 픽셀이 덮는 자리의 가운데) */
+export function toScreenPoint(point: Point, shot: Size, screen: Size): Point {
+  const scale = (value: number, from: number, to: number) => Math.min(to - 1, Math.max(0, Math.floor(((value + 0.5) * to) / from)))
+  return { x: scale(point.x, shot.width, screen.width), y: scale(point.y, shot.height, screen.height) }
+}
+
+/** 실제 화면 픽셀 → 그림 좌표. 주 모니터 밖이면 null */
+export function toShotPoint(point: Point, shot: Size, screen: Size): Point | null {
+  if (point.x < 0 || point.y < 0 || point.x >= screen.width || point.y >= screen.height) return null
+  return { x: Math.floor(((point.x + 0.5) * shot.width) / screen.width), y: Math.floor(((point.y + 0.5) * shot.height) / screen.height) }
+}
+
+/** 이만큼(실제 픽셀)까지는 떨림으로 본다. 기준은 우리가 둔 자리 그대로라 조금씩 밀어도 쌓이면 넘는다 */
+export const TAKEOVER_TOLERANCE_PX = 4
+
+/** 사람이 마우스를 넘겨받았는지: 커서가 우리가 둔 자리와 다르다. 아직 둔 자리가 없으면 아니다 */
+export function isTakenOver(expected: Point | null, cursor: Point): boolean {
+  if (!expected) return false
+  return Math.abs(cursor.x - expected.x) > TAKEOVER_TOLERANCE_PX || Math.abs(cursor.y - expected.y) > TAKEOVER_TOLERANCE_PX
+}
+
+/** 검증을 지난 동작. 좌표는 마지막으로 준 그림 기준 */
+export type ScreenAction =
+  | { kind: 'click' | 'double_click' | 'right_click' | 'move'; at: Point }
+  | { kind: 'drag'; at: Point; to: Point }
+  | { kind: 'scroll'; at: Point; direction: ScrollDirection; amount: number }
+  | { kind: 'type'; text: string }
+  | { kind: 'key'; codes: number[] }
+  | { kind: 'wait'; ms: number }
+
+export type ScrollDirection = 'up' | 'down' | 'left' | 'right'
+const SCROLL_DIRECTIONS: readonly string[] = ['up', 'down', 'left', 'right']
+
+export const MAX_NOTE = 120
+export const MAX_GOAL = 300
+export const MAX_SUMMARY = 500
+export const MAX_TYPE_TEXT = 2000
+export const MAX_SCROLL = 20
+export const MAX_WAIT_MS = 10_000
+
+/** 한 줄 글 (메모·지시 요약·결과): 앞뒤 공백을 빼고 줄바꿈은 공백으로. 비었거나 길면 null */
+export function parseLine(value: unknown, limit: number): string | null {
+  if (typeof value !== 'string') return null
+  const text = value.replace(/\s+/g, ' ').trim()
+  return text === '' || text.length > limit ? null : text
+}
+
+const MODIFIERS: Record<string, number> = { ctrl: 0x11, control: 0x11, alt: 0x12, shift: 0x10, win: 0x5b }
+const KEYS: Record<string, number> = {
+  enter: 0x0d,
+  tab: 0x09,
+  esc: 0x1b,
+  escape: 0x1b,
+  space: 0x20,
+  backspace: 0x08,
+  delete: 0x2e,
+  insert: 0x2d,
+  home: 0x24,
+  end: 0x23,
+  pageup: 0x21,
+  pagedown: 0x22,
+  left: 0x25,
+  up: 0x26,
+  right: 0x27,
+  down: 0x28,
+  ';': 0xba,
+  '=': 0xbb,
+  ',': 0xbc,
+  '-': 0xbd,
+  '.': 0xbe,
+  '/': 0xbf,
+  '`': 0xc0,
+  '[': 0xdb,
+  '\\': 0xdc,
+  ']': 0xdd,
+  "'": 0xde,
+}
+for (let i = 0; i < 26; i += 1) KEYS[String.fromCharCode(97 + i)] = 0x41 + i
+for (let i = 0; i < 10; i += 1) KEYS[String(i)] = 0x30 + i
+for (let i = 1; i <= 12; i += 1) KEYS[`f${i}`] = 0x6f + i
+
+/** 확장 키 플래그가 붙어야 하는 키 (안 붙이면 숫자 키패드 키로 간다) */
+const EXTENDED = new Set([0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2d, 0x2e, 0x5b])
+
+/** "ctrl+shift+s" → 누르는 순서의 가상 키 코드. 수식 키는 앞에, 보통 키는 끝에 하나 ("win" 처럼 수식 키 하나만도 된다) */
+export function parseKeys(value: unknown): { codes: number[] } | { error: string } {
+  if (typeof value !== 'string' || value.trim() === '') return { error: 'keys 는 "ctrl+s"·"enter" 같은 글이어야 한다' }
+  const names = value.trim().toLowerCase().split('+').map((name) => name.trim())
+  const codes: number[] = []
+  for (const [index, name] of names.entries()) {
+    const isLast = index === names.length - 1
+    const code = MODIFIERS[name] ?? (isLast ? KEYS[name] : undefined)
+    if (code === undefined) return { error: `모르는 키이거나 순서가 틀렸다: "${name}" (수식 키 ctrl·alt·shift·win 을 앞에, 보통 키 하나를 끝에)` }
+    if (codes.includes(code)) return { error: `같은 키가 두 번 있다: "${name}"` }
+    codes.push(code)
+  }
+  // 잠그면 비서도 사람(폰)도 풀 수 없고, 보안 화면은 프로그램이 못 누른다
+  if (codes.includes(0x5b) && codes.includes(KEYS.l)) return { error: 'PC 잠금(win+l)은 누르지 않는다' }
+  if (codes.includes(0x11) && codes.includes(0x12) && codes.includes(KEYS.delete)) return { error: 'ctrl+alt+delete 는 프로그램이 누를 수 없다' }
+  // 넣은 입력도 전역 단축키를 울린다: 트레이의 멈춤 단축키 (desktop/src/screenControlPlan.ts STOP_SHORTCUT 과 같이 고친다)
+  if (codes.includes(0x11) && codes.includes(0x12) && codes.includes(KEYS.esc)) return { error: 'ctrl+alt+esc 는 사람이 PC 조작을 멈추는 단축키라 누르지 않는다' }
+  return { codes }
+}
+
+const ACTION_KINDS: readonly string[] = ['click', 'double_click', 'right_click', 'move', 'drag', 'scroll', 'type', 'key', 'wait']
+
+/** 도구 입력 → 동작. shot = 마지막으로 비서에게 준 그림 크기 (없으면 좌표를 쓰는 동작은 거절) */
+export function parseScreenAction(input: Record<string, unknown>, shot: Size | null): { action: ScreenAction } | { error: string } {
+  const kind = input.action
+  if (typeof kind !== 'string' || !ACTION_KINDS.includes(kind)) return { error: `action 은 ${ACTION_KINDS.join('·')} 중 하나` }
+  if (kind === 'type') {
+    const raw = input.text
+    if (typeof raw !== 'string' || raw === '' || raw.length > MAX_TYPE_TEXT) return { error: `text 는 1~${MAX_TYPE_TEXT}자` }
+    const text = raw.replace(/\r\n?/g, '\n')
+    // eslint-disable-next-line no-control-regex
+    if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(text)) return { error: 'text 에 제어 문자를 넣지 않는다 (키는 action key 로)' }
+    return { action: { kind, text } }
+  }
+  if (kind === 'key') {
+    const keys = parseKeys(input.keys)
+    return 'error' in keys ? keys : { action: { kind, codes: keys.codes } }
+  }
+  if (kind === 'wait') {
+    const ms = input.ms
+    if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0 || ms > MAX_WAIT_MS) return { error: `ms 는 0~${MAX_WAIT_MS}` }
+    return { action: { kind, ms } }
+  }
+  if (!shot) return { error: '아직 화면을 보지 않았다. assistant_screen_look 으로 먼저 보고 그 그림의 좌표를 써라' }
+  const pointOf = (x: unknown, y: unknown): Point | null =>
+    typeof x === 'number' && typeof y === 'number' && x >= 0 && y >= 0 && x < shot.width && y < shot.height ? { x, y } : null
+  const range = `마지막 그림 안(가로 0~${shot.width - 1}, 세로 0~${shot.height - 1})이어야 한다`
+  const at = pointOf(input.x, input.y)
+  if (!at) return { error: `x·y 는 ${range}` }
+  if (kind === 'drag') {
+    const to = pointOf(input.toX, input.toY)
+    return to ? { action: { kind, at, to } } : { error: `toX·toY 는 ${range}` }
+  }
+  if (kind === 'scroll') {
+    const { direction } = input
+    const amount = input.amount ?? 3
+    if (typeof direction !== 'string' || !SCROLL_DIRECTIONS.includes(direction)) return { error: 'direction 은 up·down·left·right 중 하나' }
+    if (typeof amount !== 'number' || !Number.isInteger(amount) || amount < 1 || amount > MAX_SCROLL) return { error: `amount 는 1~${MAX_SCROLL} 정수` }
+    return { action: { kind, at, direction: direction as ScrollDirection, amount } }
+  }
+  return { action: { kind: kind as 'click' | 'double_click' | 'right_click' | 'move', at } }
+}
+
+/** 입력 하나 (도우미가 SendInput 으로 바꾼다). flags 는 Win32 MOUSEEVENTF_*·KEYEVENTF_* */
+export type RawInput =
+  | { type: 'move'; x: number; y: number }
+  | { type: 'mouse'; flags: number; data: number }
+  | { type: 'key'; vk: number; scan: number; flags: number }
+
+const LEFT_DOWN = 0x0002
+const LEFT_UP = 0x0004
+const RIGHT_DOWN = 0x0008
+const RIGHT_UP = 0x0010
+const WHEEL = 0x0800
+const HWHEEL = 0x1000
+const WHEEL_NOTCH = 120
+const KEY_EXTENDED = 0x0001
+const KEY_UP = 0x0002
+const KEY_UNICODE = 0x0004
+
+/**
+ * 한 번에(끊기지 않게) 넣는 입력 묶음. 묶음 사이마다 멈춤·넘겨받기를 본다.
+ * 키 조합은 누름과 뗌이 한 묶음이라 눌린 채 남지 않고, 묶음을 넘어 눌러 두는 것은 끌기의 왼쪽 단추뿐이다 (isHolding)
+ */
+export interface InputStep {
+  inputs: RawInput[]
+  /** 이 묶음 뒤 커서가 있어야 할 자리 (옮기는 묶음만) */
+  cursor?: Point
+  /** 다음 묶음까지 (ms) */
+  delayMs: number
+  /** 이 묶음 뒤 왼쪽 단추를 누른 채다 — 여기서 멈추면 떼어야 한다 */
+  isHolding?: boolean
+}
+
+/** 끌기 도중 멈출 때 왼쪽 단추 떼기 */
+export const RELEASE_INPUTS: RawInput[] = [{ type: 'mouse', flags: LEFT_UP, data: 0 }]
+
+const MOVE_SETTLE_MS = 60
+const DRAG_STEPS = 12
+const DRAG_STEP_MS = 20
+const TYPE_CHUNK = 20
+const TYPE_CHUNK_MS = 30
+
+function moveStep(point: Point, delayMs: number): InputStep {
+  return { inputs: [{ type: 'move', ...point }], cursor: point, delayMs }
+}
+
+function keyInput(vk: number, isUp: boolean): RawInput {
+  return { type: 'key', vk, scan: 0, flags: (EXTENDED.has(vk) ? KEY_EXTENDED : 0) | (isUp ? KEY_UP : 0) }
+}
+
+/** 글자 하나 (코드 포인트). 줄바꿈·탭은 실제 키로, 그 밖은 입력기를 거치지 않는 유니코드 입력 */
+function charInputs(char: string): RawInput[] {
+  if (char === '\n' || char === '\t') {
+    const vk = char === '\n' ? KEYS.enter : KEYS.tab
+    return [keyInput(vk, false), keyInput(vk, true)]
+  }
+  return char.split('').flatMap((unit): RawInput[] => {
+    const scan = unit.charCodeAt(0)
+    return [
+      { type: 'key', vk: 0, scan, flags: KEY_UNICODE },
+      { type: 'key', vk: 0, scan, flags: KEY_UNICODE | KEY_UP },
+    ]
+  })
+}
+
+/** 동작 → 차례대로 넣을 묶음. wait 는 넣을 것이 없다 */
+export function inputStepsOf(action: ScreenAction, shot: Size, screen: Size): InputStep[] {
+  const real = (point: Point) => toScreenPoint(point, shot, screen)
+  const button = (...flags: number[]): InputStep => ({ inputs: flags.map((flag) => ({ type: 'mouse', flags: flag, data: 0 })), delayMs: 0 })
+  switch (action.kind) {
+    case 'move':
+      return [moveStep(real(action.at), 0)]
+    case 'click':
+      return [moveStep(real(action.at), MOVE_SETTLE_MS), button(LEFT_DOWN, LEFT_UP)]
+    case 'double_click':
+      return [moveStep(real(action.at), MOVE_SETTLE_MS), button(LEFT_DOWN, LEFT_UP, LEFT_DOWN, LEFT_UP)]
+    case 'right_click':
+      return [moveStep(real(action.at), MOVE_SETTLE_MS), button(RIGHT_DOWN, RIGHT_UP)]
+    case 'drag': {
+      const from = real(action.at)
+      const to = real(action.to)
+      const moves = Array.from({ length: DRAG_STEPS }, (_, index): InputStep => {
+        const ratio = (index + 1) / DRAG_STEPS
+        const point = { x: Math.round(from.x + (to.x - from.x) * ratio), y: Math.round(from.y + (to.y - from.y) * ratio) }
+        return { ...moveStep(point, index === DRAG_STEPS - 1 ? MOVE_SETTLE_MS : DRAG_STEP_MS), isHolding: true }
+      })
+      return [moveStep(from, MOVE_SETTLE_MS), { ...button(LEFT_DOWN), delayMs: MOVE_SETTLE_MS, isHolding: true }, ...moves, button(LEFT_UP)]
+    }
+    case 'scroll': {
+      const isVertical = action.direction === 'up' || action.direction === 'down'
+      const sign = action.direction === 'up' || action.direction === 'right' ? 1 : -1
+      const wheel: RawInput = { type: 'mouse', flags: isVertical ? WHEEL : HWHEEL, data: sign * WHEEL_NOTCH }
+      return [moveStep(real(action.at), MOVE_SETTLE_MS), { inputs: Array.from({ length: action.amount }, () => wheel), delayMs: 0 }]
+    }
+    case 'type': {
+      const chars = [...action.text]
+      const steps: InputStep[] = []
+      for (let i = 0; i < chars.length; i += TYPE_CHUNK) steps.push({ inputs: chars.slice(i, i + TYPE_CHUNK).flatMap(charInputs), delayMs: TYPE_CHUNK_MS })
+      return steps
+    }
+    case 'key':
+      return [{ inputs: [...action.codes.map((vk) => keyInput(vk, false)), ...[...action.codes].reverse().map((vk) => keyInput(vk, true))], delayMs: 0 }]
+    case 'wait':
+      return []
+  }
+}

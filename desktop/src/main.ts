@@ -35,6 +35,7 @@ import {
 } from './notificationSettings'
 import { pcActivityReport } from './pcActivity'
 import { PrayToasts, type PrayToastInput } from './prayToast'
+import { ScreenControlCard } from './screenControlCard'
 import { isScheduledToastResolved, isSessionToastResolved, isViewedSessionToast, toastDurationMs, type ToastSource } from './toastPlan'
 import {
   assistantFaceSheetOf,
@@ -445,21 +446,36 @@ function notifySoundUrl(): string | null {
  * Pray 토스트 (알림 설정 toastStyle 'pray'). 카드 창 페이지의 기준 주소는 file 출처여야 글꼴·소리 파일을 읽는다 —
  * 웹 빌드 assets 폴더(글꼴이 있을 때), 아니면 앱 데이터 폴더
  */
+const cardPage = () => {
+  const font = dialogFont()
+  return font ? { fontCss: font.css, baseUrl: font.baseUrl } : { fontCss: '', baseUrl: `${pathToFileURL(app.getPath('userData')).href}/` }
+}
+
+/** Windows 가 버린 카드 클릭을 대신 눌렀을 때 한 줄 */
+function logSwallowedClick(): void {
+  try {
+    appendFileSync(join(logDir, 'toast.log'), `${new Date().toISOString()} swallowed click\n`)
+  } catch (error) {
+    console.warn(`toast.log 를 못 썼다: ${String(error)}`)
+  }
+}
+
 const prayToasts = new PrayToasts({
   readTheme: () => readTheme(window),
-  page: () => {
-    const font = dialogFont()
-    return font ? { fontCss: font.css, baseUrl: font.baseUrl } : { fontCss: '', baseUrl: `${pathToFileURL(app.getPath('userData')).href}/` }
-  },
+  page: cardPage,
   bundleIcon: (kind) => noticeDataUrl(kind),
   openWindow: () => void showWindow(),
-  onSwallowedClick: () => {
-    try {
-      appendFileSync(join(logDir, 'toast.log'), `${new Date().toISOString()} swallowed click\n`)
-    } catch (error) {
-      console.warn(`toast.log 를 못 썼다: ${String(error)}`)
-    }
-  },
+  onSwallowedClick: logSwallowedClick,
+})
+
+/** 비서가 이 PC 를 조작하는 동안의 표시와 멈춤 단축키. 안전 표시라 알림 설정과 상관없이 뜬다 (자리만 토스트와 겹치지 않게 본다) */
+const screenControlCard = new ScreenControlCard({
+  serverUrl: SERVER_URL,
+  readTheme: () => readTheme(window),
+  page: cardPage,
+  iconDataUrl: () => noticeDataUrl(null),
+  toastPosition: () => notificationSettings().toastPosition,
+  onSwallowedClick: logSwallowedClick,
 })
 
 /** 알림 하나를 Pray 토스트로 띄운다 (위치·크기·시간·소리는 지금 설정). 소리 파일이 없으면 shell.beep */
@@ -1243,6 +1259,7 @@ if (!app.requestSingleInstanceLock()) {
     for (const { notification } of reminderToasts.values()) closeToast(notification)
     if (reminderBundle) closeToast(reminderBundle.notification)
     prayToasts.closeAll()
+    screenControlCard.close()
   })
 
   void app.whenReady().then(async () => {
@@ -1290,6 +1307,7 @@ if (!app.requestSingleInstanceLock()) {
     setInterval(() => void pollStatus(), 5000)
     setInterval(() => void closeViewedToasts(), VIEWED_TOAST_CHECK_MS)
     void listenForTestToasts()
+    void screenControlCard.watch()
     setupUpdater()
     const webDir = app.isPackaged && !settings.sourceDir ? null : app.isPackaged ? settings.sourceDir! : repoDir
     if (webDir && !existsSync(join(webDir, 'web', 'dist'))) {

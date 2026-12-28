@@ -13,6 +13,14 @@ function text(value: unknown) {
   return { content: [{ type: 'text' as const, text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }] }
 }
 
+/** 화면 응답: 그림은 image 블록으로, 나머지(그림 크기·커서·활성 창)는 글로 */
+export function screenContent(value: unknown) {
+  const { image, ...rest } = value as { image?: { data: string; mimeType: string; width: number; height: number } | null }
+  if (!image) return text(rest)
+  const { data, mimeType, ...imageSize } = image
+  return { content: [{ type: 'image' as const, data, mimeType }, ...text({ ...rest, imageSize }).content] }
+}
+
 function failure(error: unknown) {
   return { isError: true, content: [{ type: 'text' as const, text: error instanceof Error ? error.message : String(error) }] }
 }
@@ -23,7 +31,7 @@ export function sendAtOf(at: string | undefined, inMinutes: number | undefined, 
   return reminderAtOf(at, inMinutes, now)
 }
 
-/** 비서 도구 24개. 설명은 비서 claude 가 읽는다 (한국어) */
+/** 비서 도구 29개. 설명은 비서 claude 가 읽는다 (한국어) */
 export function createAssistantServer(api: AssistantApi): McpServer {
   const server = new McpServer({ name: 'pray', version: '0.1.0' })
   const run = async (work: () => Promise<unknown>) => {
@@ -274,6 +282,64 @@ export function createAssistantServer(api: AssistantApi): McpServer {
       inputSchema: { sessionId: z.string().describe('열 세션') },
     },
     ({ sessionId }) => run(() => api.openSession(sessionId)),
+  )
+
+  server.registerTool(
+    'assistant_prepare_screen_control',
+    {
+      description: `이 PC 의 화면을 보면서 마우스·키보드를 대신 조작하기 위한 1단계 (아직 조작하지 않는다). 다른 비서 도구로 할 수 있는 일이면 그 도구를 쓴다. 확인은 지시 하나에 한 번이고, 시작한 뒤의 보기·동작은 확인 없이 한다. ${PREPARE_TAIL}`,
+      inputSchema: { goal: z.string().describe('할 일 요약 한 줄 (1~300자). 사람이 말한 범위만 쓴다. 사람 화면(폰 포함)에 보인다') },
+    },
+    ({ goal }) => run(() => api.prepare('screen-control', { goal })),
+  )
+  confirmTool('assistant_confirm_screen_control', 'screen-control', 'assistant_prepare_screen_control', 'PC 조작 시작', '결과 outcome: started. 그 뒤 assistant_screen_look 으로 시작하고, 다 하면 assistant_screen_finish 로 끝낸다.')
+
+  const runScreen = async (work: () => Promise<unknown>) => {
+    try {
+      return screenContent(await work())
+    } catch (error) {
+      return failure(error)
+    }
+  }
+  const SCREEN_RULE = '시작 확인(assistant_confirm_screen_control)이 끝난 조작이 있을 때만 된다. "사람이 멈췄다" 는 응답이 오면 더 조작하지 않는다.'
+
+  server.registerTool(
+    'assistant_screen_look',
+    {
+      description: `이 PC 주 모니터의 지금 화면을 그림으로 본다. 함께 오는 것: imageSize(그림 크기), cursor(커서 자리, 그림 좌표. 주 모니터 밖이면 null), activeWindow(활성 창 제목). ${SCREEN_RULE}`,
+      inputSchema: {},
+    },
+    () => runScreen(() => api.screen('look')),
+  )
+
+  server.registerTool(
+    'assistant_screen_act',
+    {
+      description: `마우스·키보드 동작 하나를 하고, 동작 뒤 화면 그림을 함께 받는다 (look 을 따로 부르지 않아도 된다). 좌표는 가장 최근에 받은 그림의 픽셀 좌표다 (왼쪽 위가 0,0). 필요한 칸 — click·double_click·right_click·move: x·y / drag: x·y 에서 toX·toY 로 / scroll: x·y·direction·amount / type: text (지금 입력 자리에 친다. 줄바꿈은 Enter 라 메신저에서는 보내질 수 있다) / key: keys / wait: ms. ${SCREEN_RULE}`,
+      inputSchema: {
+        action: z.enum(['click', 'double_click', 'right_click', 'move', 'drag', 'scroll', 'type', 'key', 'wait']).describe('할 동작'),
+        note: z.string().describe('지금 하는 일 한 줄 (1~120자, 예: "메모장 열기"). 사람 화면(폰 포함)에 그대로 보이니 치는 글의 내용이나 개인 정보는 쓰지 않는다'),
+        x: z.number().optional().describe('그림 좌표 가로'),
+        y: z.number().optional().describe('그림 좌표 세로'),
+        toX: z.number().optional().describe('drag 가 끝나는 가로'),
+        toY: z.number().optional().describe('drag 가 끝나는 세로'),
+        direction: z.enum(['up', 'down', 'left', 'right']).optional().describe('scroll 방향'),
+        amount: z.number().int().min(1).max(20).optional().describe('scroll 칸 수 (기본 3)'),
+        text: z.string().optional().describe('type 으로 칠 글 (1~2,000자)'),
+        keys: z.string().optional().describe('key 로 누를 키 (예: enter, ctrl+s, alt+tab, win)'),
+        ms: z.number().min(0).max(10_000).optional().describe('wait 시간 (밀리초, 최대 10,000)'),
+      },
+    },
+    (input) => runScreen(() => api.screen('act', input)),
+  )
+
+  server.registerTool(
+    'assistant_screen_finish',
+    {
+      description: 'PC 조작을 끝낸다. 일을 다 했거나 더 할 수 없을 때 꼭 부른다 (부르기 전까지 사람 화면에 조작 중으로 보인다).',
+      inputSchema: { summary: z.string().describe('결과 한두 문장 (1~500자). 사람 화면에 보인다. 못 한 것이 있으면 그대로 쓴다') },
+    },
+    ({ summary }) => run(() => api.screen('finish', { summary })),
   )
 
   return server

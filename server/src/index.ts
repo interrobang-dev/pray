@@ -102,7 +102,7 @@ import { parseNotificationPatch } from '@pray/host/notificationSettings'
 import { readNotificationSettings, saveNotificationSettings } from './notificationSettings.js'
 import { ToastTestRelay } from './toastTestRelay.js'
 import { NOTICE_PING, NOTICE_PING_MS, NoticeStream } from './noticeStream.js'
-import { isPcInUse, parsePcActivity, type PcActivity } from './pcActivity.js'
+import { controlledUntilMs, humanActivityOf, isPcInUse, isPcLocked, parsePcActivity, type PcActivity } from './pcActivity.js'
 import { LiveShowHub, sendNowWithShow } from './liveShow.js'
 import { ScheduledSender, sendDecision, type SendContext, type SessionActivity, type SubmitOutcome } from './scheduledSend.js'
 import {
@@ -142,6 +142,8 @@ import {
   type TeamSteps,
 } from './assistant.js'
 import { assistantExtraArgs } from './assistantPrompt.js'
+import { abortableSleep, SCREEN_TICK_MS, ScreenControl, ScreenRefusal } from './screenControl.js'
+import { openScreenHelper } from './screenHelper.js'
 import { queueTraceOf, ReportOutbox, ReportWatches, reportText, type QueueTrace, type ReportKind } from './assistantReport.js'
 // 사무실 배치는 화면 규칙 하나를 같이 쓴다 (비서 팀 만들기의 새 팀 자리 = 화면 팀 만들기 창의 자리)
 import { layoutOffice, spotForNewTeam } from '../../web/src/officeLayout.js'
@@ -2468,6 +2470,8 @@ async function interruptRoute(req: Request<{ id: string }>, res: Response): Prom
     res.status(404).json({ message: 'Not a web session' })
     return
   }
+  // 비서의 [Stop] 은 비서가 하던 PC 조작도 멈춘다 (중지를 받을 수 없는 때라도)
+  if (sessionId === screenControlSessionId) screenControl.stop('user')
   const conflict = interrupts.has(sessionId) ? 'Already stopping' : interruptConflict(sessionId)
   if (conflict) {
     res.status(409).json({ message: conflict })
@@ -4518,6 +4522,17 @@ const ASSISTANT_FIRST_CHECK_DELAY_MS = 3_000
 const ASSISTANT_SEND_WAIT_MS = 25_000
 /** 비서 보내기 연출을 받는 화면들 (앱 전체 Live 의 따라가기) */
 const liveShows = new LiveShowHub()
+/** PC 조작 (screenControl.ts). 상태가 바뀔 때마다 전역 SSE `screen-control` 로 알린다 */
+const screenControl = new ScreenControl({
+  openDriver: () => openScreenHelper(),
+  now: Date.now,
+  sleep: abortableSleep,
+  onChange: (state) => {
+    for (const sub of subscribers) sendSse(sub, 'screen-control', state)
+  },
+})
+/** 지금 조작을 시작한 비서 세션. 그 세션이 끝나거나 바뀌면(/clear·Hand over) 조작도 멈춘다 */
+let screenControlSessionId: string | null = null
 /** 비서가 지시한 세션 지켜보기 (자동 보고, assistantReport.ts). 서버 메모리 */
 const reportWatches = new ReportWatches()
 /**
@@ -5652,6 +5667,81 @@ app.post('/api/assistant/tools/open-session', async (req, res) => {
   res.json({ outcome: subscribers.size > 0 ? 'opened' : 'no-screen', note: subscribers.size > 0 ? `열려 있는 Pray 화면에 ${spokenNameOf(session)} 을(를) 띄웠다` : '열려 있는 Pray 화면이 없다' })
 })
 
+// ---------- PC 조작 (screenControl.ts). 시작만 확인 2단계이고, 보기·동작·끝은 시작한 조작이 있을 때만 된다 ----------
+
+/** 거절(ScreenRefusal)이면 그 상태로 답한다. 그 밖의 오류는 500 */
+async function answerScreen(res: Response, work: () => unknown): Promise<void> {
+  try {
+    res.json(await work())
+  } catch (error) {
+    if (error instanceof ScreenRefusal) {
+      res.status(error.status).json({ message: error.message, code: error.code })
+      return
+    }
+    console.error(`PC 조작 실패: ${error}`)
+    res.status(500).json({ message: 'PC 조작이 실패했다. 서버 로그를 봐야 한다' })
+  }
+}
+
+/** PC 조작 1단계 `{ goal }` (아직 아무것도 하지 않는다) */
+app.post('/api/assistant/tools/screen-control', (req, res) => {
+  let goal: string
+  try {
+    goal = screenControl.checkStart((req.body as { goal?: unknown } | undefined)?.goal)
+  } catch (error) {
+    if (!(error instanceof ScreenRefusal)) throw error
+    res.status(error.status).json({ message: error.message, code: error.code })
+    return
+  }
+  // 잠긴 화면은 잠금 배경만 찍히고 입력도 못 넣는다 (폰에서 시켰을 때 흔하다)
+  if (isPcLocked(pcActivity, Date.now())) {
+    res.status(409).json({ message: '이 PC 화면이 잠겨 있어 조작할 수 없다. 사람이 PC 잠금을 풀어야 한다고 알려라', code: 'blocked' })
+    return
+  }
+  prepareConfirm(res, { kind: 'screen-control', goal }, `이 PC 의 마우스와 키보드를 제가 움직여서 이렇게 할게요: ${goal}. 하는 동안 마우스를 움직이시면 바로 멈춰요.`, '시작할지')
+})
+
+app.post('/api/assistant/tools/screen-control/:confirmId/confirm', async (req, res) => {
+  const action = confirmOrReject(res, 'screen-control', req.params.confirmId)
+  if (!action) return
+  await answerScreen(res, () => {
+    const { id, goal } = screenControl.start(action.goal)
+    screenControlSessionId = readAssistant()?.sessionId ?? null
+    console.log(`PC 조작 시작 (${id})`)
+    return { outcome: 'started', goal, note: 'assistant_screen_look 으로 화면을 보고 시작해라. 다 했으면 assistant_screen_finish 를 꼭 불러라' }
+  })
+})
+
+app.post('/api/assistant/tools/screen/look', (_req, res) => answerScreen(res, () => screenControl.look()))
+
+app.post('/api/assistant/tools/screen/act', (req, res) =>
+  answerScreen(res, async () => {
+    const { view } = await screenControl.act((req.body ?? {}) as Record<string, unknown>)
+    return view ? { outcome: 'done', ...view } : { outcome: 'done', image: null, note: '동작은 했지만 화면을 찍지 못했다. assistant_screen_look 으로 다시 봐라' }
+  }),
+)
+
+app.post('/api/assistant/tools/screen/finish', (req, res) =>
+  answerScreen(res, async () => {
+    const state = await screenControl.finish((req.body as { summary?: unknown } | undefined)?.summary)
+    console.log(`PC 조작 끝 (${state.id}, 동작 메모 ${state.notes.length}개)`)
+    return { outcome: 'finished' }
+  }),
+)
+
+/** 화면·트레이가 보는 PC 조작 상태. 그림은 없다 (폰에는 요약만). 바뀔 때는 전역 SSE `screen-control` 로 같은 꼴이 간다 */
+app.get('/api/screen-control', (_req, res) => {
+  res.set('Cache-Control', 'no-store')
+  res.json(screenControl.state())
+})
+
+/** 멈추기. 어느 기기에서든 (로그인한 폰도). 진행 중이 아니면 isStopped false 로 200 */
+app.post('/api/screen-control/stop', (_req, res) => {
+  const isStopped = screenControl.stop('user')
+  if (isStopped) console.log('PC 조작 멈춤 (Stop)')
+  res.json({ isStopped, state: screenControl.state() })
+})
+
 /**
  * 새 차례가 시작되면 쉬게 한 기록을 지운다. 시각 비교(rest.ts)만으로도 풀리지만, 훅에만 남은 차례(jsonl 에 줄이 없는 것)는 서버를 재시작하면
  * 잊혀 쉬는 표시가 되살아난다. hq.json 을 못 읽거나 못 써도 훅 처리는 계속한다
@@ -5825,6 +5915,7 @@ app.get('/api/events', (req, res) => {
   openSse(res)
   subscribers.add(res)
   req.on('close', () => subscribers.delete(res))
+  sendSse(res, 'screen-control', screenControl.state())
   void broadcast()
 })
 
@@ -5859,7 +5950,8 @@ app.put('/api/notifications/pc-activity', (req, res) => {
     res.status(400).json({ message: 'Expected { idleSeconds, isLocked }' })
     return
   }
-  pcActivity = activity
+  // 비서가 넣은 입력(PC 조작)은 사람이 쓰는 것으로 치지 않는다
+  pcActivity = humanActivityOf(pcActivity, activity, controlledUntilMs(screenControl.state()))
   res.json({ ok: true })
 })
 
@@ -5879,6 +5971,7 @@ host.on('reachable', (isReachable: boolean) => {
     for (const { timer } of btwTimers.values()) clearTimeout(timer)
     btwTimers.clear()
     for (const sessionId of btw.clearAll()) broadcastBtw(sessionId)
+    screenControl.stop('assistant')
   } else {
     // 붙은 뒤 호스트의 세션 목록이 먼저 와야 근무 중인 비서를 없다고 보지 않는다
     setTimeout(() => void keepAssistantAlive(), ASSISTANT_FIRST_CHECK_DELAY_MS)
@@ -5898,6 +5991,7 @@ function forgetSessionProcess(sessionId: string): void {
   tasks.markExited(sessionId)
   releaseQuestion(sessionId)
   handovers.delete(sessionId)
+  if (sessionId === screenControlSessionId) screenControl.stop('assistant')
 }
 
 host.on('message', (message: HostMessage) => {
@@ -5958,6 +6052,7 @@ setInterval(() => {
 }, NOTICE_PING_MS)
 setInterval(() => void reconcileRestoredTasks(), 5000)
 setInterval(() => tasks.expireUnacknowledged(), 1000)
+setInterval(() => void screenControl.tick(), SCREEN_TICK_MS)
 
 // 예전 그룹 대기 메모(waitingNote)를 할 일로 한 번 옮긴다. 요청 처리 밖이라 hq.json 을 못 읽어도 죽지 않게 로그만 (다음 시작 때 다시 한다)
 try {

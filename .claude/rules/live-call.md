@@ -39,7 +39,7 @@ paths:
 
 ## 카드 모양 (`.live-call*`, 새 색 변수 없음)
 
-- **데스크톱**: `position: fixed` 왼쪽 아래(상태 표시줄 22px 위 12px), 폭 320px, z-index 7 (상태 표시줄 위 창·모달(8·10)이 덮는다), `--panel` 바탕·`--radius-xl`·`--shadow-pop`. **오른쪽 아래가 아닌 이유**: 그 자리가 패널 입력 상자·보내기 버튼이고 연출도 거기서 보인다. 뒤 화면은 그대로 보이고 눌린다.
+- **데스크톱**: 자리는 감싸는 `.corner-cards`(PC 조작 카드가 뜨면 그 아래로 쌓인다 → screen-control.md)가 정한다 — `position: fixed` 왼쪽 아래(상태 표시줄 22px 위 12px), 폭 320px, z-index 7 (상태 표시줄 위 창·모달(8·10)이 덮는다), `--panel` 바탕·`--radius-xl`·`--shadow-pop`. **오른쪽 아래가 아닌 이유**: 그 자리가 패널 입력 상자·보내기 버튼이고 연출도 거기서 보인다. 뒤 화면은 그대로 보이고 눌린다.
 - **폰**(768 블록): 떠 있지 않고 맨 위에 자리를 차지한다 (떠 있으면 패널 머리 ←·입력 상자를 가린다). 버튼 44px, 자막은 마지막 2줄, 지시 중에는 자막을 숨긴다.
 - 위 줄: 얼굴 44px 원(`--accent-soft`, 머리 그림 pixelated, 읽는 중 `--accent` 고리가 퍼지고 내 말을 들으면 `--red` 고리) · 비서 이름(`name`, Amy·Pray) · 단계(`--accent-text`, 쉬면 `--muted`, 지시 중 `--relay-text`, `role=status`) · 파형 7막대(mic = `--red` 막대를 rAF 로 levelRef 높이, speak = `--accent` CSS 출렁임 — TTS 레벨은 얻지 못한다, rest = `--line-strong` 낮게).
 - 지시 중: `--relay-bg` 상자 "<비서 이름> → **Andrew** · Instructing" + 지시 글 2줄 (대화의 지시 말풍선 색).

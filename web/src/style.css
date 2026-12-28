@@ -7815,15 +7815,149 @@ li.group.drop-after::after {
   background: var(--panel);
   border-bottom-color: var(--line);
 }
-/* 앱 전체 Live 통화 카드 (LiveCall.tsx). 데스크톱은 왼쪽 아래(상태 표시줄 위)에 떠 있다 — 뒤 화면은 그대로 보이고 눌린다.
+/* 떠 있는 카드 자리: PC 조작 카드(ScreenControlCard.tsx) 위, Live 통화 카드(LiveCall.tsx) 아래로 쌓아 서로 겹치지 않는다. 데스크톱은 왼쪽 아래(상태 표시줄 위)에 떠 있다 — 뒤 화면은 그대로 보이고 눌린다.
    오른쪽 아래가 아닌 것은 그 자리가 패널 입력 상자·보내기 버튼이라서다 (따라가기 연출도 거기서 보인다). 상태 표시줄 위 창(사용량·PC 메뉴·Shells, z 8)과 모달(10)이 카드를 덮는다 */
-.live-call {
+.corner-cards {
   position: fixed;
   left: 12px;
   bottom: calc(22px + 12px);
   z-index: 7;
   width: 320px;
   max-width: calc(100vw - 24px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+/* PC 조작 카드: 목표(흐리게) + 지금 하는 일(크게) + Stop. 가운데만 스크롤해 Stop 은 늘 보인다 */
+.screen-control {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  font-size: calc(12px * var(--font-scale));
+  color: var(--text);
+  background: var(--panel);
+  border-radius: var(--radius-xl);
+  box-shadow: 0 0 0 1px var(--line), var(--shadow-pop);
+}
+.screen-control.active {
+  box-shadow: 0 0 0 1px var(--accent), var(--shadow-pop);
+}
+.screen-control-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.screen-control-icon {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  background: var(--surface-1);
+}
+.screen-control.active .screen-control-icon {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+.screen-control-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.screen-control-title strong {
+  font-size: calc(14px * var(--font-scale));
+}
+.screen-control-time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.screen-control-body {
+  max-height: 40vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.screen-control-body > * {
+  flex-shrink: 0;
+}
+.screen-control-goal {
+  color: var(--muted);
+}
+.screen-control:not(.open) .screen-control-goal {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.screen-control-main {
+  font-size: calc(14px * var(--font-scale));
+  font-weight: 600;
+  line-height: 1.4;
+}
+/* 결과는 여러 문장이라 굵게 하지 않는다 */
+.screen-control.finished .screen-control-main {
+  font-weight: 400;
+}
+.screen-control.stopped .screen-control-main {
+  font-size: inherit;
+  font-weight: 400;
+}
+.screen-control-message {
+  font-size: calc(14px * var(--font-scale));
+  font-weight: 600;
+}
+.screen-control-message.error {
+  color: var(--error);
+}
+.screen-control-label {
+  margin-right: 6px;
+  color: var(--muted);
+}
+.screen-control-steps {
+  margin: 0;
+  padding: 6px 0 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.screen-control-steps li {
+  display: flex;
+  gap: 8px;
+}
+.screen-control-step-time {
+  flex-shrink: 0;
+  min-width: 30px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.screen-control-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.screen-control-stop {
+  margin-left: auto;
+  padding: 5px 18px;
+  font-weight: 600;
+  color: var(--on-red);
+  background: var(--red-fill);
+}
+.screen-control-stop:hover:not(:disabled) {
+  background: var(--red-fill);
+  filter: brightness(1.08);
+}
+/* 앱 전체 Live 통화 카드 (LiveCall.tsx). 자리는 위 .corner-cards */
+.live-call {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -10139,14 +10273,30 @@ button.machine-row:hover:not(:disabled) {
 /* 폰 폭: 한 열. 기본은 목록 전체 폭이고 세션을 고르면 패널이 화면 전체를 쓴다 (사무실은 App 이 마운트하지 않는다).
    App.tsx 의 NARROW_QUERY 와 같은 값. 이 블록 밖의 규칙은 데스크톱 화면이라 건드리지 않는다 */
 @media (max-width: 768px) {
-  /* 앱 전체 Live 통화 카드: 폰은 떠 있지 않고 맨 위에 자리를 차지한다 — 떠 있으면 패널 머리(←)나 입력 상자를 가린다. 버튼 44px */
-  .live-call {
+  /* PC 조작·Live 통화 카드: 폰은 떠 있지 않고 맨 위에 자리를 차지한다 — 떠 있으면 패널 머리(←)나 입력 상자를 가린다. 버튼 44px */
+  .corner-cards {
     position: relative;
     left: auto;
     bottom: auto;
     flex-shrink: 0;
     width: auto;
     max-width: none;
+    gap: 0;
+  }
+  .screen-control {
+    margin: 6px 8px 4px;
+    padding: 10px 12px;
+    gap: 6px;
+    border-radius: 18px;
+  }
+  .screen-control-body {
+    max-height: 30dvh;
+  }
+  .screen-control-actions button {
+    height: 44px;
+    padding: 0 18px;
+  }
+  .live-call {
     margin: 6px 8px 4px;
     padding: 10px 12px;
     gap: 6px;
