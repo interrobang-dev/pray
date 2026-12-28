@@ -6,14 +6,20 @@ import {
   MAX_NOTE,
   MAX_SUMMARY,
   parseLine,
-  parseScreenAction,
+  parseRegion,
+  parseScreenActions,
   RELEASE_INPUTS,
   shotSizeOf,
+  toScreenPoint,
+  toScreenRegion,
   toShotPoint,
   type Point,
+  type Region,
+  type ScreenAction,
   type Size,
 } from './screenAction.js'
-import { ScreenHelperGoneError, ScreenRequestError, type ScreenDriver } from './screenHelper.js'
+import { ScreenHelperGoneError, ScreenRequestError, type ScreenDriver, type ScreenPosition } from './screenHelper.js'
+import type { ScreenLogEntry } from './screenLog.js'
 
 /**
  * PC 조작(Screen control)의 상태와 진행. 사람이 확인한 지시 하나 = 조작 하나(run), 한 번에 하나만.
@@ -25,8 +31,16 @@ import { ScreenHelperGoneError, ScreenRequestError, type ScreenDriver } from './
 export const SCREEN_IDLE_MS = 5 * 60_000
 /** 조작 중 커서를 보는 간격 (서버가 tick 을 이 간격으로 부른다) */
 export const SCREEN_TICK_MS = 500
-/** 동작 뒤 화면이 바뀌기를 기다렸다 찍는다 */
-const SETTLE_MS = 500
+/** 동작 뒤 화면이 가라앉기를 기다렸다 찍는다: 이 간격으로 비교해 */
+const SETTLE_INTERVAL_MS = 100
+/** 연달아 이만큼 앞과 같으면 가라앉은 것이다 (깜박이는 커서는 약 0.5초마다 바뀌어 그 사이에 든다) */
+const SETTLE_SAME_COUNT = 2
+/** 아직 반응하지 않은 화면을 가라앉은 것으로 보지 않게 적어도 이만큼 기다린다 */
+export const SETTLE_MIN_MS = 400
+/** 동영상처럼 멈추지 않는 화면은 여기서 찍는다 */
+export const SETTLE_MAX_MS = 3000
+/** 묶음의 동작과 동작 사이 (누른 칸에 포커스가 가는 시간) */
+const ACTION_GAP_MS = 200
 /** 화면에 주는 단계 메모 (최근 것만) */
 const MAX_NOTES = 50
 
@@ -79,7 +93,19 @@ export interface ScreenView {
   /** 그림 좌표. 주 모니터 밖이면 null */
   cursor: Point | null
   activeWindow: string
+  /** 확대해서 본 것이면 그 영역 (전체 그림 좌표) */
+  region?: Region
+  note?: string
 }
+
+/** 묶음이 도중에 막혔다 (문구는 비서가 읽는다) */
+export interface ScreenPartial {
+  doneCount: number
+  totalCount: number
+  reason: string
+}
+
+const blockedText = (error: Error) => `화면을 찍거나 입력을 넣지 못했다 (${error.message}). 잠금 화면이나 관리자 확인 창이면 사람만 할 수 있으니 사람에게 알려라`
 
 export interface ScreenControlDeps {
   openDriver: () => ScreenDriver
@@ -87,9 +113,12 @@ export interface ScreenControlDeps {
   /** 멈추면(signal) 바로 깬다 */
   sleep: (ms: number, signal: AbortSignal) => Promise<void>
   onChange: (state: ScreenControlState) => void
+  /** 조작 로그 한 줄. 던져도 조작을 막지 않는다 */
+  log: (id: string, at: string, entry: ScreenLogEntry) => void
 }
 
 interface Run {
+  id: string
   driver: ScreenDriver
   abort: AbortController
   /** 우리가 커서를 둔 자리 (실제 픽셀). 첫 입력 전에는 null — 그때까지는 사람이 마우스를 움직여도 된다 */
@@ -98,6 +127,8 @@ interface Run {
   shot: { size: Size; screen: Size } | null
   isBusy: boolean
   isPolling: boolean
+  /** 멈췄으면 그 사유 */
+  stopReason: ScreenStopReason | null
   lastUsedAt: number
 }
 
@@ -152,30 +183,86 @@ export class ScreenControl {
   /** 사람이 확인한 지시 하나를 시작한다 */
   start(goal: string): ScreenControlState {
     const line = this.checkStart(goal)
-    this.run = { driver: this.deps.openDriver(), abort: new AbortController(), expected: null, shot: null, isBusy: false, isPolling: false, lastUsedAt: this.deps.now() }
-    this.update({ ...IDLE_STATE, id: randomUUID().slice(0, 8), status: 'active', goal: line, startedAt: this.timeText() })
+    const id = randomUUID().slice(0, 8)
+    this.run = { id, driver: this.deps.openDriver(), abort: new AbortController(), expected: null, shot: null, isBusy: false, isPolling: false, stopReason: null, lastUsedAt: this.deps.now() }
+    this.update({ ...IDLE_STATE, id, status: 'active', goal: line, startedAt: this.timeText() })
     return this.current
   }
 
-  look(): Promise<ScreenView> {
-    return this.use((run) => this.capture(run))
+  /** 전체 화면. region(마지막 전체 그림 좌표)을 주면 그 부분만 원래 해상도에 가깝게 — 보기 전용이라 좌표 기준(run.shot)은 그대로 둔다 */
+  look(region?: unknown): Promise<ScreenView> {
+    return this.use((run) => {
+      const entry: ScreenLogEntry = { action: region === undefined ? 'look' : 'zoom', result: 'ok' }
+      return this.logged(run, () => entry, () => (region === undefined ? this.capture(run, entry) : this.zoom(run, region, entry)))
+    })
   }
 
-  /** 동작 하나 + 그 뒤 화면. 화면만 못 찍었으면 view 가 null (동작은 했다) */
-  act(input: Record<string, unknown>): Promise<{ view: ScreenView | null }> {
-    return this.use(async (run) => {
-      const note = parseLine(input.note, MAX_NOTE)
-      if (!note) throw new ScreenRefusal(400, 'invalid', `note 는 1~${MAX_NOTE}자 한 줄 (사람 화면에 보이는, 지금 하는 일)`)
-      const parsed = parseScreenAction(input, run.shot?.size ?? null)
-      if ('error' in parsed) throw new ScreenRefusal(400, 'invalid', parsed.error)
-      const { action } = parsed
-      this.update({ ...this.current, notes: [...this.current.notes, { at: this.timeText(), text: note }].slice(-MAX_NOTES) })
+  /**
+   * 동작 하나(action) 또는 묶음(actions)을 차례대로 하고, 화면이 가라앉은 뒤 한 번 찍는다. 화면만 못 찍었으면 view 가 null (동작은 했다).
+   * 묶음 도중에 하나가 막히면 남은 것을 하지 않고 partial 과 지금 화면을 준다 (한 동작 꼴은 거절을 던진다)
+   */
+  act(input: Record<string, unknown>): Promise<{ view: ScreenView | null; partial?: ScreenPartial }> {
+    let doneCount = 0
+    let totalCount = 0
+    const work = async (run: Run) => {
+      let entry: ScreenLogEntry = { action: 'act', result: 'ok' }
+      return this.logged(run, () => entry, async () => {
+        const note = parseLine(input.note, MAX_NOTE)
+        if (!note) throw new ScreenRefusal(400, 'invalid', `note 는 1~${MAX_NOTE}자 한 줄 (사람 화면에 보이는, 지금 하는 일)`)
+        entry.note = note
+        const parsed = parseScreenActions(input, run.shot?.size ?? null)
+        if ('error' in parsed) throw new ScreenRefusal(400, 'invalid', parsed.error)
+        const { actions, isBatch } = parsed
+        if (isBatch) totalCount = actions.length
+        this.update({ ...this.current, notes: [...this.current.notes, { at: this.timeText(), text: note }].slice(-MAX_NOTES) })
 
+        let partial: ScreenPartial | undefined
+        for (const [index, action] of actions.entries()) {
+          // 마지막 동작의 줄은 찍기까지 끝난 뒤 남긴다 (logged)
+          if (index > 0) this.log(run, entry)
+          entry = { action: action.kind, note, result: 'ok' }
+          if (isBatch) entry.step = `${index + 1}/${actions.length}`
+          if ('at' in action) entry.at = action.at
+          if ('to' in action) entry.to = action.to
+          if (action.kind === 'type') entry.chars = [...action.text].length
+          try {
+            if (index > 0) await this.pause(run, ACTION_GAP_MS)
+            await this.perform(run, action, entry)
+            doneCount += 1
+          } catch (error) {
+            const isBlocked = error instanceof ScreenRequestError || error instanceof ScreenRefusal
+            if (!isBatch || this.run !== run || !isBlocked) throw error
+            entry.result = this.resultOf(run, error)
+            partial = { doneCount, totalCount, reason: error instanceof ScreenRequestError ? blockedText(error) : error.message }
+            break
+          }
+        }
+        if (partial || actions.at(-1)?.kind !== 'wait') await this.settle(run, entry)
+        try {
+          return { view: await this.capture(run, entry), partial }
+        } catch (error) {
+          if (!(error instanceof ScreenRequestError) || this.run !== run) throw error
+          if (!partial) entry.result = 'ok (no image)'
+          return { view: null, partial }
+        }
+      })
+    }
+    return this.use(work).catch((error) => {
+      if (totalCount === 0 || !(error instanceof ScreenRefusal) || error.code !== 'stopped') throw error
+      throw new ScreenRefusal(error.status, error.code, `${error.message} (이 묶음은 동작 ${totalCount}개 중 ${doneCount}개까지 했다)`)
+    })
+  }
+
+  /** 동작 하나의 입력을 넣는다 (wait 는 기다린다) */
+  private async perform(run: Run, action: ScreenAction, entry: ScreenLogEntry): Promise<void> {
+    const startedAt = this.deps.now()
+    try {
       const { screen } = await this.checkpoint(run)
       const shot = run.shot ?? { size: screen, screen }
-      if ('at' in action && (shot.screen.width !== screen.width || shot.screen.height !== screen.height)) {
-        run.shot = null
-        throw new ScreenRefusal(409, 'screen-changed', '화면 해상도가 바뀌어 좌표가 맞지 않는다. assistant_screen_look 으로 다시 봐라')
+      if ('at' in action) {
+        this.assertSameScreen(run, screen)
+        entry.screenAt = toScreenPoint(action.at, shot.size, screen)
+        if ('to' in action) entry.screenTo = toScreenPoint(action.to, shot.size, screen)
       }
       let isHolding = false
       try {
@@ -190,14 +277,10 @@ export class ScreenControl {
       } finally {
         if (isHolding) await run.driver.input(RELEASE_INPUTS, screen).catch((error) => console.error(`PC 조작: 마우스 단추를 떼지 못함: ${error}`))
       }
-      await this.pause(run, action.kind === 'wait' ? action.ms : SETTLE_MS)
-      try {
-        return { view: await this.capture(run) }
-      } catch (error) {
-        if (error instanceof ScreenRequestError) return { view: null }
-        throw error
-      }
-    })
+      if (action.kind === 'wait') await this.pause(run, action.ms)
+    } finally {
+      entry.inputMs = this.deps.now() - startedAt
+    }
   }
 
   /** 비서가 끝냈다 */
@@ -259,7 +342,7 @@ export class ScreenControl {
         throw this.notActive()
       }
       if (error instanceof ScreenRequestError) {
-        throw new ScreenRefusal(409, 'blocked', `화면을 찍거나 입력을 넣지 못했다 (${error.message}). 잠금 화면이나 관리자 확인 창이면 사람만 할 수 있으니 사람에게 알려라`)
+        throw new ScreenRefusal(409, 'blocked', blockedText(error))
       }
       throw error
     } finally {
@@ -273,12 +356,22 @@ export class ScreenControl {
   private async checkpoint(run: Run) {
     this.assertActive(run)
     const position = await run.driver.position()
-    this.assertActive(run)
-    if (isTakenOver(run.expected, position.cursor)) {
-      this.stop('mouse')
-      throw this.notActive()
-    }
+    this.assertNotTaken(run, position)
     return position
+  }
+
+  private assertNotTaken(run: Run, { cursor }: ScreenPosition): void {
+    this.assertActive(run)
+    if (!isTakenOver(run.expected, cursor)) return
+    this.stop('mouse')
+    throw this.notActive()
+  }
+
+  /** 마지막 전체 그림의 좌표를 지금 화면에 써도 되는지 */
+  private assertSameScreen(run: Run, screen: Size): void {
+    if (!run.shot || (run.shot.screen.width === screen.width && run.shot.screen.height === screen.height)) return
+    run.shot = null
+    throw new ScreenRefusal(409, 'screen-changed', '화면 해상도가 바뀌어 좌표가 맞지 않는다. 새 그림의 좌표를 써라 (그림이 함께 오지 않았으면 assistant_screen_look 으로 다시 봐라)')
   }
 
   /** 기다리는 동안에도 멈춤·넘겨받기를 본다 */
@@ -289,15 +382,93 @@ export class ScreenControl {
     }
   }
 
-  private async capture(run: Run): Promise<ScreenView> {
+  /** 화면 변화가 멈출 때까지. 비교할 때마다 멈춤·넘겨받기를 본다 */
+  private async settle(run: Run, entry: ScreenLogEntry): Promise<void> {
+    const startedAt = this.deps.now()
+    let last: string | null = null
+    let sameCount = 0
+    try {
+      // 횟수로도 막는다 (PC 시계가 뒤로 가도 끝나게)
+      for (let count = 0; count < SETTLE_MAX_MS / SETTLE_INTERVAL_MS; count += 1) {
+        await this.deps.sleep(SETTLE_INTERVAL_MS, run.abort.signal)
+        this.assertActive(run)
+        const probe = await run.driver.probe()
+        this.assertNotTaken(run, probe)
+        sameCount = probe.digest === last ? sameCount + 1 : 0
+        last = probe.digest
+        const waitedMs = this.deps.now() - startedAt
+        if (waitedMs >= SETTLE_MAX_MS || (waitedMs >= SETTLE_MIN_MS && sameCount >= SETTLE_SAME_COUNT)) return
+      }
+    } catch (error) {
+      // 비교만 못 한 것이면 바로 찍어 본다 (거기서도 막히면 그림 없이 답한다)
+      if (!(error instanceof ScreenRequestError)) throw error
+    } finally {
+      entry.settleMs = this.deps.now() - startedAt
+    }
+  }
+
+  private async capture(run: Run, entry: ScreenLogEntry): Promise<ScreenView> {
     const { screen } = await this.checkpoint(run)
     const size = shotSizeOf(screen)
+    const startedAt = this.deps.now()
     const taken = await run.driver.shot(size)
+    entry.shotMs = this.deps.now() - startedAt
     run.shot = { size, screen: taken.screen }
     return {
       image: { data: taken.data, mimeType: 'image/jpeg', ...size },
       cursor: toShotPoint(taken.cursor, size, taken.screen),
       activeWindow: taken.title,
+    }
+  }
+
+  private async zoom(run: Run, input: unknown, entry: ScreenLogEntry): Promise<ScreenView> {
+    const parsed = parseRegion(input, run.shot?.size ?? null)
+    if ('error' in parsed) throw new ScreenRefusal(400, 'invalid', parsed.error)
+    const { region } = parsed
+    entry.region = region
+    const full = run.shot!.size
+    const { screen } = await this.checkpoint(run)
+    this.assertSameScreen(run, screen)
+    const area = toScreenRegion(region, full, screen)
+    const size = shotSizeOf(area)
+    const startedAt = this.deps.now()
+    const taken = await run.driver.shot(size, area)
+    entry.shotMs = this.deps.now() - startedAt
+    this.assertSameScreen(run, taken.screen)
+    return {
+      image: { data: taken.data, mimeType: 'image/jpeg', ...size },
+      cursor: toShotPoint(taken.cursor, full, taken.screen),
+      activeWindow: taken.title,
+      region,
+      note: `확대한 그림은 보기 전용이다. 이 그림의 좌표로 누르지 마라 — 동작 좌표(와 여기 cursor·region)는 마지막에 받은 전체 그림(${full.width}×${full.height}) 기준이다`,
+    }
+  }
+
+  /** 일 하나를 하고 (실패해도) 로그 한 줄을 남긴다 */
+  private async logged<T>(run: Run, entryOf: () => ScreenLogEntry, work: () => Promise<T>): Promise<T> {
+    try {
+      return await work()
+    } catch (error) {
+      entryOf().result = this.resultOf(run, error)
+      throw error
+    } finally {
+      this.log(run, entryOf())
+    }
+  }
+
+  /** 거절 문구는 비서가 넣은 값(키 이름)을 담을 수 있어 코드만 적는다 */
+  private resultOf(run: Run, error: unknown): string {
+    if (this.run !== run) return `stopped ${run.stopReason ?? ''}`.trim()
+    if (error instanceof ScreenRefusal) return `refused ${error.code}`
+    if (error instanceof ScreenRequestError) return `failed ${error.message}`
+    return error instanceof ScreenHelperGoneError ? 'failed (helper gone)' : 'failed'
+  }
+
+  private log(run: Run, entry: ScreenLogEntry): void {
+    try {
+      this.deps.log(run.id, this.timeText(), entry)
+    } catch (error) {
+      console.error(`PC 조작 로그를 쓰지 못함: ${error}`)
     }
   }
 
@@ -320,7 +491,9 @@ export class ScreenControl {
     const { run } = this
     if (!run) return
     this.run = null
+    run.stopReason = patch.stopReason ?? null
     run.abort.abort()
+    this.log(run, { action: 'end', result: run.stopReason ? `stopped ${run.stopReason}` : 'finished' })
     // 동작 중이면 그 동작이 단추를 떼고 나서 닫는다 (use)
     if (!run.isBusy) run.driver.close()
     this.update({ ...this.current, ...patch, endedAt: this.timeText() })

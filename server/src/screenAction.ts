@@ -55,6 +55,35 @@ export function toShotPoint(point: Point, shot: Size, screen: Size): Point | nul
   return { x: Math.floor(((point.x + 0.5) * shot.width) / screen.width), y: Math.floor(((point.y + 0.5) * shot.height) / screen.height) }
 }
 
+/** 영역. x·y 는 왼쪽 위 */
+export interface Region extends Point, Size {}
+
+/** 확대할 영역의 가장 작은 변 (그림 픽셀) */
+const MIN_REGION = 10
+
+/** 확대할 영역 검증 (마지막 전체 그림 기준). 오른쪽·아래로 넘치면 그림 끝까지로 자른다 */
+export function parseRegion(value: unknown, shot: Size | null): { region: Region } | { error: string } {
+  if (!shot) return { error: '아직 전체 화면을 보지 않았다. region 없이 assistant_screen_look 을 먼저 부르고 그 그림의 좌표로 영역을 정해라' }
+  const { x, y, width, height } = (value ?? {}) as Record<string, unknown>
+  if (![x, y, width, height].every((item) => typeof item === 'number' && Number.isFinite(item) && item >= 0)) return { error: 'region 은 { x, y, width, height } (0 이상의 수, 마지막 전체 그림 좌표)' }
+  const left = x as number
+  const top = y as number
+  const region = { x: left, y: top, width: Math.min(width as number, shot.width - left), height: Math.min(height as number, shot.height - top) }
+  if (region.width < MIN_REGION || region.height < MIN_REGION) return { error: `region 은 마지막 전체 그림(${shot.width}×${shot.height}) 안에서 가로·세로 ${MIN_REGION} 이상이어야 한다` }
+  return { region }
+}
+
+/** 그림 영역 → 실제 화면 영역 (그 영역이 걸친 픽셀을 모두 담는다) */
+export function toScreenRegion(region: Region, shot: Size, screen: Size): Region {
+  const span = (from: number, length: number, shotLength: number, screenLength: number) => {
+    const start = Math.floor((from * screenLength) / shotLength)
+    return { start, length: Math.min(screenLength, Math.ceil(((from + length) * screenLength) / shotLength)) - start }
+  }
+  const across = span(region.x, region.width, shot.width, screen.width)
+  const down = span(region.y, region.height, shot.height, screen.height)
+  return { x: across.start, y: down.start, width: across.length, height: down.length }
+}
+
 /** 이만큼(실제 픽셀)까지는 떨림으로 본다. 기준은 우리가 둔 자리 그대로라 조금씩 밀어도 쌓이면 넘는다 */
 export const TAKEOVER_TOLERANCE_PX = 4
 
@@ -82,6 +111,8 @@ export const MAX_SUMMARY = 500
 export const MAX_TYPE_TEXT = 2000
 export const MAX_SCROLL = 20
 export const MAX_WAIT_MS = 10_000
+/** 한 묶음(actions)의 동작 수 */
+export const MAX_ACTIONS = 5
 
 /** 한 줄 글 (메모·지시 요약·결과): 앞뒤 공백을 빼고 줄바꿈은 공백으로. 비었거나 길면 null */
 export function parseLine(value: unknown, limit: number): string | null {
@@ -188,6 +219,24 @@ export function parseScreenAction(input: Record<string, unknown>, shot: Size | n
     return { action: { kind, at, direction: direction as ScrollDirection, amount } }
   }
   return { action: { kind: kind as 'click' | 'double_click' | 'right_click' | 'move', at } }
+}
+
+/** 도구 입력 → 차례대로 할 동작들. 한 동작 꼴(action)과 묶음 꼴(actions)을 받고, 하나라도 틀리면 아무것도 하지 않게 모두 먼저 본다 */
+export function parseScreenActions(input: Record<string, unknown>, shot: Size | null): { actions: ScreenAction[]; isBatch: boolean } | { error: string } {
+  const { actions: list } = input
+  if (list === undefined) {
+    const parsed = parseScreenAction(input, shot)
+    return 'error' in parsed ? parsed : { actions: [parsed.action], isBatch: false }
+  }
+  if (input.action !== undefined) return { error: 'action 과 actions 중 하나만 쓴다' }
+  if (!Array.isArray(list) || list.length < 1 || list.length > MAX_ACTIONS) return { error: `actions 는 동작 1~${MAX_ACTIONS}개의 배열` }
+  const actions: ScreenAction[] = []
+  for (const [index, item] of list.entries()) {
+    const parsed = parseScreenAction((item ?? {}) as Record<string, unknown>, shot)
+    if ('error' in parsed) return { error: `${index + 1}번째 동작이 틀려 묶음 전체를 하지 않았다: ${parsed.error}` }
+    actions.push(parsed.action)
+  }
+  return { actions, isBatch: true }
 }
 
 /** 입력 하나 (도우미가 SendInput 으로 바꾼다). flags 는 Win32 MOUSEEVENTF_*·KEYEVENTF_* */

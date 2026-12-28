@@ -144,6 +144,7 @@ import {
 import { assistantExtraArgs } from './assistantPrompt.js'
 import { abortableSleep, SCREEN_TICK_MS, ScreenControl, ScreenRefusal } from './screenControl.js'
 import { openScreenHelper } from './screenHelper.js'
+import { appendScreenLog } from './screenLog.js'
 import { queueTraceOf, ReportOutbox, ReportWatches, reportText, type QueueTrace, type ReportKind } from './assistantReport.js'
 // 사무실 배치는 화면 규칙 하나를 같이 쓴다 (비서 팀 만들기의 새 팀 자리 = 화면 팀 만들기 창의 자리)
 import { layoutOffice, spotForNewTeam } from '../../web/src/officeLayout.js'
@@ -4530,6 +4531,7 @@ const screenControl = new ScreenControl({
   onChange: (state) => {
     for (const sub of subscribers) sendSse(sub, 'screen-control', state)
   },
+  log: (id, at, entry) => appendScreenLog(join(dataDir(), 'logs', 'screen-control.log'), id, at, entry),
 })
 /** 지금 조작을 시작한 비서 세션. 그 세션이 끝나거나 바뀌면(/clear·Hand over) 조작도 멈춘다 */
 let screenControlSessionId: string | null = null
@@ -5712,11 +5714,17 @@ app.post('/api/assistant/tools/screen-control/:confirmId/confirm', async (req, r
   })
 })
 
-app.post('/api/assistant/tools/screen/look', (_req, res) => answerScreen(res, () => screenControl.look()))
+/** 보기. `{ region }` 을 주면 그 부분만 확대 (보기 전용) */
+app.post('/api/assistant/tools/screen/look', (req, res) => answerScreen(res, () => screenControl.look((req.body as { region?: unknown } | undefined)?.region)))
 
 app.post('/api/assistant/tools/screen/act', (req, res) =>
   answerScreen(res, async () => {
-    const { view } = await screenControl.act((req.body ?? {}) as Record<string, unknown>)
+    const { view, partial } = await screenControl.act((req.body ?? {}) as Record<string, unknown>)
+    // 묶음이 도중에 막힘. 막힌 동작은 일부만 들어갔을 수 있다 (긴 글)
+    if (partial) {
+      const note = `동작 ${partial.totalCount}개 중 ${partial.doneCount}개까지 하고 ${partial.doneCount + 1}번째에서 막혀 나머지는 하지 않았다. ${view ? '함께 온 지금 화면을 보고 이어서 해라' : '화면도 찍지 못했다. assistant_screen_look 으로 다시 봐라'}`
+      return { outcome: 'partial', ...partial, image: null, ...view, note }
+    }
     return view ? { outcome: 'done', ...view } : { outcome: 'done', image: null, note: '동작은 했지만 화면을 찍지 못했다. assistant_screen_look 으로 다시 봐라' }
   }),
 )

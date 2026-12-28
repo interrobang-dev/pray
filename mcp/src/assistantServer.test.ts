@@ -196,8 +196,16 @@ describe('createAssistantServer', () => {
     const look = (await client.callTool({ name: 'assistant_screen_look', arguments: {} })) as { content: { type: string; data?: string; text?: string }[] }
     const act = (await client.callTool({ name: 'assistant_screen_act', arguments: { action: 'click', x: 3, y: 4, note: '누르기' } })) as { content: { type: string }[] }
     await client.callTool({ name: 'assistant_screen_finish', arguments: { summary: '끝' } })
+    const region = { x: 1, y: 2, width: 30, height: 40 }
+    await client.callTool({ name: 'assistant_screen_look', arguments: { region } })
+    const batch = { note: '찾기', actions: [{ action: 'click', x: 3, y: 4 }, { action: 'type', text: '글' }] }
+    await client.callTool({ name: 'assistant_screen_act', arguments: batch })
+    const tooMany = await client.callTool({ name: 'assistant_screen_act', arguments: { note: '찾기', actions: Array(6).fill({ action: 'wait', ms: 1 }) } }).then((result) => result.isError, () => true)
+    expect(tooMany).toBe(true)
+    expect(JSON.parse(calls[5].init.body as string)).toEqual({ region })
+    expect(JSON.parse(calls[6].init.body as string)).toEqual(batch)
     const base = 'http://x/api/assistant/tools'
-    expect(calls.map((c) => c.url)).toEqual([`${base}/screen-control`, `${base}/screen-control/c1/confirm`, `${base}/screen/look`, `${base}/screen/act`, `${base}/screen/finish`])
+    expect(calls.map((c) => c.url)).toEqual([`${base}/screen-control`, `${base}/screen-control/c1/confirm`, `${base}/screen/look`, `${base}/screen/act`, `${base}/screen/finish`, `${base}/screen/look`, `${base}/screen/act`])
     expect(JSON.parse(calls[3].init.body as string)).toEqual({ action: 'click', x: 3, y: 4, note: '누르기' })
     expect(look.content[0]).toEqual({ type: 'image', data: 'QUJD', mimeType: 'image/jpeg' })
     expect(JSON.parse(look.content[1].text!)).toEqual({ cursor: { x: 1, y: 2 }, activeWindow: '메모장', imageSize: { width: 1456, height: 819 } })

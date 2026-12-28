@@ -306,28 +306,39 @@ export function createAssistantServer(api: AssistantApi): McpServer {
   server.registerTool(
     'assistant_screen_look',
     {
-      description: `이 PC 주 모니터의 지금 화면을 그림으로 본다. 함께 오는 것: imageSize(그림 크기), cursor(커서 자리, 그림 좌표. 주 모니터 밖이면 null), activeWindow(활성 창 제목). ${SCREEN_RULE}`,
-      inputSchema: {},
+      description: `이 PC 주 모니터의 지금 화면을 그림으로 본다. 함께 오는 것: imageSize(그림 크기), cursor(커서 자리, 그림 좌표. 주 모니터 밖이면 null), activeWindow(활성 창 제목). region 을 주면 그 부분만 원래 해상도에 가깝게 확대해 본다 (작은 글자·촘촘한 표). 확대한 그림은 보기 전용이고, 동작 좌표와 다음 region 은 여전히 마지막에 받은 전체 그림 기준이다. ${SCREEN_RULE}`,
+      inputSchema: {
+        region: z
+          .object({ x: z.number().min(0), y: z.number().min(0), width: z.number().min(10), height: z.number().min(10) })
+          .optional()
+          .describe('확대할 영역 (마지막에 받은 전체 그림의 좌표, x·y 는 왼쪽 위). 전체 화면을 보려면 뺀다'),
+      },
     },
-    () => runScreen(() => api.screen('look')),
+    (input) => runScreen(() => api.screen('look', input)),
   )
+
+  const ACTION_KIND = z.enum(['click', 'double_click', 'right_click', 'move', 'drag', 'scroll', 'type', 'key', 'wait'])
+  const ACTION_FIELDS = {
+    x: z.number().optional().describe('그림 좌표 가로'),
+    y: z.number().optional().describe('그림 좌표 세로'),
+    toX: z.number().optional().describe('drag 가 끝나는 가로'),
+    toY: z.number().optional().describe('drag 가 끝나는 세로'),
+    direction: z.enum(['up', 'down', 'left', 'right']).optional().describe('scroll 방향'),
+    amount: z.number().int().min(1).max(20).optional().describe('scroll 칸 수 (기본 3)'),
+    text: z.string().optional().describe('type 으로 칠 글 (1~2,000자)'),
+    keys: z.string().optional().describe('key 로 누를 키 (예: enter, ctrl+s, alt+tab, win)'),
+    ms: z.number().min(0).max(10_000).optional().describe('wait 시간 (밀리초, 최대 10,000)'),
+  }
 
   server.registerTool(
     'assistant_screen_act',
     {
-      description: `마우스·키보드 동작 하나를 하고, 동작 뒤 화면 그림을 함께 받는다 (look 을 따로 부르지 않아도 된다). 좌표는 가장 최근에 받은 그림의 픽셀 좌표다 (왼쪽 위가 0,0). 필요한 칸 — click·double_click·right_click·move: x·y / drag: x·y 에서 toX·toY 로 / scroll: x·y·direction·amount / type: text (지금 입력 자리에 친다. 줄바꿈은 Enter 라 메신저에서는 보내질 수 있다) / key: keys / wait: ms. ${SCREEN_RULE}`,
+      description: `마우스·키보드 동작을 하고, 화면이 가라앉은 뒤의 그림을 함께 받는다 (look 을 따로 부르지 않아도 된다). 하나면 action 과 그 칸을, 여럿이면 actions 에 차례대로 최대 5개를 넣는다 (둘 중 하나만. 그림은 마지막에 한 번). 앞 동작의 결과가 뻔할 때만 묶는다 (예: 칸 클릭 → 글 입력 → Enter). 묶음이 도중에 막히면 outcome: partial 과 몇 개까지 했는지(doneCount), 지금 화면이 온다. 좌표는 가장 최근에 받은 전체 그림의 픽셀 좌표다 (왼쪽 위가 0,0. 확대한 그림의 좌표가 아니다). 필요한 칸 — click·double_click·right_click·move: x·y / drag: x·y 에서 toX·toY 로 / scroll: x·y·direction·amount / type: text (지금 입력 자리에 친다. 줄바꿈은 Enter 라 메신저에서는 보내질 수 있다) / key: keys / wait: ms. ${SCREEN_RULE}`,
       inputSchema: {
-        action: z.enum(['click', 'double_click', 'right_click', 'move', 'drag', 'scroll', 'type', 'key', 'wait']).describe('할 동작'),
+        action: ACTION_KIND.optional().describe('할 동작 (하나만 할 때)'),
         note: z.string().describe('지금 하는 일 한 줄 (1~120자, 예: "메모장 열기"). 사람 화면(폰 포함)에 그대로 보이니 치는 글의 내용이나 개인 정보는 쓰지 않는다'),
-        x: z.number().optional().describe('그림 좌표 가로'),
-        y: z.number().optional().describe('그림 좌표 세로'),
-        toX: z.number().optional().describe('drag 가 끝나는 가로'),
-        toY: z.number().optional().describe('drag 가 끝나는 세로'),
-        direction: z.enum(['up', 'down', 'left', 'right']).optional().describe('scroll 방향'),
-        amount: z.number().int().min(1).max(20).optional().describe('scroll 칸 수 (기본 3)'),
-        text: z.string().optional().describe('type 으로 칠 글 (1~2,000자)'),
-        keys: z.string().optional().describe('key 로 누를 키 (예: enter, ctrl+s, alt+tab, win)'),
-        ms: z.number().min(0).max(10_000).optional().describe('wait 시간 (밀리초, 최대 10,000)'),
+        ...ACTION_FIELDS,
+        actions: z.array(z.object({ action: ACTION_KIND.describe('할 동작'), ...ACTION_FIELDS })).min(1).max(5).optional().describe('차례대로 할 동작 1~5개 (묶어서 할 때). note 는 묶음에 하나'),
       },
     },
     (input) => runScreen(() => api.screen('act', input)),

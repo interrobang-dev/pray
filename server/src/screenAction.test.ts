@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { inputStepsOf, isTakenOver, parseKeys, parseLine, parseScreenAction, shotSizeOf, toScreenPoint, toShotPoint, type ScreenAction } from './screenAction.js'
+import { inputStepsOf, isTakenOver, parseKeys, parseLine, parseRegion, parseScreenAction, parseScreenActions, shotSizeOf, toScreenPoint, toScreenRegion, toShotPoint, type ScreenAction } from './screenAction.js'
 
 const screen = { width: 1920, height: 1080 }
 const shot = { width: 1456, height: 819 }
@@ -22,6 +22,32 @@ describe('shotSizeOf', () => {
       expect(result.width / result.height).toBeCloseTo(size.width / size.height, 1)
     }
     expect(shotSizeOf({ width: 1024, height: 768 })).toEqual({ width: 1024, height: 768 })
+  })
+})
+
+describe('확대 영역', () => {
+  it('넘치면 그림 끝까지로 자르고, 너무 작거나 꼴이 틀리면 거절', () => {
+    expect(parseRegion({ x: 1400, y: 800, width: 500, height: 500 }, shot)).toEqual({ region: { x: 1400, y: 800, width: 56, height: 19 } })
+    for (const value of [null, {}, { x: 0, y: 0, width: 9, height: 50 }, { x: -1, y: 0, width: 50, height: 50 }, { x: 2000, y: 0, width: 50, height: 50 }, { x: '1', y: 0, width: 50, height: 50 }]) {
+      expect(parseRegion(value, shot)).toHaveProperty('error')
+    }
+    expect(parseRegion({ x: 0, y: 0, width: 50, height: 50 }, null)).toHaveProperty('error')
+  })
+  it('실제 픽셀 영역은 화면을 넘지 않는다', () => {
+    expect(toScreenRegion({ x: 0, y: 0, ...shot }, shot, screen)).toEqual({ x: 0, y: 0, ...screen })
+    expect(toScreenRegion({ x: 1400, y: 800, width: 56, height: 19 }, shot, screen)).toEqual({ x: 1846, y: 1054, width: 74, height: 26 })
+  })
+})
+
+describe('parseScreenActions', () => {
+  it('한 동작 꼴과 묶음 꼴', () => {
+    expect(parseScreenActions({ action: 'wait', ms: 1 }, null)).toEqual({ actions: [{ kind: 'wait', ms: 1 }], isBatch: false })
+    expect(parseScreenActions({ actions: [{ action: 'wait', ms: 1 }] }, null)).toEqual({ actions: [{ kind: 'wait', ms: 1 }], isBatch: true })
+  })
+  it('비었거나 다섯을 넘거나 둘을 섞으면 거절', () => {
+    const wait = { action: 'wait', ms: 1 }
+    expect(parseScreenActions({ actions: Array(5).fill(wait) }, null)).toHaveProperty('actions')
+    for (const input of [{ actions: [] }, { actions: Array(6).fill(wait) }, { actions: 'x' }, { actions: [null] }, { ...wait, actions: [wait] }, {}]) expect(parseScreenActions(input, null)).toHaveProperty('error')
   })
 })
 

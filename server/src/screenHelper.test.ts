@@ -41,13 +41,15 @@ describe('openScreenHelper', () => {
   it('요청을 보내고 번호로 답을 맞춘다. 오류 답은 그 요청만 실패한다', async () => {
     const { lines, spawn } = fakeSpawn((line) => {
       const id = line.split(' ')[0]
-      return line.includes('input') ? `${id} err ${base64('blocked')}` : `${id} ok 1 2 1920 1080 -${line.includes('shot') ? ' QUJD' : ''}`
+      return line.includes('input') ? `${id} err ${base64('blocked')}` : `${id} ok 1 2 1920 1080 -${/shot|probe/.test(line) ? ' QUJD' : ''}`
     })
     const driver = openScreenHelper(spawn)
     expect((await driver.position()).cursor).toEqual({ x: 1, y: 2 })
     await expect(driver.input([{ type: 'move', x: 1, y: 1 }], { width: 1920, height: 1080 })).rejects.toThrow(ScreenRequestError)
     expect((await driver.shot({ width: 10, height: 5 })).data).toBe('QUJD')
-    expect(lines).toEqual(['1 pos', '2 input 1920 1080 m,1,1', '3 shot 10 5'])
+    await driver.shot({ width: 10, height: 5 }, { x: 1, y: 2, width: 20, height: 10 })
+    expect((await driver.probe()).digest).toBe('QUJD')
+    expect(lines).toEqual(['1 pos', '2 input 1920 1080 m,1,1', '3 shot 10 5', '4 shot 10 5 1 2 20 10', '5 probe'])
     driver.close()
   })
   it('프로세스가 끝나면 기다리던 요청과 그 뒤 요청이 모두 실패한다', async () => {

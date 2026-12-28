@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import type { Point, RawInput } from './screenAction.js'
-import { ScreenControl, SCREEN_IDLE_MS, type ScreenControlState, type ScreenRefusal } from './screenControl.js'
+import type { Point, RawInput, Region, Size } from './screenAction.js'
+import { ScreenControl, SCREEN_IDLE_MS, SETTLE_MAX_MS, SETTLE_MIN_MS, type ScreenControlState, type ScreenRefusal } from './screenControl.js'
 import { ScreenHelperGoneError, ScreenRequestError, type ScreenDriver } from './screenHelper.js'
+import type { ScreenLogEntry } from './screenLog.js'
 
 /** 가짜 화면·마우스 (실제 입력을 넣지 않는다). onInput 으로 그 사이 사람이 하는 일을 흉내 낸다 */
 function setup() {
@@ -13,6 +14,13 @@ function setup() {
     isClosed: false,
     onInput: (_count: number) => {},
     onSleep: () => {},
+    failInput: null as Error | null,
+    /** 화면 해시 (부를 때마다) */
+    digest: () => 'same',
+    probes: 0,
+    shots: [] as { size: Size; region?: Region }[],
+    log: [] as (ScreenLogEntry & { id: string })[],
+    failLog: false,
     failShot: null as Error | null,
     failPosition: null as Error | null,
   }
@@ -23,12 +31,18 @@ function setup() {
       if (world.failPosition) throw world.failPosition
       return position()
     },
-    shot: async () => {
+    probe: async () => {
+      world.probes += 1
+      return { ...position(), digest: world.digest() }
+    },
+    shot: async (size, region) => {
       if (world.failShot) throw world.failShot
+      world.shots.push({ size, region })
       return { ...position(), data: 'QUJD' }
     },
     input: async (inputs) => {
       if (world.isClosed) throw new ScreenHelperGoneError('닫힘')
+      if (world.failInput) throw world.failInput
       world.inputs.push(inputs)
       const move = inputs.find((input) => input.type === 'move')
       if (move) world.cursor = { x: move.x, y: move.y }
@@ -43,8 +57,15 @@ function setup() {
       return driver
     },
     now: () => world.now,
-    sleep: async () => world.onSleep(),
+    sleep: async (ms) => {
+      world.now += ms
+      world.onSleep()
+    },
     onChange: (state) => states.push(state),
+    log: (id, _at, entry) => {
+      if (world.failLog) throw new Error('디스크가 찼다')
+      world.log.push({ id, ...entry })
+    },
   })
   return { world, control, states }
 }
@@ -194,5 +215,204 @@ describe('ScreenControl', () => {
     world.now += 1
     await control.tick()
     expect(control.state().stopReason).toBe('timeout')
+  })
+})
+
+describe('동작 묶음', () => {
+  const batch = {
+    note: '찾기',
+    actions: [
+      { action: 'click', x: 100, y: 100 },
+      { action: 'type', text: '비밀번호1' },
+      { action: 'key', keys: 'enter' },
+    ],
+  }
+
+  it('차례대로 하고 메모와 그림은 한 번', async () => {
+    const { control, world } = setup()
+    control.start('일')
+    await control.look()
+    const { view, partial } = await control.act(batch)
+    expect(view).not.toBeNull()
+    expect(partial).toBeUndefined()
+    // 옮기기·누르기·글·Enter
+    expect(world.inputs).toHaveLength(4)
+    expect(world.shots).toHaveLength(2)
+    expect(control.state().notes.map((note) => note.text)).toEqual(['찾기'])
+  })
+
+  it('하나라도 틀리면 아무것도 하지 않는다', async () => {
+    const { control, world } = setup()
+    control.start('일')
+    await control.look()
+    const error = await refusal(control.act({ note: '찾기', actions: [batch.actions[0], { action: 'key', keys: '없는키' }] }))
+    expect(error).toMatchObject({ status: 400, code: 'invalid' })
+    expect(error.message).toContain('2번째')
+    expect(world.inputs).toEqual([])
+  })
+
+  it('도중에 막히면 거기서 멈추고 몇 개까지 했는지와 지금 화면을 준다', async () => {
+    const { control, world } = setup()
+    control.start('일')
+    await control.look()
+    world.onInput = (count) => {
+      if (count === 2) world.failInput = new ScreenRequestError('blocked')
+    }
+    const { view, partial } = await control.act(batch)
+    expect(view?.image.data).toBe('QUJD')
+    expect(partial).toMatchObject({ doneCount: 1, totalCount: 3 })
+    expect(partial?.reason).toContain('blocked')
+    expect(world.inputs).toHaveLength(2)
+    expect(world.log.slice(1).map((entry) => [entry.step, entry.result])).toEqual([['1/3', 'ok'], ['2/3', 'failed blocked']])
+    expect(control.isActive).toBe(true)
+  })
+
+  it('도중에 해상도가 바뀌면 남은 좌표 동작을 하지 않고, 함께 준 새 그림이 기준이 된다', async () => {
+    const { control, world } = setup()
+    control.start('일')
+    await control.look()
+    world.onInput = () => (world.screen = { width: 1280, height: 720 })
+    const { view, partial } = await control.act({ note: '일', actions: [{ action: 'key', keys: 'enter' }, { action: 'click', x: 1, y: 1 }] })
+    expect(partial).toMatchObject({ doneCount: 1, totalCount: 2 })
+    expect(view?.image).toMatchObject({ width: 1280, height: 720 })
+    expect((await control.act(click)).view).not.toBeNull()
+  })
+
+  it('동작 사이에 사람이 마우스를 움직이거나 멈추면 남은 것을 하지 않고 찍지도 않는다', async () => {
+    for (const reason of ['mouse', 'user'] as const) {
+      const { control, world } = setup()
+      control.start('일')
+      await control.look()
+      world.onInput = (count) => {
+        if (count !== 2) return
+        if (reason === 'user') control.stop('user')
+        else world.cursor = { x: 1500, y: 900 }
+      }
+      const error = await refusal(control.act(batch))
+      expect(error.code).toBe('stopped')
+      expect(error.message).toMatch(/^사람이 멈췄다/)
+      expect(error.message).toContain('3개 중 1개까지')
+      expect(control.state().stopReason).toBe(reason)
+      expect(world.inputs).toHaveLength(2)
+      expect(world.shots).toHaveLength(1)
+      expect(world.isClosed).toBe(true)
+    }
+  })
+})
+
+describe('화면이 가라앉을 때까지 기다리기', () => {
+  const key = { action: 'key', keys: 'enter', note: 'Enter' }
+  const settleOf = (log: ScreenLogEntry[]) => log.at(-1)?.settleMs
+
+  it('그대로인 화면은 최소 시간, 안 멈추는 화면은 최대 시간에 찍는다', async () => {
+    const { control, world } = setup()
+    control.start('일')
+    await control.act(key)
+    expect(settleOf(world.log)).toBe(SETTLE_MIN_MS)
+    world.digest = () => String(world.probes)
+    expect((await control.act(key)).view).not.toBeNull()
+    expect(settleOf(world.log)).toBe(SETTLE_MAX_MS)
+  })
+
+  it('바뀌다 멈추면 연달아 같아진 뒤에 찍는다', async () => {
+    const { control, world } = setup()
+    control.start('일')
+    world.digest = () => String(Math.min(world.probes, 10))
+    await control.act(key)
+    expect(world.probes).toBe(12)
+    expect(settleOf(world.log)).toBe(1200)
+  })
+
+  it('0.5초마다 깜박이는 커서는 가라앉은 것으로 본다', async () => {
+    const { control, world } = setup()
+    control.start('일')
+    world.digest = () => String(Math.floor(world.now / 500) % 2)
+    await control.act(key)
+    expect(settleOf(world.log)).toBeLessThanOrEqual(1000)
+  })
+
+  it('기다리는 동안 Stop·마우스가 바로 듣는다', async () => {
+    for (const reason of ['user', 'mouse'] as const) {
+      const { control, world } = setup()
+      control.start('일')
+      world.digest = () => {
+        if (world.probes === 3) {
+          if (reason === 'user') control.stop('user')
+          else world.cursor = { x: 1, y: 1 }
+        }
+        return String(world.probes)
+      }
+      expect(await refusal(control.act(key))).toMatchObject({ code: 'stopped' })
+      expect(control.state().stopReason).toBe(reason)
+      expect(world.probes).toBeLessThanOrEqual(4)
+      expect(world.shots).toEqual([])
+    }
+  })
+
+  it('비교를 못 하면 바로 찍어 본다', async () => {
+    const { control, world } = setup()
+    control.start('일')
+    world.digest = () => {
+      throw new ScreenRequestError('못 찍음')
+    }
+    expect((await control.act(key)).view).not.toBeNull()
+    expect(world.probes).toBe(1)
+  })
+})
+
+describe('확대해서 보기', () => {
+  const region = { x: 364, y: 273, width: 364, height: 273 }
+
+  it('그 부분을 실제 픽셀 크기로 주고, 좌표 기준은 전체 그림 그대로다', async () => {
+    const { control, world } = setup()
+    control.start('일')
+    await control.look()
+    const view = await control.look(region)
+    expect(world.shots[1]).toEqual({ size: { width: 480, height: 360 }, region: { x: 480, y: 360, width: 480, height: 360 } })
+    expect(view).toMatchObject({ image: { width: 480, height: 360 }, region, cursor: { x: 379, y: 379 } })
+    expect(view.note).toContain('1456×819')
+    // 확대 그림(480×360) 밖이지만 전체 그림 안인 자리
+    await control.act({ ...click, x: 1000, y: 700 })
+    expect(world.inputs[0]).toEqual([{ type: 'move', x: 1319, y: 923 }])
+  })
+
+  it('전체를 보기 전이나 그림 밖은 거절, 해상도가 바뀌면 다시 보게 한다', async () => {
+    const { control, world } = setup()
+    control.start('일')
+    expect(await refusal(control.look(region))).toMatchObject({ status: 400 })
+    await control.look()
+    expect(await refusal(control.look({ ...region, x: 1450 }))).toMatchObject({ status: 400 })
+    world.screen = { width: 1280, height: 720 }
+    expect(await refusal(control.look(region))).toMatchObject({ code: 'screen-changed' })
+    expect(await refusal(control.act(click))).toMatchObject({ status: 400 })
+    expect(world.shots).toHaveLength(1)
+  })
+})
+
+describe('조작 로그', () => {
+  it('동작마다 한 줄: 좌표·걸린 시간, 친 글은 글자 수만', async () => {
+    const { control, world } = setup()
+    const { id } = control.start('일')
+    await control.look()
+    await control.act({ note: '로그인', actions: [{ action: 'click', x: 100, y: 100 }, { action: 'type', text: 'hunter2' }] })
+    await refusal(control.act({ action: 'key', keys: 'hunter2', note: '키' }))
+    control.stop('user')
+    expect(world.log).toEqual([
+      { id, action: 'look', shotMs: 0, result: 'ok' },
+      { id, action: 'click', note: '로그인', step: '1/2', at: { x: 100, y: 100 }, screenAt: { x: 132, y: 132 }, inputMs: 60, result: 'ok' },
+      { id, action: 'type', note: '로그인', step: '2/2', chars: 7, inputMs: 30, settleMs: SETTLE_MIN_MS, shotMs: 0, result: 'ok' },
+      { id, action: 'act', note: '키', result: 'refused invalid' },
+      { id, action: 'end', result: 'stopped user' },
+    ])
+    expect(JSON.stringify(world.log)).not.toContain('hunter2')
+  })
+
+  it('쓰기가 실패해도 조작은 된다', async () => {
+    const { control, world } = setup()
+    world.failLog = true
+    control.start('일')
+    expect((await control.act({ action: 'key', keys: 'enter', note: 'Enter' })).view).not.toBeNull()
+    await control.finish('끝')
+    expect(control.state().status).toBe('finished')
   })
 })

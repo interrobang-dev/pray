@@ -1,13 +1,13 @@
 import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import type { Point, RawInput, Size } from './screenAction.js'
+import type { Point, RawInput, Region, Size } from './screenAction.js'
 
 /**
  * 화면 찍기·입력 넣기를 하는 Windows PowerShell 5.1 도우미 (조작 하나 동안만 떠 있다). 의존성 없이 user32 SendInput·GDI 를 쓰려고
  * Add-Type 으로 작은 C# 을 컴파일하고 그 안에서 stdin 한 줄 = 요청, stdout 한 줄 = 응답을 돈다. stdin 이 닫히면(서버가 죽어도) 끝난다.
  *
- * 요청 `<번호> pos` · `<번호> shot <가로> <세로>` · `<번호> input <화면 가로> <화면 세로> <입력;입력;…>`(m,x,y · b,flags,data · k,vk,scan,flags)
- * 응답 `<번호> ok <커서 x> <커서 y> <화면 가로> <화면 세로> <창 제목 base64 또는 -> [<JPEG base64>]` · `<번호> err <이유 base64>`
+ * 요청 `<번호> pos` · `<번호> shot <가로> <세로> [<영역 x> <영역 y> <영역 가로> <영역 세로>]` · `<번호> probe` · `<번호> input <화면 가로> <화면 세로> <입력;입력;…>`(m,x,y · b,flags,data · k,vk,scan,flags)
+ * 응답 `<번호> ok <커서 x> <커서 y> <화면 가로> <화면 세로> <창 제목 base64 또는 -> [<JPEG base64 또는 probe 의 해시>]` · `<번호> err <이유 base64>`
  */
 
 export interface ScreenPosition {
@@ -21,8 +21,10 @@ export interface ScreenPosition {
 /** 화면·입력을 다루는 쪽. 시험은 가짜로 바꿔 끼운다 */
 export interface ScreenDriver {
   position(): Promise<ScreenPosition>
-  /** 주 모니터를 그 크기로 줄인 JPEG (base64) */
-  shot(size: Size): Promise<ScreenPosition & { data: string }>
+  /** 주 모니터(또는 그 안의 실제 픽셀 영역)를 그 크기로 줄인 JPEG (base64) */
+  shot(size: Size, region?: Region): Promise<ScreenPosition & { data: string }>
+  /** 작게 줄인 주 모니터의 해시. 화면이 그대로인지 비교하는 데만 쓴다 */
+  probe(): Promise<ScreenPosition & { digest: string }>
   /** 한 묶음을 끊기지 않게 넣는다. 화면 크기가 screen 과 다르면 넣지 않고 던진다 */
   input(inputs: RawInput[], screen: Size): Promise<ScreenPosition>
   close(): void
@@ -74,16 +76,37 @@ public static class PrayScreen {
     return cursor.X + " " + cursor.Y + " " + width + " " + height + " " + Base64(title.ToString());
   }
 
-  static string Shot(int width, int height, int shotWidth, int shotHeight) {
-    using (Bitmap full = new Bitmap(width, height, PixelFormat.Format24bppRgb))
-    using (Bitmap small = new Bitmap(shotWidth, shotHeight, PixelFormat.Format24bppRgb))
-    using (MemoryStream stream = new MemoryStream()) {
-      using (Graphics g = Graphics.FromImage(full)) g.CopyFromScreen(0, 0, 0, 0, new Size(width, height));
-      using (Graphics g = Graphics.FromImage(small)) {
-        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-        g.DrawImage(full, new Rectangle(0, 0, shotWidth, shotHeight));
+  static Bitmap Grab(int x, int y, int width, int height, int shotWidth, int shotHeight, InterpolationMode mode) {
+    Bitmap small = new Bitmap(shotWidth, shotHeight, PixelFormat.Format24bppRgb);
+    try {
+      using (Bitmap full = new Bitmap(width, height, PixelFormat.Format24bppRgb)) {
+        using (Graphics g = Graphics.FromImage(full)) g.CopyFromScreen(x, y, 0, 0, new Size(width, height));
+        using (Graphics g = Graphics.FromImage(small)) {
+          g.InterpolationMode = mode;
+          g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+          g.DrawImage(full, new Rectangle(0, 0, shotWidth, shotHeight));
+        }
       }
+      return small;
+    }
+    catch { small.Dispose(); throw; }
+  }
+
+  static string Probe(int width, int height) {
+    using (Bitmap small = Grab(0, 0, width, height, 320, 180, InterpolationMode.HighQualityBilinear)) {
+      BitmapData bits = small.LockBits(new Rectangle(0, 0, 320, 180), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+      byte[] bytes = new byte[bits.Stride * 180];
+      Marshal.Copy(bits.Scan0, bytes, 0, bytes.Length);
+      small.UnlockBits(bits);
+      ulong hash = 14695981039346656037UL;
+      foreach (byte value in bytes) hash = unchecked((hash ^ value) * 1099511628211UL);
+      return hash.ToString("x16");
+    }
+  }
+
+  static string Shot(int x, int y, int width, int height, int shotWidth, int shotHeight) {
+    using (Bitmap small = Grab(x, y, width, height, shotWidth, shotHeight, InterpolationMode.HighQualityBicubic))
+    using (MemoryStream stream = new MemoryStream()) {
       ImageCodecInfo jpeg = null;
       foreach (ImageCodecInfo codec in ImageCodecInfo.GetImageEncoders()) if (codec.MimeType == "image/jpeg") jpeg = codec;
       EncoderParameters options = new EncoderParameters(1);
@@ -126,8 +149,14 @@ public static class PrayScreen {
     int width = GetSystemMetrics(0);
     int height = GetSystemMetrics(1);
     if (p[1] == "shot") {
-      string data = Shot(width, height, Int(p[2]), Int(p[3]));
+      string data = p.Length > 4
+        ? Shot(Int(p[4]), Int(p[5]), Int(p[6]), Int(p[7]), Int(p[2]), Int(p[3]))
+        : Shot(0, 0, width, height, Int(p[2]), Int(p[3]));
       return Position(width, height) + " " + data;
+    }
+    if (p[1] == "probe") {
+      string hash = Probe(width, height);
+      return Position(width, height) + " " + hash;
     }
     if (p[1] == "input") {
       if (Int(p[2]) != width || Int(p[3]) != height) throw new Exception("screen size changed");
@@ -239,10 +268,15 @@ export function openScreenHelper(spawn: typeof nodeSpawn = nodeSpawn): ScreenDri
 
   return {
     position: async () => (await request('pos')).position,
-    shot: async (size) => {
-      const { position, data } = await request(`shot ${size.width} ${size.height}`)
+    shot: async (size, region) => {
+      const { position, data } = await request(`shot ${size.width} ${size.height}${region ? ` ${region.x} ${region.y} ${region.width} ${region.height}` : ''}`)
       if (!data) throw new ScreenRequestError('그림이 비었다')
       return { ...position, data }
+    },
+    probe: async () => {
+      const { position, data } = await request('probe')
+      if (!data) throw new ScreenRequestError('화면 해시가 비었다')
+      return { ...position, digest: data }
     },
     input: async (inputs, screen) => (await request(`input ${screen.width} ${screen.height} ${encodeInputs(inputs)}`)).position,
     close: () => fail('닫음'),

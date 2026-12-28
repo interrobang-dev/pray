@@ -3,6 +3,7 @@ paths:
   - "server/src/screenAction*.ts"
   - "server/src/screenControl*.ts"
   - "server/src/screenHelper*.ts"
+  - "server/src/screenLog*.ts"
   - "desktop/src/screenControl*.ts"
   - "server/src/assistantPrompt.ts"
   - "mcp/src/assistantServer.ts"
@@ -25,9 +26,10 @@ paths:
 
 ## 구조
 
-- `server/src/screenAction.ts` — 순수 (`screenAction.test.ts`): 그림 크기 `shotSizeOf`, 좌표 환산 `toScreenPoint`·`toShotPoint`, 넘겨받기 `isTakenOver`(4px `TAKEOVER_TOLERANCE_PX`), 동작 검증 `parseScreenAction`·`parseKeys`·`parseLine`, 동작 → 입력 묶음 `inputStepsOf`(`InputStep`)
-- `server/src/screenHelper.ts` — `ScreenDriver`(position·shot·input·close. 시험은 가짜로 바꾼다)와 실제 구현 `openScreenHelper`: `powershell.exe`(5.1)가 `Add-Type` 으로 C#(파일 안 `HELPER_SOURCE`, C# 5 문법만)을 컴파일해 stdin·stdout 한 줄씩 주고받는다 (줄 꼴은 파일 머리). 조작 하나 동안만 떠 있고 stdin 이 닫히면 스스로 끝난다. 소스는 env `PRAY_SCREEN_SOURCE` 로 넘긴다 (명령줄 따옴표 이스케이프를 피하고, 설치판에 파일을 더 싣지 않는다). 오류는 요청 하나 실패 `ScreenRequestError`, 도우미가 죽음 `ScreenHelperGoneError`
+- `server/src/screenAction.ts` — 순수 (`screenAction.test.ts`): 그림 크기 `shotSizeOf`, 좌표 환산 `toScreenPoint`·`toShotPoint`, 넘겨받기 `isTakenOver`(4px `TAKEOVER_TOLERANCE_PX`), 동작 검증 `parseScreenActions`(한 동작·묶음)·`parseScreenAction`·`parseKeys`·`parseLine`, 확대 영역 `parseRegion`·`toScreenRegion`, 동작 → 입력 묶음 `inputStepsOf`(`InputStep`)
+- `server/src/screenHelper.ts` — `ScreenDriver`(position·shot(영역을 주면 그 부분만)·probe(320×180 으로 줄인 화면의 해시)·input·close. 시험은 가짜로 바꾼다)와 실제 구현 `openScreenHelper`: `powershell.exe`(5.1)가 `Add-Type` 으로 C#(파일 안 `HELPER_SOURCE`, C# 5 문법만)을 컴파일해 stdin·stdout 한 줄씩 주고받는다 (줄 꼴은 파일 머리). 조작 하나 동안만 떠 있고 stdin 이 닫히면 스스로 끝난다. 소스는 env `PRAY_SCREEN_SOURCE` 로 넘긴다 (명령줄 따옴표 이스케이프를 피하고, 설치판에 파일을 더 싣지 않는다). 오류는 요청 하나 실패 `ScreenRequestError`, 도우미가 죽음 `ScreenHelperGoneError`
 - `server/src/screenControl.ts` — `ScreenControl`(상태·진행, 서버 메모리): `checkStart`·`start`·`look`·`act`·`finish`·`stop(reason)`·`tick`(500ms마다 index 가 부른다). 거절은 `ScreenRefusal`(status·code·한국어 문구). 테스트 `screenControl.test.ts`
+- `server/src/screenLog.ts` — 조작 로그 한 줄의 꼴 `ScreenLogEntry` 와 덧붙이기 `appendScreenLog` (아래 핵심 개념 "조작 로그")
 - `server/src/index.ts` 의 "PC 조작" 절 — 아래 API, SSE, `screenControlSessionId`(시작한 비서 세션)
 - `mcp/src/assistantServer.ts` — 도구 5개. 그림은 MCP image 블록(`screenContent`)
 
@@ -35,13 +37,13 @@ paths:
 
 `assistant_prepare_screen_control { goal }` → readBack 을 읽고 묻고 차례 끝 → 사람 승낙 → `assistant_confirm_screen_control { confirmId }` → `assistant_screen_look` → `assistant_screen_act`(되풀이, 결과에 동작 뒤 그림) → `assistant_screen_finish { summary }`.
 
-`act` 칸: `action`(click·double_click·right_click·move·drag·scroll·type·key·wait)·`note`(필수, 1~120자)·`x`·`y`·`toX`·`toY`·`direction`·`amount`(1~20, 기본 3)·`text`(1~2,000자)·`keys`("ctrl+s")·`ms`(최대 10,000). 보기·동작 결과: 그림 + `{ cursor, activeWindow, imageSize }`.
+`look` 칸: `region { x, y, width, height }`(없으면 전체. 가로·세로 10 이상). `act` 칸: `note`(필수, 1~120자. 묶음이어도 하나)와, 한 동작이면 `action`(click·double_click·right_click·move·drag·scroll·type·key·wait)과 그 칸, 묶음이면 `actions`(같은 칸을 가진 동작 1~5개, `MAX_ACTIONS`). 둘을 같이 쓰면 거절. 동작의 칸: `x`·`y`·`toX`·`toY`·`direction`·`amount`(1~20, 기본 3)·`text`(1~2,000자)·`keys`("ctrl+s")·`ms`(최대 10,000). 보기·동작 결과: 그림 + `{ cursor, activeWindow, imageSize }`.
 
 ## API
 
 비서 전용 (`/api/assistant/tools/*`, 이 PC + 토큰, 문구 한국어). 거절은 `{ message, code }`: 400 `invalid`, 409 `not-started`·`stopped`·`busy`·`active`·`screen-changed`·`blocked`, 게이트 거절은 다른 확인과 같다.
 - `POST screen-control` `{ goal }` → prepare 응답, `POST screen-control/:confirmId/confirm` → `{ outcome: started, goal, note }`
-- `POST screen/look` → `{ image: { data, mimeType, width, height }, cursor, activeWindow }`, `POST screen/act` → 같은 꼴 + `outcome: done`(화면만 못 찍었으면 `image: null` + note), `POST screen/finish` `{ summary }` → `{ outcome: finished }`
+- `POST screen/look` `{ region? }` → `{ image: { data, mimeType, width, height }, cursor, activeWindow }`(확대면 + `region`·보기 전용이라는 `note`), `POST screen/act` → 같은 꼴 + `outcome: done`(화면만 못 찍었으면 `image: null` + note. 묶음이 도중에 막히면 200 `outcome: partial` + `doneCount`·`totalCount`·`reason`·`note`), `POST screen/finish` `{ summary }` → `{ outcome: finished }`
 
 화면·트레이용 (인증은 다른 `/api` 와 같다 — 로그인한 폰도 된다):
 - `GET /api/screen-control` → 상태 (no-store)
@@ -64,7 +66,11 @@ paths:
 
 - **그림 크기**: Claude 는 긴 변 1568px 뿐 아니라 28px 조각 1,568개도 넘지 않게 그림을 다시 줄이고, 그러면 비서가 말하는 좌표가 우리가 아는 그림과 어긋난다 (platform.claude.com "Coordinates and bounding boxes"). 그래서 둘 다 맞는 가장 큰 크기로 미리 줄인다 — 16:9 화면은 1568×882 가 아니라 1456×819. JPEG 품질 85
 - **좌표**: 비서는 마지막에 받은 그림의 픽셀로 말하고 서버가 실제 픽셀로 바꾼다. 도우미 스레드를 per-monitor DPI 인식으로 두어 배율과 상관없이 실제 픽셀이다. 주 모니터만 (커서가 다른 모니터면 `cursor: null`). 그림을 본 뒤 해상도가 바뀌면 `screen-changed` 로 다시 보게 한다
-- **묶음(InputStep)**: 동작을 작은 묶음으로 나누고 묶음마다 `SendInput` 한 번. 묶음 사이마다 멈춤·넘겨받기를 본다 (글은 20자씩). 키 조합은 누름·뗌이 한 묶음이라 눌린 채 남지 않는다. 묶음을 넘어 눌러 두는 것은 끌기의 왼쪽 단추뿐이고, 도중에 멈추면 떼고 나서 도우미를 닫는다
+- **동작 묶음(`actions`)**: 왕복 횟수가 곧 속도라 결과가 뻔한 동작을 한 번에 받고 그림은 마지막에 한 번 준다. 검증은 모두 먼저 해 하나라도 꼴이 틀리면 아무것도 하지 않고 400. 넣는 도중 막히거나(`ScreenRequestError`) 해상도가 바뀌면 거기서 멈추고 `partial` 과 지금 화면을 준다 (막힌 동작의 긴 글은 일부가 들어갔을 수 있다). 한 동작 꼴은 409 로 거절한다. 동작 사이는 200ms(`ACTION_GAP_MS`) 두고 멈춤·넘겨받기를 본다. 멈췄으면 찍지 않고 409 `stopped` 글 끝에 몇 개까지 했는지 붙인다
+- **가라앉은 뒤 찍기(`settle`)**: 동작 뒤 100ms 간격으로 `probe` 해시를 비교해 연달아 두 번 같으면 찍는다. 최소 400ms(아직 반응하지 않은 화면을 가라앉은 것으로 보지 않게), 최대 3초(`SETTLE_MIN_MS`·`SETTLE_MAX_MS` — 동영상처럼 안 멈추는 화면). 완전히 같은지로 보지만 커서는 약 0.5초마다 깜박여 그 사이에 든다. 비교마다 멈춤·넘겨받기를 본다. 마지막 동작이 `wait` 면 비서가 정한 시간만 기다리고 바로 찍는다
+- **확대(`region`)는 보기 전용**: 영역을 실제 픽셀로 바꿔 그 크기 그대로 준다 (상한을 넘는 큰 영역만 줄인다). 오른쪽·아래로 넘친 영역은 자른다. **`run.shot`(좌표·해상도 판정의 기준)을 확대 그림으로 바꾸지 않는다** — 바꾸면 다음 클릭이 엉뚱한 자리로 간다. 응답의 `cursor`·`region` 도 전체 그림 좌표다
+- **조작 로그** `~/.claude/pray/logs/screen-control.log`: 동작·보기마다 JSON 한 줄 — `time`·`id`·`action`(+ `look`·`zoom`, 검증 거절 `act`, 조작 끝 `end`)·`note`·`step`("2/3")·`at`·`to`(그림 좌표)·`screenAt`·`screenTo`(실제 픽셀)·`region`·`chars`·`inputMs`·`settleMs`·`shotMs`(묶음은 마지막 줄에만)·`result`(ok·refused·failed·stopped + 사유). **친 글·누른 키·창 제목·거절 문구는 적지 않는다** (비밀번호가 섞일 수 있다. 거절 문구는 키 이름을 담는다). 쓰기 실패는 콘솔에만 남기고 조작은 계속한다. 크기 제한·돌려쓰기는 없다
+- **입력 단계(InputStep)**: 동작 하나를 작은 묶음으로 나누고 묶음마다 `SendInput` 한 번. 묶음 사이마다 멈춤·넘겨받기를 본다 (글은 20자씩). 키 조합은 누름·뗌이 한 묶음이라 눌린 채 남지 않는다. 묶음을 넘어 눌러 두는 것은 끌기의 왼쪽 단추뿐이고, 도중에 멈추면 떼고 나서 도우미를 닫는다
 - **넘겨받기**: 커서가 우리가 둔 자리에서 4px 넘게 벗어나면 사람이 잡은 것이다. 동작의 묶음 앞·기다리는 동안·찍기 앞과, 동작 사이에는 500ms 마다 본다. 첫 입력 전에는 둔 자리가 없어 마우스를 움직여도 멈추지 않는다 (확인을 마우스로 하기도 한다). 옮긴 직후 읽은 커서는 옛 자리일 수 있어 기준은 옮기려던 자리다. 키보드만 쓰는 것은 알아채지 못한다. 앱이 커서를 스스로 옮기면 넘겨받은 것으로 본다
 - **비서가 묻는 동안에도 조작은 진행 중이다**: 되돌리기 어려운 동작 앞에서 차례를 끝내고 물을 때 사람이 PC 마우스로 답하면 넘겨받기로 멈춘다 (다시 준비·확인)
 - **멈추는 때**: Stop API(user)·비서의 [Stop](`interruptRoute`, user)·마우스(mouse)·5분 동안 도구 호출 없음(timeout, `SCREEN_IDLE_MS` — 끝 도구를 잊어도 확인이 계속 살아 있지 않게)·비서 세션이 끝나거나 Hand over·`/clear`·호스트 끊김(assistant)·도우미가 죽음(error). 멈춘 뒤 도구 호출은 409 `stopped`, user·mouse 는 "사람이 멈췄다" 로 시작한다. 서버 ↻ 하면 상태가 사라지고 도우미도 끝난다
@@ -88,6 +94,6 @@ paths:
 - **트레이 카드가 비서 스크린샷에서 실제로 빠지는지 못 봤다**: 시험할 때 PC 가 잠겨 있어 보호를 끈 창도 찍히지 않았다(대조군 실패). 창의 표시 속성이 0x11(`WDA_EXCLUDEFROMCAPTURE`)인 것만 봤다. 사람 눈에 보이는 모습·둥근 모서리, 단축키를 실제로 눌러 멈추기, 실제 마우스로 Stop 누르기·뒤 창으로 지나가기, 실제 트레이(main.ts)도 못 봤다. 본 것(Electron 시험 앱 + 가짜 서버): 시작 0.8초 뒤 뜸, 늘 위·NOACTIVATE, 커서 자리(흉내)에 따라 클릭 통과가 바뀜, 버려진 클릭 메시지로 Stop → POST 한 번, 단축키 등록·해제, 결과 7초, 서버가 없어지면 1.6초 뒤 사라짐, 라이트·다크 모양(`capturePage`)
 - 웹 카드는 Vite dev + 가짜 상태·Stop 응답(나머지는 실제 서버 GET) headless 로만 봤다: 세 상태·Details·Stop·Stop 실패 창·닫기를 데스크톱·폰 390 다크로, 진행 중만 데스크톱 라이트·폰 대화 패널(둘 다 모양만 넣은 Live 카드와 함께)·360×500 긴 goal 로. 실제 서버의 조작과 이어진 화면, 실제 Live 통화와 함께, 트레이 창·안드로이드 앱, error 멈춤 색은 보지 못했다
 - **실제 입력을 한 번도 넣지 않았다** (사용자가 PC 를 쓰는 중이라): `SendInput` 의 클릭·끌기·스크롤·한글 입력·키 조합, 옮긴 자리의 정확함, 4px 떨림 폭, 넘겨받기의 실제 느낌, 왼손잡이 단추 바꿈, 관리자 창·UAC·잠금 화면에서의 응답. 구조체 크기(40바이트)와 C# 컴파일만 봤다
-- 실제 도우미는 커서 읽기와 찍기만 봤다 (2560×1440 → 1456×819, 첫 답 0.4초·찍기 0.14초·194KB). 배율이 100% 가 아닌 화면·모니터 여러 대는 보지 못했다. **그때 PC 가 잠겨 있었는지 확인하지 않아** 앱 창까지 찍히는지는 잠금을 푼 상태에서 다시 봐야 한다
-- API·게이트·SSE·Stop·넘겨받기·비서 끝남은 단위 테스트와 시험 서버(임시 홈·가짜 pipe·포트 4899, powershell 대신 가짜 도우미)로만 봤다
-- 실제 비서 claude 가 MCP image 블록을 받아 좌표를 맞게 말하는지, 지침대로 멈추고 묻는지, 설치판·실행 중인 서버(트레이)에서 도는지
+- 실제 도우미는 커서 읽기·찍기·확대·`probe` 만 봤다 (2560×1440 잠금 배경: 첫 답 0.3초·찍기 0.08~0.14초·확대 640×360 0.01초·`probe` 0.04초, 확대 자리가 전체 그림과 맞음). 움직이는 실제 화면에서 `settle` 이 언제 끝나는지, 400ms·3초·동작 사이 200ms 가 알맞은지는 보지 못했다 — 처음 써 볼 때 조작 로그의 `settleMs` 로 본다. 배율이 100% 가 아닌 화면·모니터 여러 대는 보지 못했다. 앱 창까지 찍히는지는 잠금을 푼 상태에서 다시 봐야 한다
+- API·게이트·SSE·Stop·넘겨받기·비서 끝남은 단위 테스트와 시험 서버(임시 홈·가짜 pipe·포트 4899, powershell 대신 가짜 도우미)로만 봤다. 동작 묶음·가라앉기·확대·로그도 마찬가지다
+- 실제 비서 claude 가 MCP image 블록을 받아 좌표를 맞게 말하는지(확대해 본 뒤에도 전체 그림 좌표로 말하는지), 알맞을 때만 묶는지, 지침대로 멈추고 묻는지, 설치판·실행 중인 서버(트레이)에서 도는지
