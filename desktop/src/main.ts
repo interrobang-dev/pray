@@ -35,7 +35,7 @@ import {
 } from './notificationSettings'
 import { pcActivityReport } from './pcActivity'
 import { PrayToasts, type PrayToastInput } from './prayToast'
-import { isScheduledToastResolved, isSessionToastResolved, toastDurationMs, type ToastSource } from './toastPlan'
+import { isScheduledToastResolved, isSessionToastResolved, isViewedSessionToast, toastDurationMs, type ToastSource } from './toastPlan'
 import {
   assistantFaceSheetOf,
   buildFaceArt,
@@ -385,6 +385,9 @@ async function showWindow(sessionId?: string): Promise<void> {
   window.focus()
 }
 
+/** 떠 있는 알림의 세션을 보고 있는지 확인하는 간격 */
+const VIEWED_TOAST_CHECK_MS = 500
+
 /** 창이 앞에 있을 때 화면에 열린 세션 ID (웹이 `<html data-open-session>` 에 둔다). 창이 뒤에 있거나 못 읽으면 null */
 async function focusedSessionId(): Promise<string | null> {
   if (!window || window.isDestroyed() || !window.isVisible() || window.isMinimized() || !window.isFocused()) return null
@@ -636,6 +639,13 @@ async function notify(notices: SessionNotice[], sessions: NotifySession[]): Prom
     const face = await sessionFace(sessionOf(notice.sessionId))
     showNotification(noticeToast(notice, placeFor(notice.sessionId), noticeIconUrl(notice.kind, face)), notice.sessionId)
   }
+}
+
+/** 떠 있는 Pray 토스트의 세션을 사람이 직접 열어 보면(창이 앞에 있고 그 세션이 열림) 누르지 않아도 닫는다. 세션 알림이 떠 있을 때만 화면에 묻는다 */
+async function closeViewedToasts(): Promise<void> {
+  if (!prayToasts.has((item) => item.source.type === 'session')) return
+  const viewedId = await focusedSessionId()
+  if (viewedId) prayToasts.dismissWhere((item) => isViewedSessionToast(item.source, viewedId))
 }
 
 function closeToast(notification: Notification): void {
@@ -1271,6 +1281,7 @@ if (!app.requestSingleInstanceLock()) {
     Notification.handleActivation(handleToastActivation)
     refreshTray()
     setInterval(() => void pollStatus(), 5000)
+    setInterval(() => void closeViewedToasts(), VIEWED_TOAST_CHECK_MS)
     void listenForTestToasts()
     setupUpdater()
     const webDir = app.isPackaged && !settings.sourceDir ? null : app.isPackaged ? settings.sourceDir! : repoDir

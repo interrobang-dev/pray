@@ -5,6 +5,7 @@ import {
   expiredToastKeys,
   isScheduledToastResolved,
   isSessionToastResolved,
+  isViewedSessionToast,
   layoutToasts,
   MIN_RESUME_MS,
   newToastItem,
@@ -202,5 +203,15 @@ describe('원인이 풀렸는지', () => {
     expect(isScheduledToastResolved('x', [{ ...failed, acknowledgedAt: '2026-12-08T00:00:00Z' }])).toBe(true)
     expect(isScheduledToastResolved('x', [{ ...failed, status: 'pending' }])).toBe(true)
     expect(isScheduledToastResolved('x', [])).toBe(true)
+  })
+})
+
+describe('isViewedSessionToast', () => {
+  it('보고 있는 세션의 알림만 (종류와 무관). Reminders·예약 실패는 아니다', () => {
+    expect(isViewedSessionToast(session('my-turn'), 's1')).toBe(true)
+    expect(isViewedSessionToast(session('needs-approval'), 's1')).toBe(true)
+    expect(isViewedSessionToast(session('my-turn', 's2'), 's1')).toBe(false)
+    expect(isViewedSessionToast({ type: 'reminder', reminderId: 's1', firedAt: 'a' }, 's1')).toBe(false)
+    expect(isViewedSessionToast({ type: 'scheduled', scheduledId: 's1' }, 's1')).toBe(false)
   })
 })

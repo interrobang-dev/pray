@@ -195,6 +195,11 @@ export function isSessionToastResolved(source: Extract<ToastSource, { type: 'ses
   return session.status !== source.kind
 }
 
+/** 지금 화면에서 보고 있는 세션의 알림인지. Reminders·예약 실패는 대화를 보는 것으로 처리되지 않아 (확인을 눌러야 한다) 아니다 */
+export function isViewedSessionToast(source: ToastSource, viewedSessionId: string): boolean {
+  return source.type === 'session' && source.sessionId === viewedSessionId
+}
+
 /** 예약 보내기 실패 알림의 원인이 풀렸는지: 목록에서 없어졌거나 실패가 아니거나 사람이 확인했을 때 */
 export function isScheduledToastResolved(
   scheduledId: string,

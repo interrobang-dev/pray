@@ -106,6 +106,10 @@ export class PrayToasts {
     this.sync()
   }
 
+  has(predicate: (item: ToastItem) => boolean): boolean {
+    return this.items.some(predicate)
+  }
+
   dismiss(key: string): void {
     this.dismissWhere((item) => item.key === key)
   }
