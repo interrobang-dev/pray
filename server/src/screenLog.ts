@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync } from 'node:fs'
+import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { Point, Region } from './screenAction.js'
 
@@ -29,8 +29,21 @@ export interface ScreenLogEntry {
   result: string
 }
 
-/** 한 줄을 덧붙인다. 실패하면 던진다 (ScreenControl 이 잡는다) */
-export function appendScreenLog(path: string, id: string, at: string, entry: ScreenLogEntry): void {
+/** 이 크기를 넘으면 `.1` 로 넘긴다. 한 줄이 200바이트 안팎이라 파일 하나에 2만 줄 넘게 담기고, 옛 파일까지 10MB 안팎이다 */
+const MAX_LOG_BYTES = 5 * 1024 * 1024
+
+/** 옛 파일은 하나만 둔다 (있으면 덮는다). 못 넘겨도 던지지 않는다 — 지금 파일에 이어 쓴다 */
+function rotate(path: string, maxBytes: number): void {
+  try {
+    if (statSync(path).size > maxBytes) renameSync(path, `${path}.1`)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.error(`PC 조작 로그를 넘기지 못함: ${error}`)
+  }
+}
+
+/** 한 줄을 덧붙인다. 쓰지 못하면 던진다 (ScreenControl 이 잡는다) */
+export function appendScreenLog(path: string, id: string, at: string, entry: ScreenLogEntry, maxBytes = MAX_LOG_BYTES): void {
   mkdirSync(dirname(path), { recursive: true })
+  rotate(path, maxBytes)
   appendFileSync(path, `${JSON.stringify({ time: at, id, ...entry })}\n`)
 }
