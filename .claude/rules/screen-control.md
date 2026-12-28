@@ -50,17 +50,20 @@ paths:
 - `POST /api/screen-control/stop` (본문 없음) → `{ isStopped, state }`. 진행 중이 아니면 `isStopped: false` 로 200
 - 전역 SSE `/api/events` 의 `screen-control` = 상태 전체. 붙을 때 한 번, 바뀔 때마다
 
-상태 `ScreenControlState`: `{ id, status: idle·active·finished·stopped, goal, startedAt, endedAt, notes: [{ at, text }](최근 50개), summary, stopReason: user·mouse·timeout·assistant·error·null, message }`. `message` 는 멈춘 이유의 영어 화면 글자, `goal`·`notes`·`summary` 는 비서가 쓴 글 그대로. 끝난 뒤에도 다음 조작까지 마지막 상태가 남는다. **그림과 창 제목은 싣지 않는다** (폰에 화면을 보내지 않는다).
+상태 `ScreenControlState`: `{ id, status: idle·active·finished·stopped, phase: thinking·acting·null, goal, startedAt, endedAt, notes: [{ at, text }](최근 50개), summary, stopReason: user·mouse·timeout·assistant·error·null, message }`. `phase` 는 진행 중에만 있다: acting = `look`·`act` 하나를 처리하는 동안(가라앉기·찍기 포함), thinking = 그 사이. 옛 서버 응답에는 없고 화면·트레이는 null 로 읽어 생각 중 효과 없이 그린다. `message` 는 멈춘 이유의 영어 화면 글자, `goal`·`notes`·`summary` 는 비서가 쓴 글 그대로. 끝난 뒤에도 다음 조작까지 마지막 상태가 남는다. **그림과 창 제목은 싣지 않는다** (폰에 화면을 보내지 않는다).
 
 ## 웹 화면
 
-앱 전체에 뜨는 카드 하나 (PC·폰, 어느 세션을 보든). `web/src/screenControl.ts` — 순수 (`screenControl.test.ts`): `parseScreenControl`(꼴이 틀리면 null = 카드를 바꾸지 않음)·`screenControlView(state, dismissedId)`(보일지·무엇을 보일지)·`formatElapsed`("0:42"·"1:02:03"). `web/src/ScreenControlCard.tsx` — 카드·Stop·닫기. 상태는 App.tsx 가 든다: 처음 GET(SSE 가 먼저 왔으면 버린다), 그 뒤 전역 SSE. 옛 서버(경로 없음)면 카드가 없다.
+앱 전체에 뜨는 카드 하나 (PC·폰, 어느 세션을 보든). `web/src/screenControl.ts` — 순수 (`screenControl.test.ts`): `parseScreenControl`(꼴이 틀리면 null = 카드를 바꾸지 않음)·`screenControlView(state, dismissedId)`(보일지·무엇을 보일지)·움직임 판정 `screenControlMotion(state, isLocal)`·글자 나누기 `letterSteps`·`formatElapsed`("0:42"·"1:02:03"). `web/src/ScreenControlCard.tsx` — 카드·Stop·닫기. 상태는 App.tsx 가 든다: 처음 GET(SSE 가 먼저 왔으면 버린다), 그 뒤 전역 SSE. 옛 서버(경로 없음)면 카드가 없다.
 
-- **진행 중**: "Controlling this PC" + 지난 시간 + goal(흐리게, 두 줄) + 마지막 메모(크게, 없으면 "Starting…") + [Details]·[Stop]. Stop 은 확인 없이 바로 POST 하고 실패하면 `alertDialog` "Couldn't stop: …". 닫을 수 없다
-- **끝남** "PC control finished" + summary, **멈춤** "PC control stopped" + `message`(error 만 `--error`) + "Last step" 마지막 메모. 시간 줄은 "걸린 시간 · 5m ago". × 로 닫을 때까지 남고, 닫은 `id` 는 localStorage `pray.screenControlDismissed` 에 두어 **그 브라우저에서만** 다시 안 뜬다 (다른 기기에서는 따로 닫는다)
+- **모양**: 비서 얼굴(설정에서 고른 인물, 못 읽으면 로고)이 든 방울과 말풍선이 물처럼 이어진 한 덩어리. `.sc-liquid` 안 도형들을 SVG 필터 `#screen-control-liquid`(번짐 → 문턱, 테두리는 같은 번짐을 더 낮은 문턱으로 자른 것)로 녹인다. **필터 svg 는 카드 안에 있어야 한다** (`flood-color` 가 카드의 지역 변수 `--sc-ring` 을 읽는다). 얼굴 방울은 모서리 곡선이 끝난 곧은 변 위에 둔다 (겹치면 곡선이 흐트러진다). 빛 색은 `--accent` 에서 색조만 돌린 지역 변수라 `DEFAULT_VARS` 대상이 아니다. 그림자는 덩어리 밑 같은 자리 도형 `.sc-shadow` 의 `--shadow-pop` (box-shadow 값이라 drop-shadow 필터로 못 쓴다)
+- **움직임**: 처음 뜰 때 방울 → 말풍선 → 글(`.appear`, 1.8초 뒤 뗀다), 문구가 바뀌면 앞 문구가 사라지고 글자 차례로 나타나며 얼굴이 눌렸다 돌아온다, thinking 이면 작은 방울·구름 빛(`--sc-amp` 0~1), 끝나면 모두 멈춤. 계속 도는 것은 모두 `--sc-loop`(running·paused)를 따른다. `prefers-reduced-motion` 이면 없음
+- **이 PC 화면(`isLocal`)은 계속 도는 움직임을 thinking 에만 돌리고 acting 이면 0.12초 안에 가라앉힌다**: Pray 창이 화면에 보이면 카드의 움직임 때문에 `settle` 이 화면이 안 멈춘 것으로 보아 동작마다 3초를 다 기다린다. 새 움직임을 더하면 `--sc-loop` 에 묶는다. 글자 나타나기도 이 PC 는 짧다(`LETTER_SPREAD_MS`). 다른 기기는 진행 중 내내 일렁인다
+- **진행 중**: 이름 + "Controlling this PC · 0:42" + goal(흐리게, 두 줄) + 마지막 메모(크게, 없으면 "Starting…") + [Details]·[Stop]. Stop 은 확인 없이 바로 POST 하고 실패하면 `alertDialog` "Couldn't stop: …". 닫을 수 없다
+- **끝남** "PC control finished · 걸린 시간 · 5m ago" + summary + 얼굴 옆 체크, **멈춤** "PC control stopped · …" + `message`(error 만 `--error`) + "Last step" 마지막 메모 (체크 없음). × 로 닫을 때까지 남고, 닫은 `id` 는 localStorage `pray.screenControlDismissed` 에 두어 **그 브라우저에서만** 다시 안 뜬다 (다른 기기에서는 따로 닫는다)
 - [Details] 는 goal 전부와 앞의 메모(최근 것부터, 시작부터 지난 시간)를 편다. 앞의 메모가 있거나 goal 이 40자를 넘을 때만 있다. 가운데(goal·메모·결과)만 스크롤해(데스크톱 40vh, 폰 30dvh) Stop 은 늘 보인다
 - **Stop 은 아래 줄, × 는 위 줄**: Stop 을 누르려는 순간 조작이 끝나 카드가 바뀌어도 × 가 눌려 결과를 못 보고 닫히지 않게 떨어뜨렸다
-- **자리** `.corner-cards`: Live 통화 카드(→ live-call.md)와 한 칸에 쌓아(이 카드가 위) 겹치지 않는다. 데스크톱은 왼쪽 아래, 폰은 맨 위에 자리를 차지한다. 새 색 변수 없음
+- **자리** `.corner-cards`: Live 통화 카드(→ live-call.md)와 한 칸에 쌓아(이 카드가 위) 겹치지 않는다. 데스크톱은 왼쪽 아래, 폰은 맨 위에 자리를 차지한다 (위 여백 48px = 고개를 내민 얼굴과 솟는 작은 방울)
 
 ## 핵심 개념
 
@@ -82,17 +85,19 @@ paths:
 
 ## 트레이 표시 (`desktop/src`)
 
-- `screenControlPlan.ts` — 순수 (`screenControlPlan.test.ts`): 상태 읽기 `parseScreenControl`(서버 상태 꼴의 사본 — 같이 고친다), 띄울 것 `nextMode`·`modeAfterFailure`·`pollDelay`, 글자 `cardViewOf`, 자리 `cardPosition`, 단축키 `STOP_SHORTCUT`(서버 `parseKeys` 의 거절과 같은 조합인지 테스트가 본다), 페이지 `cardHtml`
+- `screenControlPlan.ts` — 순수 (`screenControlPlan.test.ts`): 상태 읽기 `parseScreenControl`(서버 상태 꼴의 사본 — 같이 고친다), 띄울 것 `nextMode`·`modeAfterFailure`·`pollDelay`, 글자 `cardViewOf`, 자리 `cardPosition`·창 자리 `windowRectOf`, 단축키 `STOP_SHORTCUT`(서버 `parseKeys` 의 거절과 같은 조합인지 테스트가 본다), 페이지 `cardHtml`
 - `screenControlCard.ts` — `ScreenControlCard`: 폴링 `watch`·멈춤 `stop`·창·단축키. `main.ts` 가 하나 만들어 `watch()`, `before-quit` 에 `close()`
-- **모양**: 폭 400, 높이는 내용(보통 약 83), 강조색 2px 테두리, Pray 마크 · "Pray is controlling this PC" · 마지막 메모(없으면 goal, 두 줄까지) · 회색 "Press Ctrl+Alt+Esc to stop" · 빨강 [Stop]. 주 모니터 작업 영역 위 가운데, 토스트 자리가 위 가운데면 아래 가운데. 끝나면 같은 카드가 "Pray stopped controlling this PC" + 요약 또는 멈춘 이유로 바뀌어 7초 뒤 사라진다. **안전 표시라 알림 설정(전체 끄기·Windows 방식·크기)과 상관없이 뜨고** 소리는 없다
+- **모양**: 웹 카드와 같은 물방울 덩어리이고 얼굴 방울이 왼쪽, 말풍선이 오른쪽 (폭 420, 높이는 내용 — 보통 약 80). "<이름> is controlling this PC" · 마지막 메모(없으면 goal, 두 줄까지) · 회색 "Press Ctrl+Alt+Esc to stop" · 빨강 [Stop]. 주 모니터 작업 영역 위 가운데, 토스트 자리가 위 가운데면 아래 가운데. 끝나면 같은 카드가 "<이름> stopped controlling this PC" + 요약 또는 멈춘 이유로 바뀌어(비서가 끝냈을 때만 체크) 7초 뒤 사라진다. 화면 찍기에서 빠지므로 진행 중 내내 움직인다. **안전 표시라 알림 설정(전체 끄기·Windows 방식·크기)과 상관없이 뜨고** 소리는 없다. CSS·필터는 웹 `.screen-control` 의 사본이다 (모양을 고치면 같이 고친다)
+- **투명 창** (`createCardWindow` 의 `isTransparent`): 창은 카드보다 사방 36px(`CARD_ROOM`) 크다 — 방울·빛·그림자가 잘리지 않게. 위 가운데면 창 y 가 화면 밖 −24 다. 페이지의 카드는 숨어 있다가 창을 띄운 뒤 `appear()` 로 나타난다
+- **비서 이름·얼굴** (`main.ts` `assistantLook`): 창을 만들 때 `/api/sessions` 의 비서에서 읽는다 (알림 얼굴과 같은 `sessionFace`). 1.5초 안에 못 받으면 Amy·Pray 마크로 띄운다 (안전 표시라 그림 때문에 늦추지 않는다)
 - **상태는 `GET /api/screen-control` 폴링** (떠 있으면 0.5초, 아니면 1초, 못 닿으면 5초). 전역 SSE 를 쓰지 않는 이유: `/api/events` 구독자 수가 비서 `open-session` 의 `opened`·`no-screen` 을 정해 트레이가 붙으면 늘 `opened` 가 된다. 진행 중에 세 번 연달아 못 닿으면 치운다 (도우미가 서버의 자식이라 조작도 끝났다). 트레이가 본 적 없는 조작의 결과는 띄우지 않는다
 - **단축키 `Ctrl+Alt+Esc`** 는 진행 중일 때만 등록한다. 다른 프로그램이 쓰고 있어 등록하지 못하면 카드 글이 "Click Stop or move the mouse to stop" 이다. 멈추기가 실패하면 "Couldn't stop. Move the mouse to take over"
 - **화면 찍기에서 뺀다** (`setContentProtection(true)` = `WDA_EXCLUDEFROMCAPTURE`). 비서에게 안 보이는 창이라 **Stop 버튼 위가 아니면 클릭이 뒤 창으로 지나간다** (50ms 마다 커서 자리를 보고 `setIgnoreMouseEvents`) — 안 그러면 비서가 그 자리를 누를 때 카드가 대신 눌린다. Stop 버튼 자리를 비서가 누르면 뒤 창이 눌리거나 조작이 멈춘다
 
 ## 확인하지 못한 것
 
-- **트레이 카드가 비서 스크린샷에서 실제로 빠지는지 못 봤다**: 시험할 때 PC 가 잠겨 있어 보호를 끈 창도 찍히지 않았다(대조군 실패). 창의 표시 속성이 0x11(`WDA_EXCLUDEFROMCAPTURE`)인 것만 봤다. 사람 눈에 보이는 모습·둥근 모서리, 단축키를 실제로 눌러 멈추기, 실제 마우스로 Stop 누르기·뒤 창으로 지나가기, 실제 트레이(main.ts)도 못 봤다. 본 것(Electron 시험 앱 + 가짜 서버): 시작 0.8초 뒤 뜸, 늘 위·NOACTIVATE, 커서 자리(흉내)에 따라 클릭 통과가 바뀜, 버려진 클릭 메시지로 Stop → POST 한 번, 단축키 등록·해제, 결과 7초, 서버가 없어지면 1.6초 뒤 사라짐, 라이트·다크 모양(`capturePage`)
-- 웹 카드는 Vite dev + 가짜 상태·Stop 응답(나머지는 실제 서버 GET) headless 로만 봤다: 세 상태·Details·Stop·Stop 실패 창·닫기를 데스크톱·폰 390 다크로, 진행 중만 데스크톱 라이트·폰 대화 패널(둘 다 모양만 넣은 Live 카드와 함께)·360×500 긴 goal 로. 실제 서버의 조작과 이어진 화면, 실제 Live 통화와 함께, 트레이 창·안드로이드 앱, error 멈춤 색은 보지 못했다
+- 트레이 카드는 Electron 시험 앱(scratchpad 로 컴파일한 모듈 + 가짜 서버, 배율 100%)으로만 봤다: 투명 창이 뜸·NOACTIVATE·늘 위, 뜨기·생각 중·문구 바꾸기·멈춤·끝남 모양(라이트·다크, Amy·Pray), 커서 자리(흉내)에 따라 클릭 통과가 바뀜, 페이지에 넣은 클릭으로 Stop → POST 한 번, 결과 7초, `CopyFromScreen`(도우미와 같은 방법) 화면 찍기에서 보호를 켜면 카드가 빠지고 끄면 찍힘. 실제 트레이(main.ts `assistantLook` 의 세션·얼굴 읽기 포함), 실제 마우스로 Stop 누르기·뒤 창으로 지나가기, 단축키를 실제로 눌러 멈추기, 배율 125% 이상, 트레이 창에서 읽은 팔레트 색, 투명 창을 계속 그리는 CPU·GPU 부담은 보지 못했다
+- 웹 카드는 Vite dev + 가짜 상태(나머지는 실제 서버 GET) headless 로만 봤다: thinking·acting·끝남·멈춤·error·Details·옛 서버(phase 없음)·닫기를 데스크톱(이 PC)·폰 390(다른 기기) × 라이트·다크로, 이 PC 화면이 acting 뒤 도는 애니메이션 0개인 것까지. 카드가 보이는 실제 조작에서 `settle` 이 빨리 끝나는지(조작 로그 `settleMs`), 실제 서버의 조작, Live 카드와 함께, 긴 goal·결과, 트레이 창·안드로이드 앱, `prefers-reduced-motion`, 다른 팔레트는 이 모양으로 보지 못했다
 - **실제 입력을 한 번도 넣지 않았다** (사용자가 PC 를 쓰는 중이라): `SendInput` 의 클릭·끌기·스크롤·한글 입력·키 조합, 옮긴 자리의 정확함, 4px 떨림 폭, 넘겨받기의 실제 느낌, 왼손잡이 단추 바꿈, 관리자 창·UAC·잠금 화면에서의 응답. 구조체 크기(40바이트)와 C# 컴파일만 봤다
 - 실제 도우미는 커서 읽기·찍기·확대·`probe` 만 봤다 (2560×1440 잠금 배경: 첫 답 0.3초·찍기 0.08~0.14초·확대 640×360 0.01초·`probe` 0.04초, 확대 자리가 전체 그림과 맞음). 움직이는 실제 화면에서 `settle` 이 언제 끝나는지, 400ms·3초·동작 사이 200ms 가 알맞은지는 보지 못했다 — 처음 써 볼 때 조작 로그의 `settleMs` 로 본다. 배율이 100% 가 아닌 화면·모니터 여러 대는 보지 못했다. 앱 창까지 찍히는지는 잠금을 푼 상태에서 다시 봐야 한다
 - API·게이트·SSE·Stop·넘겨받기·비서 끝남은 단위 테스트와 시험 서버(임시 홈·가짜 pipe·포트 4899, powershell 대신 가짜 도우미)로만 봤다. 동작 묶음·가라앉기·확대·로그도 마찬가지다

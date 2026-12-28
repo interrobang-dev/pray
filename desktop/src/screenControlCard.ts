@@ -21,6 +21,7 @@ import {
   parseScreenControl,
   pollDelay,
   STOP_SHORTCUT,
+  windowRectOf,
   type CardMode,
 } from './screenControlPlan'
 import { layoutToasts, type Rect } from './toastPlan'
@@ -30,7 +31,8 @@ export interface ScreenControlCardDeps {
   readTheme: () => Promise<DialogTheme | null>
   /** Pretendard @font-face 와 data URL 기준 주소 */
   page: () => { fontCss: string; baseUrl: string }
-  iconDataUrl: () => string
+  /** 비서의 이름과 머리 그림 (설정에서 고른 인물). 던지지 않는다 */
+  assistant: () => Promise<{ name: string; faceDataUrl: string }>
   toastPosition: () => ToastPosition
   onSwallowedClick: () => void
 }
@@ -43,6 +45,8 @@ export class ScreenControlCard {
   private mode: CardMode = { kind: 'hidden' }
   private win: BrowserWindow | null = null
   private isShown = false
+  private name = ''
+  private cardHeight = 0
   private shownView = ''
   private shownBounds = ''
   /** Stop 버튼 자리 (페이지 기준). 없으면 null */
@@ -138,34 +142,37 @@ export class ScreenControlCard {
     // 읽는 사이 끝났을 수 있다 (바뀐 mode 의 draw 가 뒤에 또 온다)
     const mode = this.mode as CardMode
     if (win.isDestroyed() || mode.kind === 'hidden') return
-    const view = JSON.stringify(cardViewOf(mode, this.isShortcutOn, this.hasStopFailed))
+    const view = JSON.stringify(cardViewOf(mode, this.name, this.isShortcutOn, this.hasStopFailed))
     if (view !== this.shownView) {
       const layout = (await win.webContents.executeJavaScript(`document.fonts.ready.then(() => show(${view}))`)) as { height: number; stop: Rect | null }
       if (win.isDestroyed()) return
       this.shownView = view
       this.stopRect = layout.stop
-      this.place(win, layout.height)
-    } else this.place(win, win.getBounds().height)
+      this.cardHeight = layout.height
+    }
+    this.place(win)
     if (!this.isShown) {
       this.isShown = true
       win.showInactive()
+      await win.webContents.executeJavaScript('appear()')
     }
     this.updateClickThrough()
   }
 
   /** 화면 크기·토스트 자리 설정이 바뀌어도 따라간다 */
-  private place(win: BrowserWindow, height: number): void {
-    const [rect] = layoutToasts([height], screen.getPrimaryDisplay().workArea, cardPosition(this.deps.toastPosition()), CARD_WIDTH)
+  private place(win: BrowserWindow): void {
+    const [rect] = layoutToasts([this.cardHeight], screen.getPrimaryDisplay().workArea, cardPosition(this.deps.toastPosition()), CARD_WIDTH)
     const bounds = JSON.stringify(rect)
     if (bounds === this.shownBounds) return
     this.shownBounds = bounds
-    setCardBounds(win, rect)
+    setCardBounds(win, windowRectOf(rect))
   }
 
   private async openWindow(): Promise<BrowserWindow> {
     this.closeWindow()
-    const theme = await this.deps.readTheme().catch(() => null)
-    const win = createCardWindow({ width: CARD_WIDTH, backgroundColor: theme?.panel, onSwallowedClick: this.deps.onSwallowedClick })
+    const [theme, assistant] = await Promise.all([this.deps.readTheme().catch(() => null), this.deps.assistant()])
+    this.name = assistant.name
+    const win = createCardWindow({ width: CARD_WIDTH, isTransparent: true, onSwallowedClick: this.deps.onSwallowedClick })
     this.win = win
     win.setContentProtection(true)
     win.setIgnoreMouseEvents(true)
@@ -179,7 +186,7 @@ export class ScreenControlCard {
       destroyCard(win)
     })
     const { fontCss, baseUrl } = this.deps.page()
-    const html = cardHtml({ theme, fontCss, iconDataUrl: this.deps.iconDataUrl() })
+    const html = cardHtml({ theme, fontCss, faceDataUrl: assistant.faceDataUrl })
     await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`, { baseURLForDataURL: baseUrl })
     this.hoverTimer = setInterval(() => this.updateClickThrough(), HOVER_CHECK_MS)
     return win

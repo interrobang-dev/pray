@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import * as host from '../../host/src/dotCharacter'
-import { assistantCharacterOf, candidatesOf, dotLookOf, hashOf, pickDotCharacter, type DotCharacter } from './dotCharacter'
+import { ASSISTANT_CHARACTERS, assistantCharacterOf, assistantNameOf, candidatesOf, dotLookOf, hashOf, pickDotCharacter, type DotCharacter } from './dotCharacter'
 
 /** 실제 정면 아틀라스의 인물 목록 (화면·서버와 같은 판) */
 const sheet = JSON.parse(readFileSync(join(__dirname, '..', '..', 'web', 'public', 'office', `${host.CHARACTER_SHEET}.json`), 'utf8')) as {
@@ -20,6 +20,10 @@ describe('dotCharacter (host/src/dotCharacter.ts 사본)', () => {
 
   it('hashOf 가 같다', () => {
     for (const id of ids) expect(hashOf(id)).toBe(host.hashOf(id))
+  })
+
+  it('비서 이름이 같다', () => {
+    for (const character of ASSISTANT_CHARACTERS) expect(assistantNameOf(character)).toBe(host.assistantNameOf(character))
   })
 
   it('candidatesOf·pickDotCharacter 가 같다 (성별·빈 목록)', () => {

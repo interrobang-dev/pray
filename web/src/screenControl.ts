@@ -4,6 +4,7 @@
  */
 
 const STATUSES = ['idle', 'active', 'finished', 'stopped'] as const
+const PHASES = ['thinking', 'acting'] as const
 const STOP_REASONS = ['user', 'mouse', 'timeout', 'assistant', 'error'] as const
 
 export interface ScreenControlNote {
@@ -14,6 +15,8 @@ export interface ScreenControlNote {
 export interface ScreenControlState {
   id: string | null
   status: (typeof STATUSES)[number]
+  /** 진행 중의 단계: acting = 화면을 보거나 동작하는 동안, thinking = 그 사이. 옛 서버는 보내지 않는다 (null) */
+  phase: (typeof PHASES)[number] | null
   goal: string | null
   startedAt: string | null
   endedAt: string | null
@@ -37,6 +40,7 @@ export function parseScreenControl(value: unknown): ScreenControlState | null {
   return {
     id: textOrNull(raw.id),
     status,
+    phase: PHASES.find((name) => name === raw.phase) ?? null,
     goal: textOrNull(raw.goal),
     startedAt: textOrNull(raw.startedAt),
     endedAt: textOrNull(raw.endedAt),
@@ -85,6 +89,27 @@ export function screenControlView(state: ScreenControlState | null, dismissedId:
     }
   }
   return { ...base, title: 'Controlling this PC', main: { label: null, text: last?.text ?? 'Starting…' }, earlier }
+}
+
+/**
+ * 카드의 움직임. isThinking = 작은 방울·구름 빛, isLooping = 계속 도는 움직임(일렁임 포함)을 돌리는지.
+ * 이 PC 화면(isLocal)은 thinking 에만 돌린다 — 비서는 동작 뒤 화면이 멈추기를 기다렸다 찍는데(서버 settle) 카드가 움직이면 동작마다 3초를 다 기다린다
+ */
+export function screenControlMotion(state: ScreenControlState, isLocal: boolean): { isThinking: boolean; isLooping: boolean } {
+  const isActive = state.status === 'active'
+  const isThinking = isActive && state.phase === 'thinking'
+  return { isThinking, isLooping: isActive && (isThinking || !isLocal) }
+}
+
+/** 글을 낱말 → 글자로 나눈 것. index 는 나타나는 차례, stepMs 는 글자 사이 (마지막 글자가 spreadMs 안에 시작한다) */
+export function letterSteps(text: string, spreadMs: number): { words: { letter: string; index: number }[][]; stepMs: number } {
+  let index = 0
+  const words = text.split(' ').map((word) => {
+    const letters = [...word].map((letter) => ({ letter, index: index++ }))
+    index++
+    return letters
+  })
+  return { words, stepMs: Math.min(24, spreadMs / Math.max(1, index)) }
 }
 
 /** 두 시각 사이 "0:42"·"12:05"·"1:02:03". 폰 시계가 PC 보다 늦어도 음수로 가지 않는다. 시각을 모르면 null */

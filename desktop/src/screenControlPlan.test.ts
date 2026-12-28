@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { parseKeys } from '../../server/src/screenAction'
 import {
+  CARD_ROOM,
   cardHtml,
   cardPosition,
   cardViewOf,
@@ -12,6 +13,7 @@ import {
   parseScreenControl,
   pollDelay,
   STOP_SHORTCUT,
+  windowRectOf,
   type CardMode,
 } from './screenControlPlan'
 
@@ -28,6 +30,12 @@ describe('parseScreenControl', () => {
   it('결과는 요약 또는 멈춘 이유', () => {
     expect(control({ status: 'finished', summary: '다 했다' }).result).toBe('다 했다')
     expect(control({ status: 'stopped', message: 'Stopped' }).result).toBe('Stopped')
+  })
+  it('생각 중은 진행 중일 때만, 단계가 없는 옛 서버는 아니다', () => {
+    expect(control({ phase: 'thinking' }).isThinking).toBe(true)
+    expect(control({ phase: 'acting' }).isThinking).toBe(false)
+    expect(control().isThinking).toBe(false)
+    expect(control({ status: 'finished', phase: 'thinking' }).isThinking).toBe(false)
   })
   it('틀린 꼴은 null', () => {
     for (const value of [null, 'x', {}, raw({ status: 'paused' })]) expect(parseScreenControl(value)).toBeNull()
@@ -61,17 +69,30 @@ describe('nextMode', () => {
 describe('카드', () => {
   it('진행 중에는 메모·멈추는 법·Stop, 결과에는 Stop 이 없다', () => {
     const active = { kind: 'active', control: control() } as const
-    expect(cardViewOf(active, true, false)).toEqual({ title: 'Pray is controlling this PC', body: '메모장 열기', hint: 'Press Ctrl+Alt+Esc to stop', hasStop: true })
-    expect(cardViewOf(active, false, false).hint).not.toContain('Ctrl')
-    expect(cardViewOf(active, true, true).hint).toContain("Couldn't stop")
-    expect(cardViewOf({ kind: 'result', control: control({ status: 'finished', summary: '끝' }), until: 0 }, false, false)).toMatchObject({ body: '끝', hasStop: false })
+    expect(cardViewOf(active, 'Amy', true, false)).toEqual({
+      name: 'Amy',
+      status: 'is controlling this PC',
+      body: '메모장 열기',
+      hint: 'Press Ctrl+Alt+Esc to stop',
+      hasStop: true,
+      isThinking: false,
+      hasCheck: false,
+    })
+    expect(cardViewOf(active, 'Amy', false, false).hint).not.toContain('Ctrl')
+    expect(cardViewOf(active, 'Amy', true, true).hint).toContain("Couldn't stop")
+    const result = (patch: Record<string, unknown>) => cardViewOf({ kind: 'result', control: control(patch), until: 0 }, 'Pray', false, false)
+    expect(result({ status: 'finished', summary: '끝' })).toMatchObject({ name: 'Pray', status: 'stopped controlling this PC', body: '끝', hasStop: false, hasCheck: true })
+    expect(result({ status: 'stopped', message: 'Stopped' })).toMatchObject({ body: 'Stopped', hasCheck: false })
   })
   it('토스트와 겹치지 않는 자리', () => {
     expect(cardPosition('bottom-right')).toBe('top-center')
     expect(cardPosition('top-center')).toBe('bottom-center')
   })
+  it('창은 카드 둘레에 여백을 둔다', () => {
+    expect(windowRectOf({ x: 100, y: 12, width: 420, height: 78 })).toEqual({ x: 100 - CARD_ROOM, y: 12 - CARD_ROOM, width: 420 + CARD_ROOM * 2, height: 78 + CARD_ROOM * 2 })
+  })
   it('CSP 와 Stop 신호, 버튼 자리', () => {
-    expect(cardHtml({ theme: null, fontCss: '', iconDataUrl: 'data:image/png;base64,AAAA' })).toContain(`content="default-src 'none'; img-src data:;`)
+    expect(cardHtml({ theme: null, fontCss: '', faceDataUrl: 'data:image/png;base64,AAAA' })).toContain(`content="default-src 'none'; img-src data:;`)
     expect(isStopTitle('pray-screen:1:stop')).toBe(true)
     expect(isStopTitle('Pray')).toBe(false)
     expect(isInside({ x: 10, y: 10 }, { x: 10, y: 10, width: 5, height: 5 })).toBe(true)

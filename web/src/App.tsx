@@ -2465,7 +2465,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
       )}
       {hasTitleBar && <UpdateBand />}
       <div className="corner-cards">
-        <ScreenControlCard state={screenControl} onState={setScreenControl} />
+        <ScreenControlCard state={screenControl} onState={setScreenControl} isLocal={isLocal} name={assistantNameOf(assistantCharacter ?? 'amy')} faceUrl={assistantFaceUrl} />
         <LiveCall live={assistantLive} faceUrl={assistantFaceUrl} name={assistantNameOf(assistantCharacter ?? 'amy')} />
       </div>
       <main

@@ -94,9 +94,24 @@ describe('ScreenControl', () => {
     await control.finish('다 적었다')
     expect(control.state()).toMatchObject({ status: 'finished', summary: '다 적었다', stopReason: null })
     expect(world.isClosed).toBe(true)
-    expect(states.map((state) => state.status)).toEqual(['active', 'active', 'finished'])
+    // 시작 → 보기 → 동작(메모) → 끝. 도구를 처리하는 동안만 acting
+    expect(states.map((state) => state.phase)).toEqual(['thinking', 'acting', 'thinking', 'acting', 'acting', 'thinking', null])
+    expect(states.map((state) => state.status)).toEqual([...Array(6).fill('active'), 'finished'])
     expect(JSON.stringify(states)).not.toContain('QUJD')
     expect(await refusal(control.look())).toMatchObject({ code: 'not-started' })
+  })
+
+  it('거절된 동작 뒤에는 thinking 으로 돌아오고, 동작 중에 멈추면 단계가 없다', async () => {
+    const { control, world, states } = setup()
+    expect(control.state().phase).toBeNull()
+    control.start('일')
+    await refusal(control.act({ ...click, note: '' }))
+    expect(control.state().phase).toBe('thinking')
+    await control.look()
+    world.onInput = () => control.stop('user')
+    await refusal(control.act(click))
+    expect(control.state()).toMatchObject({ status: 'stopped', phase: null })
+    expect(states.at(-1)?.status).toBe('stopped')
   })
 
   it('한 번에 한 조작만, 한 번에 한 동작만', async () => {

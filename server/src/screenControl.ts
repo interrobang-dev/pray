@@ -44,12 +44,17 @@ const ACTION_GAP_MS = 200
 /** 화면에 주는 단계 메모 (최근 것만) */
 const MAX_NOTES = 50
 
+/** 진행 중일 때의 단계: acting = 보기·동작 도구를 처리하는 동안, thinking = 그 사이 (비서가 다음을 생각한다) */
+export type ScreenPhase = 'thinking' | 'acting'
+
 export type ScreenStopReason = 'user' | 'mouse' | 'timeout' | 'assistant' | 'error'
 
 /** 화면·트레이가 받는 상태 (그림·창 제목은 싣지 않는다 — 폰에는 요약만). message 는 화면 글자라 영어, goal·notes·summary 는 비서가 쓴 글 그대로 */
 export interface ScreenControlState {
   id: string | null
   status: 'idle' | 'active' | 'finished' | 'stopped'
+  /** 진행 중이 아니면 null */
+  phase: ScreenPhase | null
   goal: string | null
   startedAt: string | null
   endedAt: string | null
@@ -135,6 +140,7 @@ interface Run {
 const IDLE_STATE: ScreenControlState = {
   id: null,
   status: 'idle',
+  phase: null,
   goal: null,
   startedAt: null,
   endedAt: null,
@@ -185,7 +191,7 @@ export class ScreenControl {
     const line = this.checkStart(goal)
     const id = randomUUID().slice(0, 8)
     this.run = { id, driver: this.deps.openDriver(), abort: new AbortController(), expected: null, shot: null, isBusy: false, isPolling: false, stopReason: null, lastUsedAt: this.deps.now() }
-    this.update({ ...IDLE_STATE, id, status: 'active', goal: line, startedAt: this.timeText() })
+    this.update({ ...IDLE_STATE, id, status: 'active', phase: 'thinking', goal: line, startedAt: this.timeText() })
     return this.current
   }
 
@@ -444,8 +450,9 @@ export class ScreenControl {
     }
   }
 
-  /** 일 하나를 하고 (실패해도) 로그 한 줄을 남긴다 */
+  /** 보기·동작 하나를 하고 (실패해도) 로그 한 줄을 남긴다. 하는 동안 단계는 acting */
   private async logged<T>(run: Run, entryOf: () => ScreenLogEntry, work: () => Promise<T>): Promise<T> {
+    this.update({ ...this.current, phase: 'acting' })
     try {
       return await work()
     } catch (error) {
@@ -453,6 +460,7 @@ export class ScreenControl {
       throw error
     } finally {
       this.log(run, entryOf())
+      if (this.run === run) this.update({ ...this.current, phase: 'thinking' })
     }
   }
 
@@ -496,7 +504,7 @@ export class ScreenControl {
     this.log(run, { action: 'end', result: run.stopReason ? `stopped ${run.stopReason}` : 'finished' })
     // 동작 중이면 그 동작이 단추를 떼고 나서 닫는다 (use)
     if (!run.isBusy) run.driver.close()
-    this.update({ ...this.current, ...patch, endedAt: this.timeText() })
+    this.update({ ...this.current, ...patch, phase: null, endedAt: this.timeText() })
   }
 
   private update(state: ScreenControlState): void {

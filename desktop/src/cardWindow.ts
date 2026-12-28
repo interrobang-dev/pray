@@ -8,14 +8,16 @@ import type { Rect } from './toastPlan'
 const WM_MOUSEACTIVATE = 0x0021
 const WM_LBUTTONDOWN = 0x0201
 
-export function createCardWindow(options: { width: number; backgroundColor?: string; onSwallowedClick: () => void }): BrowserWindow {
+/** isTransparent: 네모가 아닌 카드(PC 조작 표시)용 투명 창. Windows 가 그리는 모서리·그림자·테두리가 없다 */
+export function createCardWindow(options: { width: number; backgroundColor?: string; isTransparent?: boolean; onSwallowedClick: () => void }): BrowserWindow {
   const win = new BrowserWindow({
     width: options.width,
     height: 80,
     useContentSize: true,
     frame: false,
     // 확인 창과 같이: resizable 을 끄면 Windows 11 둥근 모서리·그림자가 없어진다. 크기는 setCardBounds 가 묶는다
-    resizable: true,
+    resizable: !options.isTransparent,
+    ...(options.isTransparent ? { transparent: true, hasShadow: false, thickFrame: false } : {}),
     minimizable: false,
     maximizable: false,
     fullscreenable: false,

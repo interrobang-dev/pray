@@ -18,9 +18,9 @@ import {
 import { Child } from './children'
 import { confirmDialog, dialogFont, errorDialog, readTheme, setDialogWebDist } from './confirmDialog'
 import { moveAppDataOnce, resolveDataDir } from './dataDir'
-import { dotLookOf } from './dotCharacter'
+import { assistantCharacterOf, assistantNameOf, dotLookOf } from './dotCharacter'
 import { isExternalUrl, navigationDecision, parseMachines, type PrayMachine } from './externalLink'
-import { appIconIco, appIconPng, NOTICE_ICON_SIZE, noticeIconPng, trayIconIco, trayIconPng, type NoticeRingKind } from './icon'
+import { appIconIco, appIconPng, encodePng, NOTICE_ICON_SIZE, noticeIconPng, trayIconIco, trayIconPng, type NoticeRingKind } from './icon'
 import { isPipeAlive, LEGACY_PIPE_PATH } from './legacyHost'
 import { hasArgLessLoginItem, needsAppArg } from './launchShortcut'
 import { isLaunchAtLogin, LOGIN_ITEM_NAME } from './loginItem'
@@ -473,7 +473,7 @@ const screenControlCard = new ScreenControlCard({
   serverUrl: SERVER_URL,
   readTheme: () => readTheme(window),
   page: cardPage,
-  iconDataUrl: () => noticeDataUrl(null),
+  assistant: assistantLook,
   toastPosition: () => notificationSettings().toastPosition,
   onSwallowedClick: logSwallowedClick,
 })
@@ -562,6 +562,21 @@ async function sessionFace(session: NotifySession | undefined): Promise<{ key: s
   const look = dotLookOf(session, art.characters)
   const face = look ? facePixels(art, look) : null
   return look && face ? { key: faceFileKey(look), ...face } : null
+}
+
+/** PC 조작 표시가 기다리는 시간. 안전 표시라 그림 때문에 늦게 뜨지 않게 (넘으면 Pray 마크, 다음부터는 받아 둔 그림) */
+const ASSISTANT_LOOK_TIMEOUT_MS = 1500
+
+/** PC 조작 표시의 비서 이름과 머리 그림. 세션 목록을 못 받으면 기본 인물 이름, 그림을 못 받으면 Pray 마크 */
+async function assistantLook(): Promise<{ name: string; faceDataUrl: string }> {
+  const giveUp = new Promise<null>((resolve) => setTimeout(() => resolve(null), ASSISTANT_LOOK_TIMEOUT_MS))
+  const sessions = fetchOk('/api/sessions').then((response) => response.json() as Promise<{ sessions: NotifySession[] }>)
+  const session = await Promise.race([sessions.then((data) => data.sessions.find((each) => each.isAssistant && each.isAlive)), giveUp]).catch(() => null)
+  const face = await Promise.race([sessionFace(session ?? undefined), giveUp]).catch(() => null)
+  return {
+    name: assistantNameOf(assistantCharacterOf(session?.assistantCharacter)),
+    faceDataUrl: face ? `data:image/png;base64,${encodePng(Buffer.from(face.pixels), face.size).toString('base64')}` : noticeDataUrl(null),
+  }
 }
 
 /** 알림(Reminders)처럼 남는 토스트의 값 */

@@ -40,6 +40,11 @@ export function assistantCharacterOf(value: unknown): AssistantCharacterId {
   return isAssistantCharacter(value) ? value : DEFAULT_ASSISTANT_CHARACTER
 }
 
+/** 비서 인물의 이름 */
+export function assistantNameOf(character: AssistantCharacterId): string {
+  return character === 'pray' ? 'Pray' : 'Amy'
+}
+
 /** 역할과 상관없이 전체(비서 전용 인물 제외). 성별이 있으면 같은 성별 — 없으면 성별 무시 */
 export function candidatesOf(characters: DotCharacter[], gender: 'male' | 'female' | null = null): DotCharacter[] {
   const pool = characters.filter((character) => !isAssistantCharacter(character.id))

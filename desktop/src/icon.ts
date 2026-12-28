@@ -318,7 +318,7 @@ function chunk(type: string, data: Uint8Array): Buffer {
 }
 
 /** 정사각 RGBA 픽셀 → PNG */
-function encodePng(pixels: Uint8Array, size: number): Buffer {
+export function encodePng(pixels: Uint8Array, size: number): Buffer {
   // 각 행 앞에 필터 바이트 0
   const raw = Buffer.alloc((size * 4 + 1) * size)
   for (let y = 0; y < size; y++) {

@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { formatElapsed, parseScreenControl, screenControlView, type ScreenControlState } from './screenControl'
+import { formatElapsed, letterSteps, parseScreenControl, screenControlMotion, screenControlView, type ScreenControlState } from './screenControl'
 
 const START = '2026-12-28T01:00:00.000Z'
 const active: ScreenControlState = {
   id: 'a1',
   status: 'active',
+  phase: 'thinking',
   goal: '메모장에 회의록 쓰기',
   startedAt: START,
   endedAt: null,
@@ -23,6 +24,10 @@ describe('parseScreenControl', () => {
     expect(parseScreenControl({})).toBeNull()
     expect(parseScreenControl(null)).toBeNull()
     expect(parseScreenControl({ ...active, status: 'paused' })).toBeNull()
+  })
+  it('단계가 없거나(옛 서버) 모르는 값이면 null', () => {
+    expect(parseScreenControl({ ...active, phase: undefined })?.phase).toBeNull()
+    expect(parseScreenControl({ ...active, phase: 'resting' })?.phase).toBeNull()
   })
   it('꼴이 틀린 메모·모르는 멈춘 이유는 버린다', () => {
     const parsed = parseScreenControl({ ...active, notes: [null, { at: START }, { at: START, text: 'a' }], stopReason: 'other' })
@@ -59,6 +64,33 @@ describe('screenControlView', () => {
     expect(screenControlView(finished, 'a1')).toBeNull()
     expect(screenControlView({ ...finished, id: 'b2' }, 'a1')).not.toBeNull()
     expect(screenControlView(active, 'a1')).not.toBeNull()
+  })
+})
+
+describe('screenControlMotion', () => {
+  it('이 PC 화면은 생각하는 동안에만, 다른 기기는 진행 중 내내 돈다', () => {
+    const acting: ScreenControlState = { ...active, phase: 'acting' }
+    expect(screenControlMotion(active, true)).toEqual({ isThinking: true, isLooping: true })
+    expect(screenControlMotion(acting, true)).toEqual({ isThinking: false, isLooping: false })
+    expect(screenControlMotion(acting, false)).toEqual({ isThinking: false, isLooping: true })
+  })
+  it('옛 서버(단계 없음)는 생각 중 효과 없이, 끝나면 모두 멈춘다', () => {
+    expect(screenControlMotion({ ...active, phase: null }, true)).toEqual({ isThinking: false, isLooping: false })
+    expect(screenControlMotion({ ...active, phase: null }, false)).toEqual({ isThinking: false, isLooping: true })
+    expect(screenControlMotion({ ...active, status: 'finished', phase: null }, false)).toEqual({ isThinking: false, isLooping: false })
+  })
+})
+
+describe('letterSteps', () => {
+  it('낱말로 묶고 글자마다 차례를 매긴다. 이모지는 쪼개지 않는다', () => {
+    expect(letterSteps('메모 😀a', 600).words).toEqual([
+      [{ letter: '메', index: 0 }, { letter: '모', index: 1 }],
+      [{ letter: '😀', index: 3 }, { letter: 'a', index: 4 }],
+    ])
+  })
+  it('긴 글은 간격을 줄여 정한 시간 안에 다 나온다', () => {
+    expect(letterSteps('짧다', 600).stepMs).toBe(24)
+    expect(letterSteps('가'.repeat(500), 600).stepMs * 500).toBeLessThanOrEqual(600)
   })
 })
 

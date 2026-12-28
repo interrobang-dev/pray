@@ -7828,61 +7828,384 @@ li.group.drop-after::after {
   flex-direction: column;
   gap: 8px;
 }
-/* PC 조작 카드: 목표(흐리게) + 지금 하는 일(크게) + Stop. 가운데만 스크롤해 Stop 은 늘 보인다 */
+/* PC 조작 카드: 비서 얼굴이 든 방울과 말풍선이 물처럼 이어진 한 덩어리 (ScreenControlCard.tsx). 목표(흐리게) + 지금 하는 일(크게) + Stop.
+   덩어리는 .sc-liquid 안의 도형들을 SVG 필터(#screen-control-liquid: 번짐 → 문턱)로 녹여 붙인 것이고, 빛 색은 강조색에서 색조만 돌린다.
+   --sc-amp 0~1 = 생각 중 세기, --sc-loop = 계속 도는 움직임을 돌릴지. 한 번만 도는 것(뜨기·끄덕임·글자)은 --sc-loop 와 상관없다 */
+@property --sc-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+@property --sc-amp {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
 .screen-control {
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px;
+  --sc-loop: paused;
+  --sc-amp: 0;
+  --sc-g2: oklch(from var(--accent) calc(l + 0.06) c calc(h + 85));
+  --sc-g3: oklch(from var(--accent) calc(l + 0.04) c calc(h + 155));
+  --sc-ring: color-mix(in srgb, var(--accent) 70%, transparent);
+  --sc-soft: cubic-bezier(0.22, 0.9, 0.28, 1.06);
+  position: relative;
   font-size: calc(12px * var(--font-scale));
   color: var(--text);
+  transition: --sc-amp 0.9s ease-in-out;
+}
+.screen-control.looping {
+  --sc-loop: running;
+}
+.screen-control.thinking {
+  --sc-amp: 1;
+}
+/* 이 PC 화면은 동작이 시작되면 바로 가라앉는다 (비서가 화면이 멈추기를 기다렸다 찍는다) */
+.screen-control.local:not(.thinking) {
+  transition-duration: 0.12s;
+}
+.screen-control-filter {
+  position: absolute;
+}
+.screen-control-filter feFlood {
+  flood-color: var(--sc-ring);
+}
+.sc-liquid,
+.sc-shadow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.sc-liquid {
+  filter: url(#screen-control-liquid);
+}
+.sc-liquid > i {
+  position: absolute;
   background: var(--panel);
+}
+/* 그림자는 덩어리 밑에 같은 자리의 도형으로 깐다 (--shadow-pop 은 box-shadow 값이라 필터로 못 쓴다) */
+.sc-shadow > i {
+  position: absolute;
+  box-shadow: var(--shadow-pop);
+}
+.screen-control .sc-body {
+  inset: 0;
   border-radius: var(--radius-xl);
-  box-shadow: 0 0 0 1px var(--line), var(--shadow-pop);
 }
-.screen-control.active {
-  box-shadow: 0 0 0 1px var(--accent), var(--shadow-pop);
+/* 얼굴 방울은 모서리 곡선이 끝난 곧은 변 위에 둔다 — 곡선과 겹치면 곡선이 흐트러진다 */
+.screen-control .sc-head,
+.sc-face {
+  left: 32px;
+  top: -34px;
+  width: 56px;
+  height: 56px;
 }
-.screen-control-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+.sc-head {
+  border-radius: 50%;
 }
-.screen-control-icon {
-  flex-shrink: 0;
-  width: 36px;
-  height: 36px;
+.sc-liquid > .sc-head {
+  animation: sc-head-morph 9s ease-in-out infinite;
+  animation-play-state: var(--sc-loop);
+}
+.sc-neck {
+  top: -8px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  animation: sc-neck 6s ease-in-out infinite;
+  animation-play-state: var(--sc-loop);
+}
+.sc-neck.a {
+  left: 27px;
+}
+.sc-neck.b {
+  left: 79px;
+  animation-delay: -3s;
+}
+@keyframes sc-head-morph {
+  0%,
+  100% {
+    border-radius: 50% 50% 50% 50% / 50% 50% 50% 50%;
+  }
+  33% {
+    border-radius: 53% 47% 49% 51% / 48% 52% 48% 52%;
+  }
+  66% {
+    border-radius: 48% 52% 52% 48% / 52% 49% 51% 48%;
+  }
+}
+@keyframes sc-neck {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.14);
+  }
+}
+/* 생각 중: 얼굴 방울에서 작은 방울이 맺혔다 다시 붙는다 (--sc-amp 가 0 이면 얼굴 방울 안에 숨는다) */
+.sc-bud {
+  left: 60px;
+  top: -6px;
+  border-radius: 50%;
+}
+.sc-bud.a {
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  animation: sc-bud-a 4.2s ease-in-out infinite;
+  animation-play-state: var(--sc-loop);
+}
+.sc-bud.b {
+  width: 11px;
+  height: 11px;
+  margin: -5.5px 0 0 -5.5px;
+  animation: sc-bud-b 5.4s ease-in-out -1.6s infinite;
+  animation-play-state: var(--sc-loop);
+}
+.sc-bud.c {
+  width: 9px;
+  height: 9px;
+  margin: -4.5px 0 0 -4.5px;
+  animation: sc-bud-c 6.3s ease-in-out -3.1s infinite;
+  animation-play-state: var(--sc-loop);
+}
+@keyframes sc-bud-a {
+  0%,
+  100% {
+    transform: rotate(205deg) translateX(calc(var(--sc-amp) * 20px)) scale(0.9);
+  }
+  50% {
+    transform: rotate(231deg) translateX(calc(14px + var(--sc-amp) * 26px)) scale(1);
+  }
+}
+@keyframes sc-bud-b {
+  0%,
+  100% {
+    transform: rotate(300deg) translateX(calc(var(--sc-amp) * 19px)) scale(0.9);
+  }
+  50% {
+    transform: rotate(270deg) translateX(calc(14px + var(--sc-amp) * 24px)) scale(1);
+  }
+}
+@keyframes sc-bud-c {
+  0%,
+  100% {
+    transform: rotate(255deg) translateX(calc(var(--sc-amp) * 18px)) scale(0.9);
+  }
+  50% {
+    transform: rotate(289deg) translateX(calc(14px + var(--sc-amp) * 27px)) scale(1);
+  }
+}
+.sc-face {
+  position: absolute;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+}
+/* 생각 중: 얼굴 뒤로 도는 구름 빛 */
+.sc-face::before {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  z-index: -1;
+  border-radius: 50%;
+  background: conic-gradient(from var(--sc-angle), var(--accent), var(--sc-g2), var(--sc-g3), var(--sc-g2), var(--accent));
+  filter: blur(9px);
+  opacity: calc(var(--sc-amp) * 0.75);
+  animation: sc-spin 5s linear infinite;
+  animation-play-state: var(--sc-loop);
+}
+@keyframes sc-spin {
+  to {
+    --sc-angle: 360deg;
+  }
+}
+.sc-disc {
+  position: relative;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--sc-g2) 34%, var(--panel)), color-mix(in srgb, var(--accent) 30%, var(--panel)));
+}
+.sc-disc::before {
+  content: '';
+  position: absolute;
+  inset: -40%;
+  background:
+    radial-gradient(circle at 30% 38%, color-mix(in srgb, var(--sc-g2) 80%, transparent), transparent 52%),
+    radial-gradient(circle at 72% 64%, color-mix(in srgb, var(--sc-g3) 75%, transparent), transparent 50%),
+    radial-gradient(circle at 58% 24%, color-mix(in srgb, var(--accent) 70%, transparent), transparent 46%);
+  filter: blur(4px);
+  opacity: calc(0.25 + var(--sc-amp) * 0.75);
+  animation: sc-swirl 7s linear infinite;
+  animation-play-state: var(--sc-loop);
+}
+@keyframes sc-swirl {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.sc-art {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center;
+  image-rendering: pixelated;
+  transform: translateY(2px);
+}
+.sc-disc > img {
+  position: relative;
+  width: 26px;
+  height: 26px;
+}
+.sc-badge {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   display: grid;
   place-items: center;
-  color: var(--muted);
-  background: var(--surface-1);
+  color: var(--on-accent);
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--panel);
+  animation: sc-pop 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
-.screen-control.active .screen-control-icon {
-  color: var(--accent-text);
-  background: var(--accent-soft);
+@keyframes sc-pop {
+  0% {
+    transform: scale(0.2);
+    opacity: 0;
+  }
+  100% {
+    transform: none;
+    opacity: 1;
+  }
+}
+/* 처음 뜰 때: 얼굴 방울이 먼저 맺히고 말풍선이 흘러나온 뒤 글이 나온다 */
+.screen-control.appear .sc-face,
+.screen-control.appear .sc-shadow > .sc-head {
+  animation: sc-head-in 0.6s var(--sc-soft) both;
+}
+.screen-control.appear .sc-liquid > .sc-head {
+  animation:
+    sc-head-in 0.6s var(--sc-soft) both,
+    sc-head-morph 9s ease-in-out 0.6s infinite;
+  animation-play-state: running, var(--sc-loop);
+}
+.screen-control.appear .sc-neck {
+  animation:
+    sc-neck-in 0.5s ease-out 0.5s both,
+    sc-neck 6s ease-in-out 1s infinite;
+  animation-play-state: running, var(--sc-loop);
+}
+.screen-control.appear .sc-body {
+  animation: sc-pour 0.8s var(--sc-soft) 0.22s both;
+}
+.screen-control.appear .screen-control-content {
+  animation: sc-content-in 0.45s ease-out 0.7s both;
+}
+@keyframes sc-head-in {
+  0% {
+    transform: scale(0.2);
+    opacity: 0;
+  }
+  55% {
+    opacity: 1;
+  }
+  100% {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes sc-neck-in {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes sc-pour {
+  0% {
+    left: 30px;
+    right: calc(100% - 90px);
+    bottom: calc(100% - 30px);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  60% {
+    left: 0;
+    right: 0;
+  }
+  100% {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    opacity: 1;
+  }
+}
+@keyframes sc-content-in {
+  0% {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+.screen-control-content {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px 12px;
+}
+.screen-control-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 26px;
+  padding-left: 86px;
 }
 .screen-control-title {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
 }
 .screen-control-title strong {
   font-size: calc(14px * var(--font-scale));
+  font-weight: 650;
+}
+/* 이름 줄 오른쪽에 띄운다 — 자리를 차지하면 긴 시간 줄이 두 줄이 된다 */
+.screen-control-head .modal-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
 }
 .screen-control-time {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+/* 아래 4px: 글자가 4px 아래에서 올라오며 나타나는 동안 스크롤바가 생기지 않게 */
 .screen-control-body {
   max-height: 40vh;
+  margin-bottom: -4px;
+  padding-bottom: 4px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   overflow-wrap: anywhere;
 }
 .screen-control-body > * {
@@ -7897,25 +8220,57 @@ li.group.drop-after::after {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
-.screen-control-main {
+.screen-control-say {
+  position: relative;
+  min-height: 20px;
   font-size: calc(14px * var(--font-scale));
   font-weight: 600;
   line-height: 1.4;
+  transition: opacity 0.14s;
+}
+.screen-control-say.out {
+  opacity: 0;
 }
 /* 결과는 여러 문장이라 굵게 하지 않는다 */
-.screen-control.finished .screen-control-main {
+.screen-control.finished .screen-control-say {
   font-weight: 400;
 }
-.screen-control.stopped .screen-control-main {
-  font-size: inherit;
-  font-weight: 400;
-}
-.screen-control-message {
-  font-size: calc(14px * var(--font-scale));
-  font-weight: 600;
-}
-.screen-control-message.error {
+.screen-control-say.error {
   color: var(--error);
+}
+/* 화면 읽기용 글 전체 (보이는 글자는 하나씩 나뉘어 있다) */
+.screen-control-say-text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  user-select: none;
+}
+.sc-word,
+.sc-letter {
+  display: inline-block;
+}
+.sc-letter {
+  opacity: 0;
+  animation: sc-letter 0.4s ease-out forwards;
+  animation-delay: calc(var(--sc-index) * var(--sc-step));
+}
+.screen-control.appear .sc-letter {
+  animation-delay: calc(0.7s + var(--sc-index) * var(--sc-step));
+}
+@keyframes sc-letter {
+  0% {
+    opacity: 0;
+    transform: translateY(4px);
+    filter: blur(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
 }
 .screen-control-label {
   margin-right: 6px;
@@ -7947,14 +8302,34 @@ li.group.drop-after::after {
 }
 .screen-control-stop {
   margin-left: auto;
-  padding: 5px 18px;
+  padding: 6px 16px;
+  font-size: calc(13px * var(--font-scale));
   font-weight: 600;
   color: var(--on-red);
   background: var(--red-fill);
+  transition:
+    transform 0.35s cubic-bezier(0.34, 1.5, 0.64, 1),
+    filter 0.2s;
 }
 .screen-control-stop:hover:not(:disabled) {
   background: var(--red-fill);
+  transform: scale(1.04);
   filter: brightness(1.08);
+}
+.screen-control-stop:active:not(:disabled) {
+  transform: scale(0.94, 0.9);
+  transition-duration: 0.08s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .screen-control,
+  .screen-control *,
+  .screen-control *::before {
+    animation: none !important;
+    transition: none !important;
+  }
+  .sc-letter {
+    opacity: 1;
+  }
 }
 /* 앱 전체 Live 통화 카드 (LiveCall.tsx). 자리는 위 .corner-cards */
 .live-call {
@@ -10283,11 +10658,9 @@ button.machine-row:hover:not(:disabled) {
     max-width: none;
     gap: 0;
   }
+  /* 위 여백은 고개를 내민 얼굴 방울(34px)과 생각 중에 솟는 작은 방울 자리 */
   .screen-control {
-    margin: 6px 8px 4px;
-    padding: 10px 12px;
-    gap: 6px;
-    border-radius: 18px;
+    margin: 48px 8px 4px;
   }
   .screen-control-body {
     max-height: 30dvh;

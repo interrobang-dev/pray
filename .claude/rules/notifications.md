@@ -23,7 +23,7 @@ paths:
 ## 구조
 
 - `desktop/src/prayToast.ts` — `PrayToasts`: 카드 창 만들기·다시 그리기·없애기·자리 잡기·타이머·마우스 올림·동작 처리 (Electron 이라 테스트 없음. 규칙은 아래 순수 함수)
-- `desktop/src/cardWindow.ts` — 카드 창 만들기 `createCardWindow`(포커스 안 뺏기·늘 위·버려진 클릭 대신 누르기)·크기 묶기 `setCardBounds`·`destroyCard`. PC 조작 표시(→ screen-control.md)도 같이 쓴다
+- `desktop/src/cardWindow.ts` — 카드 창 만들기 `createCardWindow`(포커스 안 뺏기·늘 위·버려진 클릭 대신 누르기)·크기 묶기 `setCardBounds`·`destroyCard`. PC 조작 표시(→ screen-control.md)도 같이 쓴다 (그쪽만 옵션 `isTransparent` = 투명·크기 고정·그림자 없는 창. 토스트는 쓰지 않는다)
 - `desktop/src/toastPlan.ts` — 순수 규칙 (`toastPlan.test.ts`): 키 `toastKeyOf`, 시간 `toastDurationMs`, 그림 테두리 `ringKindOf`·`urgentRingKind`, 목록 `newToastItem`·`upsertToast`, 타이머 `remainingOf`·`pauseToasts`·`resumeToasts`·`expiredToastKeys`·`nextExpiryMs`, 넘침 `planToasts`, 자리 `layoutToasts`, 원인 풀림 `isSessionToastResolved`·`isScheduledToastResolved`, 보고 있는 세션 `isViewedSessionToast`
 - `desktop/src/toastHtml.ts` — 카드 페이지 HTML `toastHtml`(모든 글 이스케이프·CSP)과 페이지 → 트레이 신호 해석 `toastActionOf` (`toastHtml.test.ts`)
 - `desktop/src/testToast.ts` — 시험 알림 고정 문구 `TEST_TOAST`·기다리기 재시도 간격 `testToastWaitDelay` (`toastHtml.test.ts` 가 같이 본다)
