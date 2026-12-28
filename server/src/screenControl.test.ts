@@ -73,6 +73,74 @@ function setup() {
 const refusal = async (work: Promise<unknown>): Promise<ScreenRefusal> => work.then(() => Promise.reject(new Error('거절되지 않음')), (error) => error as ScreenRefusal)
 const click = { action: 'click', x: 100, y: 100, note: '누르기' }
 
+describe('카드의 대화 (heard·said)', () => {
+  const at = (ms: number) => new Date(ms).toISOString()
+
+  it('카드가 없으면 채우지 않고, 모드를 켜면 비우고 시작한다', () => {
+    const { control, world, states } = setup()
+    control.hear('안녕')
+    control.say({ at: at(5), text: '네' })
+    expect(states).toEqual([])
+    world.now = 1000
+    control.turnOnMode()
+    expect(control.state()).toMatchObject({ heard: null, said: null })
+    control.say({ at: at(900), text: '켜기 전의 말' })
+    expect(control.state().said).toBeNull()
+    control.say({ at: at(1100), text: '켰어요' })
+    expect(control.state().said).toEqual({ at: at(1100), text: '켰어요' })
+  })
+
+  it('새 말이 오면 앞 답을 비우고, 앞 답을 다시 읽어도 싣지 않는다', () => {
+    const { control, world } = setup()
+    control.turnOnMode()
+    control.say({ at: at(10), text: '앞 답' })
+    world.now = 20
+    control.hear('**메모장** 열어 줘')
+    expect(control.state()).toMatchObject({ heard: { at: at(20), text: '메모장 열어 줘' }, said: null })
+    control.say({ at: at(10), text: '앞 답' })
+    expect(control.state().said).toBeNull()
+  })
+
+  it('같은 글이면 다시 알리지 않고, 보일 것이 없는 말이면 비운다', () => {
+    const { control, states } = setup()
+    control.turnOnMode()
+    control.say({ at: at(10), text: '네' })
+    const count = states.length
+    control.say({ at: at(10), text: '네' })
+    control.say({ at: at(11), text: '네' })
+    expect(states).toHaveLength(count)
+    control.say({ at: at(12), text: null })
+    expect(control.state().said).toBeNull()
+  })
+
+  it('모드 안의 조작은 대화를 잇고, 모드 밖의 새 조작은 비운다', async () => {
+    const { control, world } = setup()
+    control.turnOnMode()
+    control.hear('메모장 열어 줘')
+    control.say({ at: at(10), text: '열게요' })
+    control.start('메모장 열기')
+    expect(control.state()).toMatchObject({ heard: { text: '메모장 열어 줘' }, said: { text: '열게요' } })
+    control.stop('user')
+    control.hear('꺼진 뒤의 말')
+    expect(control.state()).toMatchObject({ heard: { text: '메모장 열어 줘' }, said: { text: '열게요' } })
+    world.now = 50
+    control.start('다른 일')
+    expect(control.state()).toMatchObject({ heard: null, said: null })
+    control.say({ at: at(40), text: '시작 전의 말' })
+    expect(control.state().said).toBeNull()
+    control.hear('더 크게')
+    expect(control.state().heard?.text).toBe('더 크게')
+  })
+
+  it('조작 로그에는 적지 않는다', () => {
+    const { control, world } = setup()
+    control.turnOnMode()
+    control.hear('비밀 말')
+    control.say({ at: at(10), text: '비밀 답' })
+    expect(JSON.stringify(world.log)).not.toContain('비밀')
+  })
+})
+
 describe('ScreenControl', () => {
   it('시작하지 않으면 보기·동작·끝이 모두 거절된다', async () => {
     const { control, world } = setup()

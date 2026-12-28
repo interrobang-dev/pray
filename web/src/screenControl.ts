@@ -1,6 +1,6 @@
 /**
  * PC 조작(Screen control) 카드의 순수 함수: 상태 해석·무엇을 보일지·시간 글자. 규칙 → .claude/rules/screen-control.md "웹 화면"
- * goal·note·summary 는 비서가 쓴 글 그대로 보인다
+ * goal·note·summary·said 는 비서가, heard 는 사람이 쓴 글 그대로 보인다
  */
 
 const STATUSES = ['idle', 'active', 'finished', 'stopped'] as const
@@ -32,10 +32,18 @@ export interface ScreenControlState {
   modeStartedAt: string | null
   modeEndedAt: string | null
   modeEndReason: (typeof MODE_END_REASONS)[number] | null
+  /** 사람이 비서에게 마지막으로 한 말과 비서가 마지막으로 한 말. 옛 서버는 보내지 않는다 (null). 모드·조작이 끝난 뒤 남은 값은 쓰지 않는다 */
+  heard: ScreenControlNote | null
+  said: ScreenControlNote | null
 }
 
 function textOrNull(value: unknown): string | null {
   return typeof value === 'string' ? value : null
+}
+
+function noteOrNull(value: unknown): ScreenControlNote | null {
+  const { at, text } = (value ?? {}) as Record<string, unknown>
+  return typeof at === 'string' && typeof text === 'string' ? { at, text } : null
 }
 
 /** 서버 응답·SSE 값이 꼴에 맞을 때만 (아니면 null — 카드를 바꾸지 않는다) */
@@ -52,10 +60,7 @@ export function parseScreenControl(value: unknown): ScreenControlState | null {
     goal: textOrNull(raw.goal),
     startedAt: textOrNull(raw.startedAt),
     endedAt: textOrNull(raw.endedAt),
-    notes: notes.filter((note): note is ScreenControlNote => {
-      const { at, text } = (note ?? {}) as Record<string, unknown>
-      return typeof at === 'string' && typeof text === 'string'
-    }),
+    notes: notes.map(noteOrNull).filter((note) => note !== null),
     summary: textOrNull(raw.summary),
     stopReason: STOP_REASONS.find((name) => name === raw.stopReason) ?? null,
     message: textOrNull(raw.message),
@@ -64,6 +69,8 @@ export function parseScreenControl(value: unknown): ScreenControlState | null {
     modeStartedAt: textOrNull(raw.modeStartedAt),
     modeEndedAt: textOrNull(raw.modeEndedAt),
     modeEndReason: MODE_END_REASONS.find((name) => name === raw.modeEndReason) ?? null,
+    heard: noteOrNull(raw.heard),
+    said: noteOrNull(raw.said),
   }
 }
 
@@ -77,24 +84,31 @@ export interface ScreenControlView {
   /** 멈춘 이유 (서버가 준 영어 글자) */
   message: string | null
   isError: boolean
-  /** 크게 보일 글: 진행 중은 마지막 메모, 끝남은 결과, 멈춤은 마지막으로 하던 일 */
+  /** 내 말. 진행 중·모드 대기에만 */
+  heard: string | null
+  /** 비서의 대답. 진행 중·모드 대기에만 */
+  reply: string | null
+  /** 크게 보일 글: 진행 중은 마지막 메모, 끝남은 결과, 멈춤은 마지막으로 하던 일, 모드 대기는 주고받은 말이 없을 때의 안내 */
   main: { label: string | null; text: string } | null
   /** 펼치면 보이는 앞의 메모 (최근 것부터) */
   earlier: ScreenControlNote[]
-  /** 모드 대기 중에 작게 보일 직전 작업의 결과·멈춘 이유 */
+  /** 모드 대기 중에 작게 보일 직전 작업의 결과·멈춘 이유. 이번 말보다 먼저 끝난 작업이면 null */
   previous: string | null
 }
 
 /** 카드에 보일 것. 조작이 없거나, 끝난 조작을 이 화면에서 닫았으면 null. 진행 중·모드 중에는 닫을 수 없다 */
 export function screenControlView(state: ScreenControlState | null, dismissedId: string | null): ScreenControlView | null {
   if (!state) return null
+  const talk = { heard: state.heard?.text || null, reply: state.said?.text || null }
   if (state.isMode && state.status !== 'active') {
-    const previous = state.status === 'finished' ? state.summary : state.status === 'stopped' ? state.message : null
-    return { id: state.id, kind: 'ready', title: 'has control of this PC', goal: '', message: null, isError: false, main: { label: null, text: 'Ready. What should I do?' }, earlier: [], previous }
+    const isCurrent = !state.heard || (state.endedAt !== null && Date.parse(state.endedAt) >= Date.parse(state.heard.at))
+    const outcome = state.status === 'finished' ? state.summary : state.status === 'stopped' ? state.message : null
+    const main = talk.heard || talk.reply ? null : { label: null, text: 'Ready. What should I do?' }
+    return { id: state.id, kind: 'ready', title: 'has control of this PC', goal: '', message: null, isError: false, ...talk, main, earlier: [], previous: isCurrent ? outcome : null }
   }
   if (state.status === 'idle' || !state.id) return null
   if (state.status !== 'active' && state.id === dismissedId) return null
-  const base = { id: state.id, kind: state.status, goal: state.goal ?? '', message: null, isError: false, previous: null }
+  const base = { id: state.id, kind: state.status, goal: state.goal ?? '', message: null, isError: false, heard: null, reply: null, previous: null }
   const newestFirst = [...state.notes].reverse()
   if (state.status === 'finished') {
     return { ...base, title: 'PC control finished', main: state.summary ? { label: null, text: state.summary } : null, earlier: newestFirst }
@@ -110,7 +124,7 @@ export function screenControlView(state: ScreenControlState | null, dismissedId:
       earlier,
     }
   }
-  return { ...base, title: 'Controlling this PC', main: { label: null, text: last?.text ?? 'Starting…' }, earlier }
+  return { ...base, ...talk, title: 'Controlling this PC', main: { label: null, text: last?.text ?? 'Starting…' }, earlier }
 }
 
 /**
@@ -142,15 +156,27 @@ export function screenControlMotion(state: ScreenControlState, isLocal: boolean)
   return { isThinking, isLooping: isActive && (isThinking || !isLocal) }
 }
 
-/** 글을 낱말 → 글자로 나눈 것. index 는 나타나는 차례, stepMs 는 글자 사이 (마지막 글자가 spreadMs 안에 시작한다) */
-export function letterSteps(text: string, spreadMs: number): { words: { letter: string; index: number }[][]; stepMs: number } {
+/** 이보다 긴 글은 글자가 아니라 낱말이 하나씩 나타난다 — 2,000자를 글자마다 나누면 움직이는 요소가 2,000개다 */
+const LETTER_MAX_LENGTH = 300
+
+/** 글을 줄 → 낱말 → 글자로 나눈 것. index 는 나타나는 차례, stepMs 는 글자 사이 (마지막 글자가 spreadMs 안에 시작한다) */
+export function letterSteps(text: string, spreadMs: number): { lines: { letter: string; index: number }[][][]; stepMs: number } {
+  const isLong = text.length > LETTER_MAX_LENGTH
   let index = 0
-  const words = text.split(' ').map((word) => {
-    const letters = [...word].map((letter) => ({ letter, index: index++ }))
-    index++
-    return letters
-  })
-  return { words, stepMs: Math.min(24, spreadMs / Math.max(1, index)) }
+  const lines = text.split('\n').map((line) =>
+    line.split(' ').map((word) => {
+      const letters = (isLong ? [word] : [...word]).map((letter) => ({ letter, index: index++ }))
+      index++
+      return letters
+    }),
+  )
+  return { lines, stepMs: Math.min(24, spreadMs / Math.max(1, index)) }
+}
+
+/** 새 글이 보이게 하는 스크롤 자리: 다 들어가면 가장 적게 움직이고, 보이는 높이보다 길면 글의 시작에 맞춘다 */
+export function revealScrollTop(item: { top: number; height: number }, view: { top: number; height: number }): number {
+  if (item.height > view.height || item.top < view.top) return item.top
+  return Math.max(view.top, item.top + item.height - view.height)
 }
 
 /** 두 시각 사이 "0:42"·"12:05"·"1:02:03". 폰 시계가 PC 보다 늦어도 음수로 가지 않는다. 시각을 모르면 null */

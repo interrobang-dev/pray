@@ -7840,7 +7840,7 @@ li.group.drop-after::after {
   flex-direction: column;
   gap: 8px;
 }
-/* PC 조작 카드: 비서 얼굴이 든 방울과 말풍선이 물처럼 이어진 한 덩어리 (ScreenControlCard.tsx). 목표(흐리게) + 지금 하는 일(크게) + Stop.
+/* PC 조작 카드: 비서 얼굴이 든 방울과 말풍선이 물처럼 이어진 한 덩어리 (ScreenControlCard.tsx). 내 말·목표(흐리게) + 지금 하는 일(크게) + 비서의 대답 + Stop.
    덩어리는 .sc-liquid 안의 도형들을 SVG 필터(#screen-control-liquid: 번짐 → 문턱)로 녹여 붙인 것이고, 빛 색은 강조색에서 색조만 돌린다.
    --sc-amp 0~1 = 생각 중 세기, --sc-loop = 계속 도는 움직임을 돌릴지. 한 번만 도는 것(뜨기·끄덕임·글자)은 --sc-loop 와 상관없다 */
 @property --sc-angle {
@@ -8238,6 +8238,13 @@ li.group.drop-after::after {
 .screen-control-goal {
   color: var(--muted);
 }
+.screen-control-heard {
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+.screen-control-heard .screen-control-label {
+  font-weight: 600;
+}
 .screen-control:not(.open) .screen-control-goal {
   overflow: hidden;
   display: -webkit-box;
@@ -8255,8 +8262,9 @@ li.group.drop-after::after {
 .screen-control-say.out {
   opacity: 0;
 }
-/* 결과는 여러 문장이라 굵게 하지 않는다 */
-.screen-control.finished .screen-control-say {
+/* 결과·대답은 여러 문장이라 굵게 하지 않는다 */
+.screen-control.finished .screen-control-say,
+.screen-control-say.reply {
   font-weight: 400;
 }
 .screen-control-say.error {
@@ -8271,6 +8279,9 @@ li.group.drop-after::after {
   clip-path: inset(50%);
   white-space: nowrap;
   user-select: none;
+}
+.sc-line {
+  display: block;
 }
 .sc-word,
 .sc-letter {

@@ -14,6 +14,7 @@ import {
   CARD_WIDTH,
   cardHtml,
   cardPosition,
+  cardStepsOf,
   cardViewOf,
   isInside,
   isStoppable,
@@ -52,7 +53,7 @@ export class ScreenControlCard {
   private isShown = false
   private name = ''
   private theme: DialogTheme | null = null
-  private cardHeight = 0
+  private cardSize = { width: CARD_WIDTH, height: 0 }
   private cardRect: Rect = { x: 0, y: 0, width: 0, height: 0 }
   private readonly effect: ScreenControlEffect
   /** 앞서 본 모드 ID (꺼짐 null, 아직 서버 상태를 본 적 없으면 undefined) */
@@ -177,13 +178,14 @@ export class ScreenControlCard {
     // 읽는 사이 끝났을 수 있다 (바뀐 mode 의 draw 가 뒤에 또 온다)
     const mode = this.mode as CardMode
     if (win.isDestroyed() || mode.kind === 'hidden') return
-    const view = JSON.stringify(cardViewOf(mode, this.name, this.isShortcutOn, this.hasStopFailed))
+    const steps = cardStepsOf(screen.getPrimaryDisplay().workArea)
+    const view = [cardViewOf(mode, this.name, this.isShortcutOn, this.hasStopFailed), steps].map((value) => JSON.stringify(value)).join(', ')
     if (view !== this.shownView) {
-      const layout = (await win.webContents.executeJavaScript(`document.fonts.ready.then(() => show(${view}))`)) as { height: number; stop: Rect | null }
+      const layout = (await win.webContents.executeJavaScript(`document.fonts.ready.then(() => show(${view}))`)) as { width: number; height: number; stop: Rect | null }
       if (win.isDestroyed()) return
       this.shownView = view
       this.stopRect = layout.stop
-      this.cardHeight = layout.height
+      this.cardSize = { width: layout.width, height: layout.height }
     }
     this.place(win)
     if (mode.kind !== 'result' && mode.control.isMode) {
@@ -214,7 +216,7 @@ export class ScreenControlCard {
 
   /** 화면 크기·토스트 자리 설정이 바뀌어도 따라간다 */
   private place(win: BrowserWindow): void {
-    const [rect] = layoutToasts([this.cardHeight], screen.getPrimaryDisplay().workArea, cardPosition(this.deps.toastPosition()), CARD_WIDTH)
+    const [rect] = layoutToasts([this.cardSize.height], screen.getPrimaryDisplay().workArea, cardPosition(this.deps.toastPosition()), this.cardSize.width)
     this.cardRect = rect
     const bounds = JSON.stringify(rect)
     if (bounds === this.shownBounds) return

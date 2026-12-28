@@ -4,7 +4,13 @@
  */
 import { colorsCss, DIALOG_LOOK, escapeHtml, type DialogTheme } from './confirmHtml'
 import { FIXED_TOAST_SECONDS, type ToastPosition } from './notificationSettings'
-import type { Rect } from './toastPlan'
+import { TOAST_MARGIN, type Rect } from './toastPlan'
+
+/** 대화 한 마디. at 은 서버가 적은 ISO 시각 */
+export interface ScreenTalk {
+  at: string
+  text: string
+}
 
 export interface ScreenControlStatus {
   id: string | null
@@ -15,6 +21,11 @@ export interface ScreenControlStatus {
   note: string
   /** 끝난 결과 한 줄: 비서의 요약 또는 멈춘 이유 */
   result: string
+  /** 조작이 끝난 시각 (진행 중이면 null) */
+  endedAt: string | null
+  /** 사람이 비서에게 마지막으로 보낸 말과, 그 뒤 비서가 마지막으로 한 말 (옛 서버는 보내지 않아 늘 null). 끝난 뒤에도 남아 있을 수 있다 */
+  heard: ScreenTalk | null
+  said: ScreenTalk | null
   /** PC 조작 모드가 켜져 있는지 (옛 서버는 보내지 않아 늘 false) */
   isMode: boolean
   /** 모드를 켤 때마다 새 ID */
@@ -27,10 +38,15 @@ export const STOP_SHORTCUT = { accelerator: 'Control+Alt+Escape', label: 'Ctrl+A
 const STATUSES: readonly unknown[] = ['idle', 'active', 'finished', 'stopped']
 const textOf = (value: unknown): string => (typeof value === 'string' ? value : '')
 
+function talkOf(value: unknown): ScreenTalk | null {
+  const { at, text } = (value ?? {}) as Record<string, unknown>
+  return typeof at === 'string' && typeof text === 'string' && text.trim() ? { at, text: text.trim() } : null
+}
+
 /** GET /api/screen-control 응답(또는 Stop 응답의 state). 꼴이 다르면 null */
 export function parseScreenControl(value: unknown): ScreenControlStatus | null {
   if (typeof value !== 'object' || value === null) return null
-  const { id, status, phase, goal, notes, summary, message, isMode, modeId } = value as Record<string, unknown>
+  const { id, status, phase, goal, notes, summary, message, endedAt, heard, said, isMode, modeId } = value as Record<string, unknown>
   if (!STATUSES.includes(status)) return null
   const last = Array.isArray(notes) ? (notes[notes.length - 1] as { text?: unknown } | undefined) : undefined
   return {
@@ -39,6 +55,9 @@ export function parseScreenControl(value: unknown): ScreenControlStatus | null {
     isThinking: status === 'active' && phase === 'thinking',
     note: textOf(last?.text) || textOf(goal),
     result: textOf(summary) || textOf(message),
+    endedAt: typeof endedAt === 'string' ? endedAt : null,
+    heard: talkOf(heard),
+    said: talkOf(said),
     isMode: isMode === true,
     modeId: typeof modeId === 'string' ? modeId : null,
   }
@@ -94,7 +113,12 @@ export interface CardView {
   /** 비서 이름 (굵게)과 그 뒤 회색 글 */
   name: string
   status: string
+  /** 사람이 한 말. 빈 글이면 없음 (아래 둘도) */
+  heard: string
+  /** 하는 일 */
   body: string
+  /** 비서의 대답 */
+  said: string
   /** 회색 줄 (멈추는 법). 빈 글이면 없음 */
   hint: string
   hasStop: boolean
@@ -105,25 +129,52 @@ export interface CardView {
   hasCheck: boolean
 }
 
+/** 모드 대기 중의 "하는 일": 직전 작업의 결과. 앞 지시의 결과가 새 말 아래에 남지 않게 이번 말 뒤에 끝난 것만 */
+function standbyBodyOf({ result, endedAt, heard, said }: ScreenControlStatus): string {
+  if (heard) return endedAt !== null && Date.parse(endedAt) >= Date.parse(heard.at) ? result : ''
+  return result || (said ? '' : 'Ready. What should I do?')
+}
+
 export function cardViewOf(mode: Exclude<CardMode, { kind: 'hidden' }>, name: string, isShortcutOn: boolean, hasStopFailed: boolean): CardView {
   if (mode.kind === 'result') {
-    return { name, status: 'stopped controlling this PC', body: mode.control.result, hint: '', hasStop: false, isThinking: false, isStill: true, hasCheck: mode.control.status === 'finished' }
+    return { name, status: 'stopped controlling this PC', heard: '', body: mode.control.result, said: '', hint: '', hasStop: false, isThinking: false, isStill: true, hasCheck: mode.control.status === 'finished' }
   }
+  const heard = mode.control.heard?.text ?? ''
+  const said = mode.control.said?.text ?? ''
   if (mode.kind === 'standby') {
     // 작업이 없을 때는 마우스를 움직여도 멈추지 않으니 그렇게 적지 않는다
     const hint = hasStopFailed ? "Couldn't stop. Try again" : isShortcutOn ? `Press ${STOP_SHORTCUT.label} to stop` : 'Click Stop to stop'
-    return { name, status: 'has control of this PC', body: mode.control.result || 'Ready. What should I do?', hint, hasStop: true, isThinking: false, isStill: true, hasCheck: false }
+    return { name, status: 'has control of this PC', heard, body: standbyBodyOf(mode.control), said, hint, hasStop: true, isThinking: false, isStill: true, hasCheck: false }
   }
   const hint = hasStopFailed
     ? "Couldn't stop. Move the mouse to take over"
     : isShortcutOn
       ? `Press ${STOP_SHORTCUT.label} to stop`
       : 'Click Stop or move the mouse to stop'
-  return { name, status: 'is controlling this PC', body: mode.control.note, hint, hasStop: true, isThinking: mode.control.isThinking, isStill: false, hasCheck: false }
+  return { name, status: 'is controlling this PC', heard, body: mode.control.note, said, hint, hasStop: true, isThinking: mode.control.isThinking, isStill: false, hasCheck: false }
 }
 
-/** 카드 폭 (DIP. 얼굴 방울 포함) */
+/** 카드 폭 (DIP. 얼굴 방울 포함). 글이 길면 cardStepsOf 대로 넓어진다 */
 export const CARD_WIDTH = 420
+/** 이 높이를 넘으면 더 넓은 폭을 쓴다 */
+const COMFORT_HEIGHT = 180
+
+/** 카드 폭의 한 단계: 높이가 upTo 이하면 이 폭을 쓴다 */
+export interface CardStep {
+  width: number
+  upTo: number
+}
+
+/**
+ * 좁은 것부터 맞춰 볼 폭. 720 까지는 읽기 좋은 높이를 넘을 때, 880 은 720 으로도 다 못 담을 때만 쓴다.
+ * 마지막 단계의 upTo 가 카드의 최대 높이(작업 영역의 절반)다 — 그래도 넘치면 페이지가 글을 자른다
+ */
+export function cardStepsOf(area: Rect): CardStep[] {
+  const maxHeight = Math.floor(area.height / 2)
+  const comfort = Math.min(COMFORT_HEIGHT, maxHeight)
+  const widths = [CARD_WIDTH, 560, 720, 880].filter((width) => width === CARD_WIDTH || width <= area.width - TOAST_MARGIN * 2)
+  return widths.map((width, index) => ({ width, upTo: width < 720 && index < widths.length - 1 ? comfort : maxHeight }))
+}
 /** 투명 창이 카드 둘레에 두는 여백: 작은 방울·구름 빛·그림자가 잘리지 않게 */
 export const CARD_ROOM = 36
 
@@ -154,8 +205,8 @@ export const CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'
 
 /**
  * 카드 페이지. 모양·움직임은 웹 카드(web/src/style.css `.screen-control`)와 같은 시안이다: 얼굴 방울과 말풍선을 SVG 필터로 녹여 붙이고, 빛 색은 강조색에서 색조만 돌린다.
- * 비서가 쓴 글은 HTML 에 넣지 않고 페이지의 `show(view)` 가 textContent 로만 넣는다 — 메모가 바뀔 때마다 페이지를 다시 읽지 않아 깜빡이지 않는다.
- * show 는 카드 높이와 Stop 버튼 자리(페이지 기준)를 돌려준다. 카드는 처음에 숨어 있고 창을 띄운 뒤 `appear()` 로 나타난다.
+ * 비서·사람이 쓴 글은 HTML 에 넣지 않고 페이지의 `show(view, steps)` 가 textContent 로만 넣는다 — 메모가 바뀔 때마다 페이지를 다시 읽지 않아 깜빡이지 않는다.
+ * show 는 글에 맞춰 카드 크기를 정하고(steps = cardStepsOf) 그 크기와 Stop 버튼 자리(크기를 맞춘 창 기준)를 돌려준다. 카드는 처음에 숨어 있고 창을 띄운 뒤 `appear()` 로 나타난다.
  * 모드가 꺼지면 `leave()` 로 사라진다 (다 사라지면 끝나는 Promise)
  */
 export function cardHtml(page: { theme: DialogTheme | null; fontCss: string; faceDataUrl: string }): string {
@@ -181,7 +232,10 @@ body { font-family: ${DIALOG_LOOK.fontFamily}; font-size: ${px(13)}px; line-heig
   --shade: oklch(from var(--panel) 0.15 c h);
   --soft: cubic-bezier(0.22, 0.9, 0.28, 1.06);
   --loop: running; --amp: 0;
-  position: relative; width: ${CARD_WIDTH}px; transition: --amp 0.9s ease-in-out;
+  /* 얼굴·Stop 의 세로 가운데: 큰 카드에서는 위쪽에 머문다 */
+  --face-y: min(50%, 56px);
+  /* 창 크기가 늦게 따라와도 옆으로 튀지 않게 창 가운데에 둔다 */
+  position: relative; width: var(--width); margin-left: calc(50% - var(--width) / 2); transition: --amp 0.9s ease-in-out;
 }
 .card.before { visibility: hidden; }
 .card.thinking { --amp: 1; }
@@ -195,18 +249,18 @@ feFlood { flood-color: var(--ring); }
 .liquid > i, .shadow > i { position: absolute; }
 .liquid > i { background: var(--panel); }
 .shadow > i { box-shadow: 0 2px 3px color-mix(in srgb, var(--shade) 14%, transparent), 0 8px 22px color-mix(in srgb, var(--shade) 28%, transparent); }
-.head, .face { left: 0; top: calc(50% - 28px); width: 56px; height: 56px; }
+.head, .face { left: 0; top: calc(var(--face-y) - 28px); width: 56px; height: 56px; }
 .head { border-radius: 50%; }
 .liquid > .head { animation: morph 9s ease-in-out infinite; animation-play-state: var(--loop); }
 .bubble { left: 62px; right: 0; top: 0; bottom: 0; border-radius: 26px; }
-.neck { left: 44px; top: calc(50% - 14px); width: 28px; height: 28px; border-radius: 50%; animation: neck 6s ease-in-out infinite; animation-play-state: var(--loop); }
+.neck { left: 44px; top: calc(var(--face-y) - 14px); width: 28px; height: 28px; border-radius: 50%; animation: neck 6s ease-in-out infinite; animation-play-state: var(--loop); }
 @keyframes morph {
   0%, 100% { border-radius: 50% 50% 50% 50% / 50% 50% 50% 50%; }
   33% { border-radius: 53% 47% 49% 51% / 48% 52% 48% 52%; }
   66% { border-radius: 48% 52% 52% 48% / 52% 49% 51% 48%; }
 }
 @keyframes neck { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.14); } }
-.bud { left: 28px; top: 50%; border-radius: 50%; }
+.bud { left: 28px; top: var(--face-y); border-radius: 50%; }
 .bud.a { width: 14px; height: 14px; margin: -7px 0 0 -7px; animation: bud-a 4.2s ease-in-out infinite; animation-play-state: var(--loop); }
 .bud.b { width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; animation: bud-b 5.4s ease-in-out -1.6s infinite; animation-play-state: var(--loop); }
 .bud.c { width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; animation: bud-c 6.3s ease-in-out -3.1s infinite; animation-play-state: var(--loop); }
@@ -252,15 +306,18 @@ feFlood { flood-color: var(--ring); }
 .text { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
 .top { display: flex; gap: 6px; align-items: baseline; }
 #name { font-weight: 650; }
-#status, #hint { color: var(--muted); font-size: ${px(12)}px; }
-#say {
-  font-size: ${px(14)}px; font-weight: 600; line-height: 1.4; min-height: 20px; overflow-wrap: anywhere; transition: opacity 0.14s;
-  overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
-}
-#say.out { opacity: 0; }
-.done #say { font-weight: 400; }
+#status, #hint, #heard { color: var(--muted); font-size: ${px(12)}px; }
+#heard, #say, #reply { overflow-wrap: anywhere; word-break: keep-all; }
+#heard, #reply { white-space: pre-line; margin: 2px 0 3px; }
+#heard b { font-weight: 650; margin-right: 5px; }
+#say, #reply { font-size: ${px(14)}px; line-height: 1.4; transition: opacity 0.14s; }
+#say { font-weight: 600; min-height: 20px; }
+#say.out, #reply.out { opacity: 0; }
+.cut, .done #say { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; }
+.done #say { font-weight: 400; -webkit-line-clamp: 2; }
+.side { flex: none; align-self: stretch; max-height: 92px; display: grid; place-items: center; }
 #stop {
-  flex: none; font: inherit; font-weight: 600; color: var(--on-red); background: var(--red-fill); border: 0; border-radius: 999px; padding: 7px 17px; cursor: pointer;
+  font: inherit; font-weight: 600; color: var(--on-red); background: var(--red-fill); border: 0; border-radius: 999px; padding: 7px 17px; cursor: pointer;
   transition: transform 0.35s cubic-bezier(0.34, 1.5, 0.64, 1), filter 0.2s;
 }
 #stop:hover { transform: scale(1.04); filter: brightness(1.08); }
@@ -268,13 +325,16 @@ feFlood { flood-color: var(--ring); }
 [hidden] { display: none !important; }
 .word, .letter { display: inline-block; }
 .letter { opacity: 0; animation: letter 0.4s ease-out forwards; animation-delay: calc(var(--index) * var(--step)); }
+/* 긴 글은 낱말 묶음마다 흐려졌다 나타나기만 한다 (글자마다 움직이면 수천 개가 한꺼번에 돈다) */
+.chunk { opacity: 0; animation: chunk 0.4s ease-out forwards; animation-delay: calc(var(--index) * var(--step)); }
+@keyframes chunk { to { opacity: 1; } }
 @keyframes letter { 0% { opacity: 0; transform: translateY(4px); filter: blur(4px); } 100% { opacity: 1; transform: none; filter: none; } }
 .appear .face, .appear .shadow > .head { animation: head-in 0.6s var(--soft) both; }
 .appear .liquid > .head { animation: head-in 0.6s var(--soft) both, morph 9s ease-in-out 0.6s infinite; animation-play-state: running, var(--loop); }
 .appear .neck { animation: neck-in 0.5s ease-out 0.5s both, neck 6s ease-in-out 1s infinite; animation-play-state: running, var(--loop); }
 .appear .bubble { animation: pour 0.8s var(--soft) 0.22s both; }
 .appear .content { animation: content-in 0.45s ease-out 0.7s both; }
-.appear .letter { animation-delay: calc(0.7s + var(--index) * var(--step)); }
+.appear .letter, .appear .chunk { animation-delay: calc(0.7s + var(--index) * var(--step)); }
 @keyframes head-in { 0% { transform: scale(0.2); opacity: 0; } 55% { opacity: 1; } 100% { transform: none; opacity: 1; } }
 @keyframes neck-in { 0% { opacity: 0; } 100% { opacity: 1; } }
 @keyframes pour {
@@ -284,7 +344,7 @@ feFlood { flood-color: var(--ring); }
   100% { right: 0; top: 0; bottom: 0; opacity: 1; }
 }
 @keyframes content-in { 0% { opacity: 0; transform: translateY(3px); } 100% { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } .letter { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } .letter, .chunk { opacity: 1; } }
 </style>
 </head>
 <body>
@@ -302,24 +362,38 @@ feFlood { flood-color: var(--ring); }
 <div class="face" id="face"><div class="disc"><img class="art" src="${escapeHtml(page.faceDataUrl)}" alt="" draggable="false"></div>
 <span id="check" hidden><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></span></div>
 <div class="content">
-<div class="text"><div class="top"><span id="name"></span><span id="status"></span></div><div id="say"></div><div id="hint"></div></div>
-<button type="button" id="stop" hidden>Stop</button>
+<div class="text"><div class="top"><span id="name"></span><span id="status"></span></div><div id="heard" hidden><b>You</b><span id="heard-text"></span></div><div id="say"></div><div id="reply" hidden></div><div id="hint"></div></div>
+<div class="side"><button type="button" id="stop" hidden>Stop</button></div>
 </div>
 </div>
 <script>
 let count = 0
-let said = null
+/** 지금 보이는 하는 일·대답. 아직 그린 적 없으면 null */
+let shown = null
 const byId = (id) => document.getElementById(id)
 const card = byId('card')
 byId('stop').addEventListener('click', () => { document.title = 'pray-screen:' + (++count) + ':stop' })
-/** 글자마다 나눠 차례로 나타나게 한다 (낱말은 묶어 줄바꿈이 낱말 사이에서만 나게) */
-function fill(text) {
-  const say = byId('say')
-  say.textContent = ''
-  say.style.setProperty('--step', Math.min(24, 620 / Math.max(1, text.length)) + 'ms')
+/** 글자마다 나눠 차례로 나타나게 한다 (낱말은 묶어 줄바꿈이 낱말 사이에서만 나게). 긴 글은 80묶음까지만. 어느 쪽이든 0.62초 안에 다 시작한다 */
+function fill(target, text) {
+  target.textContent = ''
+  target.hidden = !text
   let index = 0
-  text.split(' ').forEach((word, wordIndex) => {
-    if (wordIndex > 0) say.append(' ')
+  if (text.length > 160) {
+    const words = text.match(/\\S+\\s*/g)
+    const size = Math.ceil(words.length / 80)
+    target.style.setProperty('--step', 620 / 80 + 'ms')
+    for (let start = 0; start < words.length; start += size) {
+      const span = document.createElement('span')
+      span.className = 'chunk'
+      span.style.setProperty('--index', index++)
+      span.textContent = words.slice(start, start + size).join('')
+      target.append(span)
+    }
+    return
+  }
+  target.style.setProperty('--step', Math.min(24, 620 / Math.max(1, text.length)) + 'ms')
+  text.split(/(\\s)/).forEach((word, wordIndex) => {
+    if (wordIndex % 2 === 1) return target.append(word)
     const box = document.createElement('span')
     box.className = 'word'
     for (const letter of word) {
@@ -330,8 +404,32 @@ function fill(text) {
       box.append(span)
     }
     index++
-    say.append(box)
+    target.append(box)
   })
+}
+/** 글을 height 안에 드는 줄까지만 남긴다 (끝은 …) */
+function cut(target, height) {
+  target.classList.add('cut')
+  target.style.webkitLineClamp = Math.max(1, Math.floor(height / parseFloat(getComputedStyle(target).lineHeight)))
+}
+/** 글에 맞는 카드 폭을 고르고, 최대 높이를 넘으면 자른다: 최대 높이의 1/3 을 넘는 내 말 → 대답의 끝 → 하는 일 */
+function fit(steps) {
+  const texts = ['heard', 'reply', 'say'].map(byId)
+  for (const text of texts) {
+    text.classList.remove('cut')
+    text.style.webkitLineClamp = ''
+  }
+  for (const step of steps) {
+    card.style.setProperty('--width', step.width + 'px')
+    if (card.offsetHeight <= step.upTo) return
+  }
+  const max = steps[steps.length - 1].upTo
+  for (const text of texts) {
+    const over = card.offsetHeight - max
+    if (over <= 0) return
+    const least = text.id === 'heard' ? max / 3 : 0
+    if (text.offsetHeight > least) cut(text, Math.max(least, text.offsetHeight - over))
+  }
 }
 /** 말할 때 얼굴 방울이 살짝 눌렸다 돌아온다 */
 function nod() {
@@ -345,7 +443,7 @@ function nod() {
   ]
   for (const id of ['face', 'head']) byId(id).animate(frames, 600)
 }
-async function show(view) {
+async function show(view, steps) {
   card.classList.toggle('thinking', view.isThinking)
   card.classList.toggle('done', !view.hasStop)
   card.classList.toggle('still', view.isStill)
@@ -355,19 +453,30 @@ async function show(view) {
   byId('hint').hidden = !view.hint
   byId('stop').hidden = !view.hasStop
   byId('check').hidden = !view.hasCheck
-  if (view.body !== said) {
-    const isFirst = said === null
-    said = view.body
-    if (!isFirst) {
-      byId('say').classList.add('out')
-      await new Promise((resolve) => setTimeout(resolve, 150))
-    }
-    fill(view.body)
-    byId('say').classList.remove('out')
-    if (!isFirst) nod()
+  const next = { say: view.body, reply: view.said }
+  const before = shown
+  const changed = Object.keys(next).filter((id) => next[id] !== before?.[id])
+  const fading = changed.filter((id) => before?.[id])
+  shown = next
+  if (fading.length > 0) {
+    for (const id of fading) byId(id).classList.add('out')
+    await new Promise((resolve) => setTimeout(resolve, 150))
   }
-  const { x, y, width, height } = byId('stop').getBoundingClientRect()
-  return { height: Math.ceil(card.getBoundingClientRect().height), stop: view.hasStop ? { x, y, width, height } : null }
+  byId('heard-text').textContent = view.heard
+  byId('heard').hidden = !view.heard
+  for (const id of changed) {
+    fill(byId(id), next[id])
+    byId(id).classList.remove('out')
+  }
+  if (before && changed.some((id) => next[id])) nod()
+  fit(steps)
+  // offset 값은 나타나는 움직임·hover 확대의 영향을 받지 않는다 (Stop 의 기준은 카드와 같은 자리의 .content)
+  const { offsetLeft, offsetTop, offsetWidth, offsetHeight } = byId('stop')
+  return {
+    width: card.offsetWidth,
+    height: Math.ceil(card.getBoundingClientRect().height),
+    stop: view.hasStop ? { x: offsetLeft + ${CARD_ROOM}, y: offsetTop + ${CARD_ROOM}, width: offsetWidth, height: offsetHeight } : null,
+  }
 }
 function appear() {
   card.classList.replace('before', 'appear')

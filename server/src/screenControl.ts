@@ -20,6 +20,7 @@ import {
 } from './screenAction.js'
 import { ScreenHelperGoneError, ScreenRequestError, type ScreenDriver, type ScreenPosition } from './screenHelper.js'
 import type { ScreenLogEntry } from './screenLog.js'
+import { talkText, type ScreenTalk } from './screenTalk.js'
 
 /**
  * PC 조작(Screen control)의 상태와 진행. 사람이 확인한 지시 하나 = 조작 하나(run), 한 번에 하나만.
@@ -55,7 +56,7 @@ export type ScreenStopReason = 'user' | 'mouse' | 'timeout' | 'assistant' | 'err
 /** user = Stop·단축키, assistant = 비서가 끔·비서 세션이 끝나거나 바뀜, timeout = SCREEN_MODE_IDLE_MS, error = 도우미가 죽음 */
 export type ScreenModeEndReason = 'user' | 'assistant' | 'timeout' | 'error'
 
-/** 화면·트레이가 받는 상태 (그림·창 제목은 싣지 않는다 — 폰에는 요약만). message 는 화면 글자라 영어, goal·notes·summary 는 비서가 쓴 글 그대로 */
+/** 화면·트레이가 받는 상태 (그림·창 제목은 싣지 않는다 — 폰에는 요약만). message 는 화면 글자라 영어, goal·notes·summary 는 비서가 쓴 글 그대로, heard·said 는 보여 줄 글로 다듬은 것 (screenTalk.ts) */
 export interface ScreenControlState {
   id: string | null
   status: 'idle' | 'active' | 'finished' | 'stopped'
@@ -75,6 +76,10 @@ export interface ScreenControlState {
   modeStartedAt: string | null
   modeEndedAt: string | null
   modeEndReason: ScreenModeEndReason | null
+  /** 사람이 비서에게 마지막으로 한 말. said 와 함께 카드가 떠 있을 때(isCardUp)만 채운다 */
+  heard: ScreenTalk | null
+  /** heard 뒤에 비서가 마지막으로 한 말 */
+  said: ScreenTalk | null
 }
 
 const STOP_MESSAGES: Record<ScreenStopReason, string> = {
@@ -182,6 +187,8 @@ const IDLE_STATE: ScreenControlState = {
   modeStartedAt: null,
   modeEndedAt: null,
   modeEndReason: null,
+  heard: null,
+  said: null,
 }
 
 /** 멈추면 바로 깨는 잠자기 */
@@ -204,6 +211,8 @@ export class ScreenControl {
   private mode: Mode | null = null
   /** 지금(또는 마지막) 조작을 모드 안에서 시작했는지 */
   private isRunInMode = false
+  /** 이 뒤에 한 비서의 말만 said 다: 모드를 켠 때·모드 밖 조작을 시작한 때·사람의 마지막 말 */
+  private talkSinceMs = 0
 
   constructor(private readonly deps: ScreenControlDeps) {}
 
@@ -213,6 +222,15 @@ export class ScreenControl {
 
   get isActive(): boolean {
     return this.run !== null
+  }
+
+  /** 화면에 카드가 떠 있는 동안 (모드 중이거나 조작 중) */
+  get isCardUp(): boolean {
+    return this.mode !== null || this.run !== null
+  }
+
+  get talkSince(): number {
+    return this.talkSinceMs
   }
 
   /** 준비 때와 시작 때 같이 쓰는 지시 요약 검사 */
@@ -230,6 +248,7 @@ export class ScreenControl {
     if (this.run) throw new ScreenRefusal(409, 'active', '이미 PC 를 조작하는 중이다. 그 조작을 끝낸 뒤 켜라')
     const id = randomUUID().slice(0, 8)
     this.mode = { id, lastUsedAt: this.deps.now(), isWaitingForHuman: false }
+    this.talkSinceMs = this.deps.now()
     this.log(id, { action: 'mode-on', result: 'ok' })
     this.update({ ...IDLE_STATE, isMode: true, modeId: id, modeStartedAt: this.timeText() })
     return this.current
@@ -245,6 +264,20 @@ export class ScreenControl {
     if (this.mode) this.mode.isWaitingForHuman = false
   }
 
+  /** 이 조작·모드의 비서에게 사람이 한 말. 앞 말의 답(said)은 비운다 */
+  hear(text: string): void {
+    if (!this.isCardUp) return
+    this.talkSinceMs = this.deps.now()
+    const shown = talkText(text)
+    this.update({ ...this.current, heard: shown === null ? null : { at: this.timeText(), text: shown }, said: null })
+  }
+
+  /** 이 조작·모드의 비서가 talkSince 뒤에 마지막으로 한 말 (lastSaidOf). 같은 글이면 알리지 않는다 */
+  say({ at, text }: { at: string; text: string | null }): void {
+    if (!this.isCardUp || !(Date.parse(at) > this.talkSinceMs) || text === (this.current.said?.text ?? null)) return
+    this.update({ ...this.current, said: text === null ? null : { at, text } })
+  }
+
   /** 사람이 확인한(또는 모드 중의) 지시 하나를 시작한다 */
   start(goal: string): ScreenControlState {
     const line = this.checkStart(goal)
@@ -253,7 +286,10 @@ export class ScreenControl {
     this.isRunInMode = this.mode !== null
     if (this.mode) this.mode.lastUsedAt = this.deps.now()
     const { isMode, modeId, modeStartedAt, modeEndedAt, modeEndReason } = this.current
-    this.update({ ...IDLE_STATE, isMode, modeId, modeStartedAt, modeEndedAt, modeEndReason, id, status: 'active', phase: 'thinking', goal: line, startedAt: this.timeText() })
+    // 모드 중이면 대화가 이어지는 중이다 (이 지시를 한 말이 heard)
+    const talk = this.mode ? { heard: this.current.heard, said: this.current.said } : {}
+    if (!this.mode) this.talkSinceMs = this.deps.now()
+    this.update({ ...IDLE_STATE, ...talk, isMode, modeId, modeStartedAt, modeEndedAt, modeEndReason, id, status: 'active', phase: 'thinking', goal: line, startedAt: this.timeText() })
     return this.current
   }
 

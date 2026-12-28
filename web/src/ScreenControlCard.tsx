@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import { formatElapsed, letterSteps, screenControlCardKey, screenControlMotion, screenControlView, type ScreenControlState, type ScreenControlView } from './screenControl'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { formatElapsed, letterSteps, revealScrollTop, screenControlCardKey, screenControlMotion, screenControlView, type ScreenControlState, type ScreenControlView } from './screenControl'
 import { postScreenControl } from './ScreenControlMode'
 import { formatAgo } from './types'
 
@@ -59,11 +59,38 @@ function CheckIcon() {
   )
 }
 
+/** 카드 가운데(스크롤하는 곳)를 새 글이 보이는 자리로 옮긴다. 이 PC 화면에 움직임을 더하지 않게 바로 옮긴다 */
+function reveal(element: HTMLElement) {
+  const body = element.closest('.screen-control-body')
+  if (!body) return
+  const top = element.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop
+  body.scrollTop = revealScrollTop({ top, height: element.offsetHeight }, { top: body.scrollTop, height: body.clientHeight })
+}
+
+interface SayProps {
+  text: string
+  /** 비서의 대답 (굵게 하지 않는다) */
+  isReply?: boolean
+  isError?: boolean
+  spreadMs: number
+  /** 카드가 처음 뜨는 중 — 그때 함께 나온 글에는 끄덕이지 않는다 */
+  isAppearing: boolean
+  onSpeak: () => void
+}
+
 /** 비서의 한마디: 문구가 바뀌면 앞 문구가 사라진 뒤 새 문구가 글자 차례로 나타난다 (낱말은 묶어 줄바꿈이 낱말 사이에서만 나게) */
-function Say({ text, isError, spreadMs, onSpeak }: { text: string; isError: boolean; spreadMs: number; onSpeak: () => void }) {
+function Say({ text, isReply = false, isError = false, spreadMs, isAppearing, onSpeak }: SayProps) {
   const [shown, setShown] = useState(text)
+  const rootRef = useRef<HTMLDivElement>(null)
   const onSpeakRef = useRef(onSpeak)
   onSpeakRef.current = onSpeak
+  useEffect(() => {
+    if (!isAppearing) onSpeakRef.current()
+    // 새로 생긴 때만 (바뀐 때는 아래)
+  }, [])
+  useLayoutEffect(() => {
+    if (rootRef.current) reveal(rootRef.current)
+  }, [shown])
   useEffect(() => {
     if (shown === text) return
     const timer = setTimeout(() => {
@@ -72,21 +99,25 @@ function Say({ text, isError, spreadMs, onSpeak }: { text: string; isError: bool
     }, SAY_OUT_MS)
     return () => clearTimeout(timer)
   }, [text, shown])
-  const { words, stepMs } = letterSteps(shown, spreadMs)
+  const { lines, stepMs } = letterSteps(shown, spreadMs)
   return (
-    <div className={`screen-control-say${shown === text ? '' : ' out'}${isError ? ' error' : ''}`} role="status">
+    <div ref={rootRef} className={`screen-control-say${shown === text ? '' : ' out'}${isReply ? ' reply' : ''}${isError ? ' error' : ''}`} role="status">
       <span className="screen-control-say-text">{text}</span>
       <span key={shown} aria-hidden="true" style={{ '--sc-step': `${stepMs}ms` } as CSSProperties}>
-        {words.map((letters, wordIndex) => (
-          <span key={wordIndex}>
-            {wordIndex > 0 && ' '}
-            <span className="sc-word">
-              {letters.map(({ letter, index }) => (
-                <span key={index} className="sc-letter" style={{ '--sc-index': index } as CSSProperties}>
-                  {letter}
+        {lines.map((words, lineIndex) => (
+          <span key={lineIndex} className="sc-line">
+            {words.map((letters, wordIndex) => (
+              <span key={wordIndex}>
+                {wordIndex > 0 && ' '}
+                <span className="sc-word">
+                  {letters.map(({ letter, index }) => (
+                    <span key={index} className="sc-letter" style={{ '--sc-index': index } as CSSProperties}>
+                      {letter}
+                    </span>
+                  ))}
                 </span>
-              ))}
-            </span>
+              </span>
+            ))}
           </span>
         ))}
       </span>
@@ -106,7 +137,7 @@ interface CardProps {
   isWaiting: boolean
 }
 
-/** PC 조작 카드: 지금 하는 일 요약과 Stop, 끝난 뒤 결과. 그림은 없다. 규칙 → .claude/rules/screen-control.md "웹 화면" */
+/** PC 조작 카드: 내 말 → 지금 하는 일 → 비서의 대답과 Stop, 끝난 뒤 결과. 그림은 없다. 규칙 → .claude/rules/screen-control.md "웹 화면" */
 export function ScreenControlCard({ state, ...rest }: Omit<CardProps, 'state'> & { state: ScreenControlState | null }) {
   const [dismissedId, setDismissedId] = useState(readDismissed)
   const view = screenControlView(state, dismissedId)
@@ -132,6 +163,8 @@ function Card({ state, view, onState, isLocal, name, faceUrl, isWaiting, onDismi
   const [isAppearing, setIsAppearing] = useState(true)
   const faceRef = useRef<HTMLSpanElement>(null)
   const headRef = useRef<HTMLElement>(null)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const goalRef = useRef<HTMLDivElement>(null)
   const isActive = view.kind === 'active'
   const isReady = view.kind === 'ready'
   const isOpen = !isReady && openId !== null && openId === view.id
@@ -146,6 +179,16 @@ function Card({ state, view, onState, isLocal, name, faceUrl, isWaiting, onDismi
     const timer = setInterval(() => setNow(Date.now()), isActive ? 1000 : 30_000)
     return () => clearInterval(timer)
   }, [isActive])
+
+  const heardAt = view.heard ? state.heard?.at : null
+  // 새 말은 맨 위다. 이미 대답이 있으면(페이지를 열 때) 대답이 보이는 자리를 지킨다
+  useLayoutEffect(() => {
+    if (heardAt && !view.reply && bodyRef.current) bodyRef.current.scrollTop = 0
+  }, [heardAt])
+  // 긴 대답을 보던 중에 Details 를 펴면 펼친 곳이 위로 벗어나 있어 그리로 옮긴다
+  useLayoutEffect(() => {
+    if (isOpen && view.reply && goalRef.current) reveal(goalRef.current)
+  }, [isOpen])
 
   function nod() {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
@@ -164,7 +207,8 @@ function Card({ state, view, onState, isLocal, name, faceUrl, isWaiting, onDismi
   const hasDetails = view.earlier.length > 0 || view.goal.length > LONG_GOAL_LENGTH
   const className = ['screen-control', view.kind, isOpen && 'open', isWaiting ? 'waiting' : isAppearing && 'appear', isLocal && 'local', isThinking && 'thinking', isLooping && 'looping'].filter(Boolean).join(' ')
   // 멈춤은 이유를 크게, 마지막으로 하던 일은 그 아래 작게
-  const said = view.message ?? view.main?.text ?? ''
+  const headline = view.message ?? view.main?.text ?? ''
+  const sayProps = { spreadMs: isLocal ? LETTER_SPREAD_MS.local : LETTER_SPREAD_MS.remote, isAppearing, onSpeak: nod }
   return (
     <section className={className} aria-label="PC control">
       <LiquidFilter />
@@ -201,9 +245,19 @@ function Card({ state, view, onState, isLocal, name, faceUrl, isWaiting, onDismi
             </button>
           )}
         </div>
-        <div className="screen-control-body">
-          {!isReady && <div className="screen-control-goal">{view.goal}</div>}
-          {said && <Say text={said} isError={view.isError} spreadMs={isLocal ? LETTER_SPREAD_MS.local : LETTER_SPREAD_MS.remote} onSpeak={nod} />}
+        <div ref={bodyRef} className="screen-control-body">
+          {view.heard && (
+            <div className="screen-control-heard">
+              <span className="screen-control-label">You</span>
+              {view.heard}
+            </div>
+          )}
+          {!isReady && (
+            <div ref={goalRef} className="screen-control-goal">
+              {view.goal}
+            </div>
+          )}
+          {headline && <Say text={headline} isError={view.isError} {...sayProps} />}
           {view.previous && <div className="screen-control-previous">{view.previous}</div>}
           {view.message && view.main && (
             <div>
@@ -221,6 +275,7 @@ function Card({ state, view, onState, isLocal, name, faceUrl, isWaiting, onDismi
               ))}
             </ol>
           )}
+          {view.reply && <Say text={view.reply} isReply {...sayProps} />}
         </div>
         {(isActive || isReady || hasDetails) && (
           <div className="screen-control-actions">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatElapsed, letterSteps, modeTransition, parseScreenControl, screenControlCardKey, screenControlMotion, screenControlView, type ScreenControlState } from './screenControl'
+import { formatElapsed, letterSteps, modeTransition, parseScreenControl, revealScrollTop, screenControlCardKey, screenControlMotion, screenControlView, type ScreenControlState } from './screenControl'
 
 const START = '2026-12-28T01:00:00.000Z'
 const active: ScreenControlState = {
@@ -21,6 +21,8 @@ const active: ScreenControlState = {
   modeStartedAt: null,
   modeEndedAt: null,
   modeEndReason: null,
+  heard: null,
+  said: null,
 }
 /** 모드를 켠 직후: 작업이 아직 없다 */
 const modeIdle: ScreenControlState = { ...active, id: null, status: 'idle', phase: null, goal: null, startedAt: null, notes: [], isMode: true, modeId: 'm1', modeStartedAt: START }
@@ -41,6 +43,13 @@ describe('parseScreenControl', () => {
     expect(parseScreenControl(old)).toEqual({ ...active, isMode: null })
     expect(parseScreenControl(modeIdle)).toEqual(modeIdle)
     expect(parseScreenControl({ ...modeIdle, modeEndReason: 'other' })?.modeEndReason).toBeNull()
+  })
+  it('대화 칸: 옛 서버(칸 없음)·틀린 꼴은 null 로 두고 상태는 그대로 읽는다', () => {
+    const { heard, said, ...old } = active
+    expect(parseScreenControl(old)).toEqual(active)
+    const talk = { heard: { at: START, text: '열어 줘' }, said: { at: START, text: '열었어요' } }
+    expect(parseScreenControl({ ...active, ...talk })).toEqual({ ...active, ...talk })
+    expect(parseScreenControl({ ...active, heard: '열어 줘', said: { text: '열었어요' } })).toEqual(active)
   })
   it('꼴이 틀린 메모·모르는 멈춘 이유는 버린다', () => {
     const parsed = parseScreenControl({ ...active, notes: [null, { at: START }, { at: START, text: 'a' }], stopReason: 'other' })
@@ -115,6 +124,36 @@ describe('모드', () => {
   })
 })
 
+describe('대화', () => {
+  const heard = { at: '2026-12-28T01:05:00.000Z', text: '메모장 열어 줘' }
+  const said = { at: '2026-12-28T01:06:00.000Z', text: '열었어요' }
+  const done: ScreenControlState = { ...modeIdle, id: 'a1', status: 'finished', startedAt: START, summary: '다 썼어요' }
+  it('조작 중: 내 말·마지막 메모·대답을 모두 보인다 (모드 밖도)', () => {
+    expect(screenControlView({ ...active, heard, said }, null)).toMatchObject({ heard: heard.text, main: { text: '제목 쓰기' }, reply: said.text })
+    expect(screenControlView({ ...active, notes: [], heard }, null)).toMatchObject({ heard: heard.text, main: { text: 'Starting…' }, reply: null })
+  })
+  it('모드 대기: 주고받은 말이 있으면 Ready 안내 대신 그 말을 보인다', () => {
+    expect(screenControlView({ ...modeIdle, heard }, null)).toMatchObject({ kind: 'ready', heard: heard.text, main: null, reply: null })
+    expect(screenControlView({ ...modeIdle, heard, said }, null)).toMatchObject({ main: null, reply: said.text })
+    expect(screenControlView({ ...modeIdle, said }, null)).toMatchObject({ heard: null, main: null, reply: said.text })
+    expect(screenControlView({ ...modeIdle, heard: { ...heard, text: '' } }, null)).toMatchObject({ heard: null, main: { text: 'Ready. What should I do?' } })
+  })
+  it('모드 대기: 앞 지시의 결과·멈춘 이유는 새 말 아래에 남지 않는다', () => {
+    const before = '2026-12-28T01:04:00.000Z'
+    const after = '2026-12-28T01:05:30.000Z'
+    expect(screenControlView({ ...done, endedAt: before, heard }, null)?.previous).toBeNull()
+    expect(screenControlView({ ...done, endedAt: after, heard }, null)?.previous).toBe('다 썼어요')
+    expect(screenControlView({ ...done, endedAt: before }, null)?.previous).toBe('다 썼어요')
+    expect(screenControlView({ ...done, status: 'stopped', message: 'Stopped: the mouse was moved', endedAt: before, heard }, null)?.previous).toBeNull()
+  })
+  it('끝남·멈춤 카드는 남은 값을 쓰지 않는다', () => {
+    for (const status of ['finished', 'stopped'] as const) {
+      const ended = { ...done, status, isMode: false, endedAt: START }
+      expect(screenControlView({ ...ended, heard, said }, null)).toEqual(screenControlView(ended, null))
+    }
+  })
+})
+
 describe('screenControlMotion', () => {
   it('이 PC 화면은 생각하는 동안에만, 다른 기기는 진행 중 내내 돈다', () => {
     const acting: ScreenControlState = { ...active, phase: 'acting' }
@@ -131,14 +170,38 @@ describe('screenControlMotion', () => {
 
 describe('letterSteps', () => {
   it('낱말로 묶고 글자마다 차례를 매긴다. 이모지는 쪼개지 않는다', () => {
-    expect(letterSteps('메모 😀a', 600).words).toEqual([
-      [{ letter: '메', index: 0 }, { letter: '모', index: 1 }],
-      [{ letter: '😀', index: 3 }, { letter: 'a', index: 4 }],
+    expect(letterSteps('메모 😀a', 600).lines).toEqual([
+      [
+        [{ letter: '메', index: 0 }, { letter: '모', index: 1 }],
+        [{ letter: '😀', index: 3 }, { letter: 'a', index: 4 }],
+      ],
     ])
+  })
+  it('줄바꿈은 줄로 나누고 차례는 이어진다', () => {
+    expect(letterSteps('가\n\n나', 600).lines).toEqual([[[{ letter: '가', index: 0 }]], [[]], [[{ letter: '나', index: 3 }]]])
+  })
+  it('아주 긴 글은 낱말이 한 번에 나온다', () => {
+    const { lines, stepMs } = letterSteps('가나다 '.repeat(500).trim(), 600)
+    expect(lines[0]).toHaveLength(500)
+    expect(lines[0][1]).toEqual([{ letter: '가나다', index: 2 }])
+    expect(lines[0][499][0].index * stepMs).toBeLessThanOrEqual(600)
   })
   it('긴 글은 간격을 줄여 정한 시간 안에 다 나온다', () => {
     expect(letterSteps('짧다', 600).stepMs).toBe(24)
-    expect(letterSteps('가'.repeat(500), 600).stepMs * 500).toBeLessThanOrEqual(600)
+    expect(letterSteps('가'.repeat(300), 600).stepMs * 300).toBeLessThanOrEqual(600)
+  })
+})
+
+describe('revealScrollTop', () => {
+  const view = { top: 100, height: 200 }
+  it('다 보이면 그대로, 벗어났으면 보일 만큼만', () => {
+    expect(revealScrollTop({ top: 150, height: 50 }, view)).toBe(100)
+    expect(revealScrollTop({ top: 280, height: 50 }, view)).toBe(130)
+    expect(revealScrollTop({ top: 20, height: 50 }, view)).toBe(20)
+  })
+  it('보이는 높이보다 긴 글은 시작부터', () => {
+    expect(revealScrollTop({ top: 60, height: 900 }, view)).toBe(60)
+    expect(revealScrollTop({ top: 150, height: 900 }, view)).toBe(150)
   })
 })
 

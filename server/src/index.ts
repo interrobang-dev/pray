@@ -143,6 +143,7 @@ import {
 } from './assistant.js'
 import { assistantExtraArgs } from './assistantPrompt.js'
 import { abortableSleep, SCREEN_TICK_MS, ScreenControl, ScreenRefusal } from './screenControl.js'
+import { lastSaidOf } from './screenTalk.js'
 import { openScreenHelper } from './screenHelper.js'
 import { appendScreenLog } from './screenLog.js'
 import { queueTraceOf, ReportOutbox, ReportWatches, reportText, type QueueTrace, type ReportKind } from './assistantReport.js'
@@ -4641,7 +4642,9 @@ function noteAssistantPrompt(sessionId: string, prompt: unknown): void {
     assistantGate.reset()
     assistantGateSessionId = assistantId
   }
-  if (assistantGate.notePrompt(prompt)) screenControl.noteHumanPrompt()
+  if (!assistantGate.notePrompt(prompt)) return
+  screenControl.noteHumanPrompt()
+  if (sessionId === screenControlSessionId && typeof prompt === 'string') screenControl.hear(prompt)
 }
 
 /**
@@ -5696,6 +5699,28 @@ function startScreenControl(goal: string): void {
   console.log(`PC 조작 시작 (${id}${isMode ? ', 모드' : ''})`)
 }
 
+/** 앞 읽기가 끝난 뒤 다음 읽기 (늦게 끝난 옛 읽기가 새 말을 덮지 않게) */
+let screenSaidReading: Promise<void> = Promise.resolve()
+
+/**
+ * 비서 jsonl 이 바뀌었다: 카드가 떠 있으면 비서의 마지막 말을 싣는다. Stop 훅이 아니라 jsonl 감시로 읽는 이유: 차례 도중의 말도
+ * 나오는 대로 보이고, 실제 claude 는 Stop 훅보다 늦게 그 차례 답 줄을 쓴다. 요청 처리 밖이라 던지지 않는다
+ */
+function refreshScreenSaid(sessionId: string): void {
+  const isWanted = () => sessionId === screenControlSessionId && screenControl.isCardUp
+  if (!isWanted()) return
+  screenSaidReading = screenSaidReading.then(async () => {
+    try {
+      const file = isWanted() ? await findTranscriptFile(sessionId) : null
+      const messages = file ? await transcriptMessages.read(file.path, file.size, file.mtimeMs) : null
+      const said = messages && lastSaidOf(messages, screenControl.talkSince)
+      if (said && isWanted()) screenControl.say(said)
+    } catch (error) {
+      console.error(`PC 조작: 비서의 말을 읽지 못함: ${error}`)
+    }
+  })
+}
+
 /** PC 조작 1단계 `{ goal }` (아직 아무것도 하지 않는다). 모드 중이면 켠 것이 승낙이라 바로 시작한다 */
 app.post('/api/assistant/tools/screen-control', async (req, res) => {
   // 모드는 켠 비서 세션의 것이다 (바뀐 비서의 옛 세션이 아직 끝나지 않은 틈)
@@ -6110,6 +6135,7 @@ host.start()
 const watcher = new TranscriptWatcher(projectsDir)
 watcher.on('change', (sessionId: string) => {
   for (const res of subscribers) sendSse(res, 'transcript', { sessionId })
+  refreshScreenSaid(sessionId)
 })
 
 /**

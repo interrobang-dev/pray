@@ -4,6 +4,7 @@ import {
   CARD_ROOM,
   cardHtml,
   cardPosition,
+  cardStepsOf,
   cardViewOf,
   isInside,
   isStopTitle,
@@ -106,7 +107,9 @@ describe('조작 모드', () => {
     expect(view()).toEqual({
       name: 'Amy',
       status: 'has control of this PC',
+      heard: '',
       body: 'Ready. What should I do?',
+      said: '',
       hint: 'Press Ctrl+Alt+Esc to stop',
       hasStop: true,
       isThinking: false,
@@ -121,13 +124,57 @@ describe('조작 모드', () => {
   })
 })
 
+describe('대화 내용', () => {
+  const at = (second: number) => new Date(NOW + second * 1000).toISOString()
+  const talk = (second: number, text: string) => ({ at: at(second), text })
+  const standby = (patch: Record<string, unknown>) =>
+    cardViewOf({ kind: 'standby', control: control({ id: null, status: 'idle', goal: null, isMode: true, modeId: 'm1', ...patch }) }, 'Amy', true, false)
+
+  it('칸이 없는 옛 서버와 틀린 꼴은 없는 것으로 읽는다', () => {
+    expect(control()).toMatchObject({ heard: null, said: null })
+    expect(control({ heard: 'x', said: { at: at(0), text: ' ' } })).toMatchObject({ heard: null, said: null })
+    expect(control({ heard: talk(0, '메모장 열어'), said: null }).heard).toEqual(talk(0, '메모장 열어'))
+  })
+  it('대기 중: 내 말만 있으면 Ready 를 띄우지 않고, 대답이 있으면 그 자리에 보인다', () => {
+    expect(standby({ heard: talk(0, '안녕') })).toMatchObject({ heard: '안녕', body: '', said: '' })
+    expect(standby({ heard: talk(0, '안녕'), said: talk(1, '네') })).toMatchObject({ heard: '안녕', body: '', said: '네' })
+    expect(standby({ said: talk(1, '네') })).toMatchObject({ heard: '', body: '', said: '네' })
+  })
+  it('대기 중: 이번 말보다 먼저 끝난 작업의 결과는 보이지 않는다', () => {
+    const done = { status: 'finished', summary: '저장했다', endedAt: at(5) }
+    expect(standby({ ...done, heard: talk(0, '저장해') }).body).toBe('저장했다')
+    expect(standby({ ...done, heard: talk(6, '고마워') }).body).toBe('')
+    expect(standby(done).body).toBe('저장했다')
+  })
+  it('조작 중에는 메모와 함께 보이고, 끝난 뒤 결과 카드는 쓰지 않는다', () => {
+    const talks = { heard: talk(0, '메모장 열어'), said: talk(1, '열고 있어요') }
+    expect(cardViewOf({ kind: 'active', control: control(talks) }, 'Amy', true, false)).toMatchObject({ heard: '메모장 열어', body: '메모장 열기', said: '열고 있어요' })
+    expect(cardViewOf({ kind: 'result', control: control({ ...talks, status: 'finished', summary: '끝' }), until: 0 }, 'Amy', true, false)).toMatchObject({ heard: '', body: '끝', said: '' })
+  })
+})
+
 describe('카드', () => {
+  it('폭은 420 부터 넓히고 높이는 작업 영역의 절반까지', () => {
+    expect(cardStepsOf({ x: 0, y: 0, width: 2560, height: 1392 })).toEqual([
+      { width: 420, upTo: 180 },
+      { width: 560, upTo: 180 },
+      { width: 720, upTo: 696 },
+      { width: 880, upTo: 696 },
+    ])
+    expect(cardStepsOf({ x: 0, y: 0, width: 600, height: 300 })).toEqual([
+      { width: 420, upTo: 150 },
+      { width: 560, upTo: 150 },
+    ])
+    expect(cardStepsOf({ x: 0, y: 0, width: 400, height: 900 })).toEqual([{ width: 420, upTo: 450 }])
+  })
   it('진행 중에는 메모·멈추는 법·Stop, 결과에는 Stop 이 없다', () => {
     const active = { kind: 'active', control: control() } as const
     expect(cardViewOf(active, 'Amy', true, false)).toEqual({
       name: 'Amy',
       status: 'is controlling this PC',
+      heard: '',
       body: '메모장 열기',
+      said: '',
       hint: 'Press Ctrl+Alt+Esc to stop',
       hasStop: true,
       isThinking: false,
