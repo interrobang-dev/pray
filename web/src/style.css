@@ -4004,7 +4004,7 @@ li.group.drop-after::after {
   background: var(--text);
   color: var(--panel);
 }
-/* 마우스 화면: 입력 상자 아래 줄(.composer-foot) 왼쪽의 작은 아이콘 묶음. 오른쪽에 붙은 내 말을 가리지 않게 대화 밖에 둔다. 개수는 아이콘 옆 글자 */
+/* 마우스 화면: 입력 상자 아래 줄(.composer-foot) 왼쪽의 작은 버튼 묶음 [아이콘 이름 개수]. 오른쪽에 붙은 내 말을 가리지 않게 대화 밖에 둔다 */
 .pane-buttons.is-inline {
   position: static;
   flex-direction: row;
@@ -4041,6 +4041,26 @@ li.group.drop-after::after {
   font-size: calc(11px * var(--font-scale));
   font-weight: 400;
   line-height: 1;
+}
+/* 이름은 마우스 화면에서만. 패널이 좁으면 오른쪽 "143k · Opus 5.5" 가 잘리지 않게 아이콘만 남긴다 (버튼이 셋 이상이면 더 일찍) */
+.pane-button-label {
+  display: none;
+}
+.is-inline .pane-button-label {
+  display: inline;
+  font-size: calc(11px * var(--font-scale));
+  line-height: 1;
+  white-space: nowrap;
+}
+@container panel (max-width: 460px) {
+  .is-inline .pane-button-label {
+    display: none;
+  }
+}
+@container panel (max-width: 620px) {
+  .is-inline:has(> :nth-child(3)) .pane-button-label {
+    display: none;
+  }
 }
 .is-inline .shells-button-reap {
   position: static;

@@ -197,6 +197,7 @@ export function ArtifactsButton({
         aria-label={label}
       >
         <ArtifactIcon size={18} />
+        <span className="pane-button-label">Artifacts</span>
         {liveCount > 0 && (
           <span className="marks-button-count" aria-hidden="true">
             {liveCount}

@@ -105,6 +105,7 @@ export function MarksButton({
         aria-label={label}
       >
         <BookmarkIcon isFilled size={18} />
+        <span className="pane-button-label">Marks</span>
         <span className="marks-button-count" aria-hidden="true">
           {marks.length}
         </span>

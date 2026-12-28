@@ -144,6 +144,7 @@ export function ShellsButton({
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
             <path d="M5 7.5 9.5 12 5 16.5M12 17h7" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
+          <span className="pane-button-label">Shells</span>
           <span className="shells-button-count" aria-hidden="true">
             {shells.length}
           </span>

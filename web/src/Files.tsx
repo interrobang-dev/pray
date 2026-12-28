@@ -230,6 +230,7 @@ export function FilesButton({
               strokeLinejoin="round"
             />
           </svg>
+          <span className="pane-button-label">Work files</span>
         </button>
       )}
       {isOpen && (
