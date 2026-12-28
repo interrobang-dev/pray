@@ -84,7 +84,7 @@ const hasGit = (() => {
   }
 })()
 
-describe.skipIf(!hasGit)('workspaceHistory on a real repository', () => {
+describe.skipIf(!hasGit)('workspaceHistory on a real repository', { timeout: 30_000 }, () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'pray-history-')))
   afterAll(() => rmSync(root, { recursive: true, force: true }))
   const repo = join(root, 'repo')

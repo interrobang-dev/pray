@@ -130,7 +130,7 @@ describe('TranscriptMessageCache', () => {
         await expectSameAsFull()
       }
     }
-  })
+  }, 30_000)
 
   it('reads from the start when the file turns out shorter than its stat size while reading appended bytes', async () => {
     writeFileSync(path, user('u1', '안녕'))

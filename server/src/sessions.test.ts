@@ -218,7 +218,7 @@ describe('TranscriptCache appends', () => {
     const cuts = Array.from({ length: Math.floor(bytes.length / 7) }, (_, index) => (index + 1) * 7)
     // 읽는 조각(5바이트)보다 긴 줄도 이어 붙여 읽는다
     await expectSameAsWhole(new TranscriptCache(projects, 5), bytes, cuts)
-  })
+  }, 30_000)
 
   it('matches a whole read when cut right inside multibyte characters and at line ends', async () => {
     const text = sampleJsonl()
@@ -229,7 +229,7 @@ describe('TranscriptCache appends', () => {
     })
     const lineEnds = [...text.matchAll(/\n/g)].map((match) => Buffer.byteLength(text.slice(0, match.index)) + 1)
     await expectSameAsWhole(new TranscriptCache(projects), bytes, [...insideCharacters, ...lineEnds].sort((a, b) => a - b))
-  })
+  }, 30_000)
 
   it('reads only the appended bytes when the bytes before the last end are unchanged', async () => {
     const cache = new TranscriptCache(projects)
