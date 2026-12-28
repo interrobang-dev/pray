@@ -2,7 +2,7 @@
  * 통화 카드(LiveCall.tsx)의 단계 글자와 소리 파형 모양 (순수). 규칙 → .claude/rules/live-call.md
  * Live 단계(assistantLive.ts liveReducer) + 듣기 엔진 단계 + 음소거 + 보내기 연출로 정한다
  */
-import type { LivePhase } from './assistantLive'
+import { speakingTextOf, type LivePhase } from './assistantLive'
 import type { ShowStage } from './liveShow'
 import type { ListenState } from './voiceLiveInput'
 
@@ -30,7 +30,10 @@ export interface CallStageInput {
 
 export function callStageOf({ phase, listenState, isMuted, showStage, targetName, canInterrupt = false }: CallStageInput): CallStage {
   if (showStage && showStage !== 'done' && targetName) return { label: `Instructing ${targetName}`, wave: 'rest', isPaused: true }
-  switch (phase.kind) {
+  // 차례 도중 말을 읽는 중: 아직 일하는 중인 것도 알린다
+  if (phase.kind === 'working' && speakingTextOf(phase) !== null)
+    return { label: canInterrupt ? 'Speaking · Talk to interrupt' : 'Speaking · Still working', wave: 'speak', isPaused: false }
+  switch (speakingTextOf(phase) !== null ? 'reading' : phase.kind) {
     case 'off':
       return { label: 'Call ended', wave: 'rest', isPaused: true }
     case 'waking':

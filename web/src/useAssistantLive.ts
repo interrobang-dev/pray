@@ -10,12 +10,17 @@ import {
   notReadText,
   REPLY_RETRY_MS,
   replyStepOf,
+  SAID_POLL_MS,
   serverClockOffset,
   silentReasonText,
+  speakingTextOf,
+  unheardOf,
   WAKE_TIMEOUT_MS,
   type AssistantState,
   type SilentReason,
 } from './assistantLive'
+import { loadMessages, type HeldMessages } from './chatDelta'
+import { FETCH_TIMEOUT_MS, timeoutSignal } from './fetchTimeout'
 import { primePcAudio } from './pcSpeech'
 import { submitInput } from './sessionInput'
 import { speak, type SpeechJob } from './speech'
@@ -28,7 +33,7 @@ import { liveKind, useLiveListen } from './voiceLiveInput'
 
 /**
  * 앱 전체 Live: 헤더 Live 버튼 하나로 비서 세션과 말로 대화한다. 규칙 → .claude/rules/voice.md "앱 전체 Live", 통화 카드·따라가기 → live-call.md
- * 듣기(useLiveListen) → 받아쓴 말을 바로 비서 입력으로(sessionInput 줄) → 비서 작업 중 쉬기 → 차례 끝 → 마지막 답 읽기(speech.ts) → 다시 듣기.
+ * 듣기(useLiveListen) → 받아쓴 말을 바로 비서 입력으로(sessionInput 줄) → 비서 작업 중 쉬기(도중에 한 말은 적히는 대로 읽기) → 차례 끝 → 마지막 답 읽기(speech.ts) → 다시 듣기.
  * 따라가기를 켜 두면 서버의 보내기 연출(show)을 받는다 (App 이 그 세션을 연다)
  */
 
@@ -91,12 +96,16 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
     }
   }, [])
 
+  /** 차례 도중에 이미 읽은 말 (메시지 ID → 읽은 글). 최종 답에서 다시 읽지 않는다 */
+  const heardRef = useRef(new Map<string, string>())
+
   /** 켜기 전 마이크 확인 중 (그 사이 다시 누르면 무시) */
   const isProbingMic = useRef(false)
 
   const turnOff = useCallback(
     (note: string | null = null) => {
       dispatch({ type: 'stop' })
+      heardRef.current.clear()
       setIsMuted(false)
       setCaptions([])
       setShow(null)
@@ -170,6 +179,50 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
   // 보낸 시각: 답을 고를 때 그 뒤 답만 (앞 차례 답을 다시 읽지 않게)
   const sentAtRef = useRef<number | null>(null)
 
+  // 차례 도중 말: 비서가 일하는 동안 대화를 SAID_POLL_MS 간격으로 바뀐 뒤쪽만 다시 받아 새로 한 말을 읽는다.
+  // 앞 차례 답을 읽지 않게 이번 차례 시작(workingSince, 서버 시계라 jsonl 시각과 바로 비교한다) 뒤 말만 본다 — 모르면(서버 재시작·옛 서버)
+  // 읽지 않고 예전처럼 차례 끝을 기다린다. Live 를 켤 때 이미 하던 차례의 도중 말도 읽지 않는다
+  const workingSince = sessions.find((s) => s.id === assistantId)?.workingSince ?? null
+  const joinedTurnRef = useRef<string | null>(null)
+  if (phase.kind === 'waking') joinedTurnRef.current = workingSince
+  const isMutedRef = useRef(isMuted)
+  isMutedRef.current = isMuted
+  useEffect(() => {
+    if (phase.kind !== 'working' || !assistantId || !workingSince || workingSince === joinedTurnRef.current) return
+    let isCurrent = true
+    let timer: ReturnType<typeof setTimeout> | null = null
+    let held: HeldMessages | null = null
+    const since = Date.parse(workingSince)
+    const poll = async () => {
+      const limit = timeoutSignal(FETCH_TIMEOUT_MS)
+      try {
+        const { messages, version } = await loadMessages(assistantId, held, limit.signal)
+        if (!isCurrent) return
+        // 실패 응답({ message })은 배열이 아니다
+        if (Array.isArray(messages)) {
+          held = version ? { sessionId: assistantId, version, messages } : null
+          const { isStopped, said } = unheardOf(messages, since, heardRef.current)
+          if (isStopped) dispatch({ type: 'hush' })
+          for (const { id, text, full } of said) {
+            // 음소거 중에 한 말은 읽지 않고 지나간다 (풀었을 때 지난 말을 읽지 않게)
+            heardRef.current.set(id, full)
+            if (!isMutedRef.current) dispatch({ type: 'said', text })
+          }
+        }
+      } catch {
+        // 다음 번에 다시 받는다. 끝내 못 받으면 차례 끝에 최종 답을 읽는다
+      } finally {
+        limit.clear()
+      }
+      if (isCurrent) timer = setTimeout(() => void poll(), SAID_POLL_MS)
+    }
+    void poll()
+    return () => {
+      isCurrent = false
+      if (timer) clearTimeout(timer)
+    }
+  }, [phase.kind, assistantId, workingSince])
+
   // 차례 끝 → 마지막 답 받기. 실제 claude 는 Stop 훅을 보낸 뒤 약 0.1초 뒤에 답 줄을 jsonl 에 쓰므로, 이번 차례 답이 아직 없으면(turnReplyOf pending)
   // fetching("Getting the reply…") 그대로 REPLY_RETRY_MS 마다 REPLY_RETRY_LIMIT_MS 까지 다시 받는다 (replyStepOf). 단계를 떠나면(끄기·새 차례) 그만둔다
   const silentNote = useCallback(
@@ -199,9 +252,17 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
         messages = null
       }
       if (!isCurrent) return
-      const step = replyStepOf(messages, since === null ? null : since + offset - 2000, Date.now() - startedAt)
+      const step = replyStepOf(messages, since === null ? null : since + offset - 2000, Date.now() - startedAt, heardRef.current)
       if (step.type === 'wait') {
         timer = setTimeout(() => void attempt(), REPLY_RETRY_MS)
+        return
+      }
+      if (step.type === 'heard') {
+        dispatch({ type: 'reply', text: null })
+        return
+      }
+      if (step.type === 'give-up' && step.reason === 'stopped') {
+        dispatch({ type: 'hush' })
         return
       }
       if (step.type === 'give-up') {
@@ -220,16 +281,13 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
     }
   }, [phase.kind, assistantId, silentNote])
 
-  // 답을 기다리는 동안 음소거하면 다시 읽기를 그만두고 (읽지 않고) 듣기 단계로 — 마이크는 음소거라 닫힌 채다
-  const isFetching = phase.kind === 'fetching'
-  const wasMutedRef = useRef(isMuted)
+  // 음소거를 켜면 읽던 도중 말을 멈추고, 답을 기다리는 중이면 다시 읽기를 그만두고 (읽지 않고) 듣기 단계로 — 마이크는 음소거라 닫힌 채다
   useEffect(() => {
-    if (isMuted && !wasMutedRef.current && isFetching) dispatch({ type: 'reply', text: null })
-    wasMutedRef.current = isMuted
-  }, [isMuted, isFetching])
+    if (isMuted) dispatch({ type: 'hush' })
+  }, [isMuted])
 
   // 읽기: 단계를 떠나면 멈춘다. 끼어들기를 할 수 있으면(canBargeIn) 읽는 동안에도 마이크를 높은 문턱으로 연다 (아래 듣기)
-  const readingText = phase.kind === 'reading' ? phase.text : null
+  const readingText = speakingTextOf(phase)
   const speechRef = useRef<SpeechJob | null>(null)
   /** 이번 읽기의 엔진 (읽기를 시작할 때 speak 가 고르는 것과 같은 값) */
   const readingEngine = useMemo(() => (readingText === null ? 'device' : speechSettings().engine), [readingText])
@@ -261,7 +319,7 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
     }
   }, [readingText, setDetail, addCaption])
 
-  /** 읽기 멈추기 (카드 Skip·Esc·끼어들기) → 바로 듣기 */
+  /** 지금 읽는 글 멈추기 (카드 Skip·Esc) → 이어 읽을 글이 있으면 그것, 일하는 중이면 최종 답을 기다리고, 없으면 바로 듣기 */
   const stopReading = useCallback(() => {
     speechRef.current?.stop()
     speechRef.current = null
@@ -269,7 +327,7 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
   }, [])
 
   // Esc: 읽는 중에만 가로챈다 (대화 탭 중지·승인 Deny·모달 닫기로 가지 않게)
-  const isReading = phase.kind === 'reading'
+  const isReading = readingText !== null
   useEffect(() => {
     if (!isReading) return
     function onKey(event: KeyboardEvent) {
@@ -312,7 +370,7 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
       }
       const sentAt = Date.now()
       sentAtRef.current = sentAt
-      dispatch({ type: 'sent', now: sentAt })
+      dispatch({ type: 'sent', now: sentAt, isBusy: assistantStateOf(sessionsRef.current, id) === 'busy' })
       addCaption('you', text)
       // 줄을 기다리는 사이 비서가 바뀌거나 퇴근했으면 보내지 않는다
       const isStillTarget = () => assistantStateOf(sessionsRef.current, id) !== 'missing' && assistantStateOf(sessionsRef.current, id) !== 'break'
@@ -333,11 +391,13 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
     readingText !== null &&
     canBargeIn({ listenKind, hasEchoCancellation, engine: readingEngine, isDeviceFallback: fallbackText === readingText, isMuted })
   const onBargeIn = useCallback(() => {
-    const current = phaseRef.current
-    if (current.kind !== 'reading') return
-    bargeReplyRef.current = current.text
-    stopReading()
-  }, [stopReading])
+    const text = speakingTextOf(phaseRef.current)
+    if (text === null) return
+    bargeReplyRef.current = text
+    speechRef.current?.stop()
+    speechRef.current = null
+    dispatch({ type: 'bargeIn' })
+  }, [])
   const listen = useLiveListen({
     isActive: (phase.kind === 'listening' || isBargeReady) && assistantId !== null && !isMuted,
     isStrict: isBargeReady,
@@ -348,6 +408,13 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
     onNote: (text) => setDetail({ kind: 'note', text }),
     onFailure: (text) => turnOff(`Live turned off · ${text}`),
   })
+
+  // 차례 도중 말에 끼어들었는데 보낼 말이 없었으면(되울림·빈 받아쓰기) 하던 단계로 돌아간다 — 최종 답을 놓치지 않게.
+  // 보낼 말이 있으면 듣기 엔진이 listening 으로 돌아오는 것과 sent 가 한 번에 반영되어 여기 오지 않는다
+  const isBargeIdle = phase.kind === 'listening' && phase.after !== undefined && listen.state === 'listening'
+  useEffect(() => {
+    if (isBargeIdle) dispatch({ type: 'resume', isBusy: assistantStateOf(sessionsRef.current, assistantId) === 'busy', now: Date.now() })
+  }, [isBargeIdle, assistantId])
 
   // 다음 말을 시작하면 소리로 못 낸 이유·기기 음성 알림을 지운다 (계속 쌓이지 않게 — 알림 줄은 하나다)
   const isHearing = listen.state === 'speaking'
@@ -382,6 +449,8 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
     isVisible: isAvailable && listen.kind !== null,
     isOn,
     phase,
+    /** 답이나 차례 도중 말을 읽는 중 (카드 Skip) */
+    isReading,
     listen,
     isMicOpen: (phase.kind === 'listening' && !isMuted) || isBargeReady,
     /** 읽는 중 말해서 끊을 수 있다 (카드 단계 글자) */

@@ -140,7 +140,6 @@ export function LiveCall({ live, faceUrl, name, controlMode }: { live: Assistant
   }
   const isShowing = showStage !== null && showStage !== 'done'
   const stage = callStageOf({ phase, listenState: live.listen.state, isMuted: live.isMuted, showStage, targetName: show?.targetName ?? null, canInterrupt: live.canInterrupt })
-  const isReading = phase.kind === 'reading'
   const partial = phase.kind === 'listening' && live.listen.caption ? captionTail(live.listen.caption) : null
   return (
     <section className={`live-call${stage.isPaused ? ' paused' : ''}${isShowing ? ' instructing' : ''}`} aria-label="Live call with the assistant">
@@ -207,7 +206,7 @@ export function LiveCall({ live, faceUrl, name, controlMode }: { live: Assistant
           <FollowIcon />
         </button>
         {controlMode && <ScreenControlModeButton mode={controlMode} className={`live-call-button${controlMode.isOn ? ' on' : ''}`} size={18} />}
-        {isReading && (
+        {live.isReading && (
           <button type="button" className="live-call-skip" onClick={live.stopReading} title="Stop reading (Esc)">
             Skip
           </button>

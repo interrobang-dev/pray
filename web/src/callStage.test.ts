@@ -22,6 +22,14 @@ describe('callStageOf', () => {
     expect(callStageOf({ ...base, canInterrupt: true }).label).toBe('Listening')
   })
 
+  it('차례 도중 말을 읽는 중이면 읽는 중 + 아직 일하는 중, 답을 받는 중이면 읽는 중', () => {
+    const working = { ...base, phase: { kind: 'working', said: ['네, 메모장 열게요'] } as const }
+    expect(callStageOf(working)).toEqual({ label: 'Speaking · Still working', wave: 'speak', isPaused: false })
+    expect(callStageOf({ ...working, canInterrupt: true }).label).toBe('Speaking · Talk to interrupt')
+    expect(callStageOf({ ...working, showStage: 'typing', targetName: 'Andrew' }).label).toBe('Instructing Andrew')
+    expect(callStageOf({ ...base, phase: { kind: 'fetching', since: 0, said: ['네'] } })).toEqual({ label: 'Speaking', wave: 'speak', isPaused: false })
+  })
+
   it('음소거면 듣는 단계여도 마이크 파형이 아니다', () => {
     expect(callStageOf({ ...base, isMuted: true })).toEqual({ label: 'Muted · Unmute to talk', wave: 'rest', isPaused: true })
     // 읽는 중에는 음소거와 상관없이 읽는다

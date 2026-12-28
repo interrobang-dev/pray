@@ -384,6 +384,7 @@ describe('assistantExtraArgs', () => {
     expect(prompt).toContain('leadPrompt 로 넣는다')
     expect(prompt).toContain('예약이면 정한 시각에 실제로 보낸 뒤부터')
     expect(prompt).toContain('할 수 없는 일')
+    expect(prompt).toContain('도구를 쓰기 전에 지금 할 일을 짧은 한 문장으로 먼저 말한다')
     expect(prompt).toContain('assistant_prepare_approval')
     expect(prompt).toContain('<pray-report>')
     expect(prompt).toContain('다음 말이 승낙일 때만 assistant_confirm_screen_control')

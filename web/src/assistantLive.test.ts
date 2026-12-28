@@ -14,6 +14,8 @@ import {
   SENT_WAIT_MS,
   serverClockOffset,
   silentReasonText,
+  speakingTextOf,
+  unheardOf,
   turnReplyOf,
   WAKE_TIMEOUT_MS,
   type LiveEvent,
@@ -295,6 +297,143 @@ describe('turnReplyOf·replyStepOf (Stop 훅이 답 줄보다 먼저 온다)', (
     expect(silentReasonText('empty')).toBe('Not read aloud · Nothing to read in the reply')
     expect(notReadText('No on-device Korean voice', null)).toBe('Not read aloud · No on-device Korean voice')
     expect(notReadText('No on-device Korean voice', "PC voice isn't downloaded")).toBe("Not read aloud · PC voice isn't downloaded · No on-device Korean voice")
+  })
+})
+
+describe('차례 도중 말 (liveReducer)', () => {
+  const working: LivePhase = { kind: 'working' }
+  const said = (text: string): LiveEvent => ({ type: 'said', text })
+  const idle: LiveEvent = { type: 'assistant', state: 'idle', now: 9 }
+  const reply = (text: string | null): LiveEvent => ({ type: 'reply', text })
+  const readEnd: LiveEvent = { type: 'readEnd' }
+
+  it('도중 말 1개 + 최종 답: 일하는 중에 읽고, 끝나면 최종 답을 읽는다', () => {
+    let phase = run(working, said('네, 열게요'))
+    expect(phase.kind).toBe('working')
+    expect(speakingTextOf(phase)).toBe('네, 열게요')
+    phase = run(phase, readEnd)
+    expect(phase).toEqual({ kind: 'working' })
+    expect(speakingTextOf(phase)).toBeNull()
+    phase = run(phase, idle, reply('열었어요'))
+    expect(phase).toEqual({ kind: 'reading', text: '열었어요' })
+    expect(run(phase, readEnd)).toEqual({ kind: 'listening' })
+  })
+  it('도중 말 여러 개는 온 차례로 이어 읽고 같은 글은 두 번 넣지 않는다', () => {
+    let phase = run(working, said('하나'), said('둘'), said('둘'))
+    expect(speakingTextOf(phase)).toBe('하나')
+    phase = run(phase, readEnd)
+    expect(speakingTextOf(phase)).toBe('둘')
+    expect(run(phase, readEnd)).toEqual({ kind: 'working' })
+  })
+  it('읽는 중 차례가 끝나도 끊지 않고 이어서 최종 답을 읽는다', () => {
+    const phases = [idle, reply('답')].reduce<LivePhase[]>((all, event) => [...all, liveReducer(all[all.length - 1], event)], [run(working, said('하나'), said('둘'))])
+    expect(phases.map((phase) => phase.kind)).toEqual(['working', 'fetching', 'reading'])
+    expect(phases.map(speakingTextOf)).toEqual(['하나', '하나', '하나'])
+    const second = run(phases[2], readEnd)
+    expect(speakingTextOf(second)).toBe('둘')
+    expect(run(second, readEnd)).toEqual({ kind: 'reading', text: '답' })
+  })
+  it('최종 답이 이미 읽는 글뿐이면(reply null·같은 글) 그것만 마저 읽고 듣는다', () => {
+    for (const event of [reply(null), reply('하나')]) {
+      const phase = run(working, said('하나'), idle, event)
+      expect(phase).toEqual({ kind: 'reading', text: '하나' })
+      expect(run(phase, readEnd)).toEqual({ kind: 'listening' })
+    }
+  })
+  it('음소거·중지(hush): 도중 말을 멈추고, 답을 받는 중이면 듣기로. 최종 답을 읽는 중이면 그대로', () => {
+    expect(run(working, said('하나'), { type: 'hush' })).toEqual({ kind: 'working' })
+    expect(liveReducer(working, { type: 'hush' })).toBe(working)
+    expect(run(working, said('하나'), idle, { type: 'hush' })).toEqual({ kind: 'listening' })
+    const reading: LivePhase = { kind: 'reading', text: '답' }
+    expect(liveReducer(reading, { type: 'hush' })).toBe(reading)
+  })
+  it('새 차례가 시작되거나 끄면 읽던 것을 버린다, 일하는 중이 아니면 도중 말을 받지 않는다', () => {
+    expect(run(working, said('하나'), idle, { type: 'assistant', state: 'busy', now: 10 })).toEqual({ kind: 'working' })
+    expect(run(working, said('하나'), { type: 'stop' })).toBe(LIVE_OFF)
+    const listening: LivePhase = { kind: 'listening' }
+    expect(liveReducer(listening, said('하나'))).toBe(listening)
+  })
+  describe('끼어들기', () => {
+    const barge: LiveEvent = { type: 'bargeIn' }
+    it('도중 말에 끼어들면 듣고, 보내면 비서가 일하는 중이라 바로 working', () => {
+      const phase = run(working, said('하나'), barge)
+      expect(phase.kind).toBe('listening')
+      expect(speakingTextOf(phase)).toBeNull()
+      expect(run(phase, { type: 'sent', now: 5, isBusy: true })).toEqual({ kind: 'working' })
+      expect(run(phase, { type: 'sent', now: 5, isBusy: false })).toEqual({ kind: 'sent', at: 5 })
+    })
+    it('보낼 말이 없었으면 하던 단계로 — 그 사이 차례가 끝났으면 최종 답을 받으러', () => {
+      const phase = run(working, said('하나'), barge)
+      expect(run(phase, { type: 'resume', isBusy: true, now: 7 })).toEqual({ kind: 'working' })
+      expect(run(phase, idle, { type: 'resume', isBusy: false, now: 7 })).toEqual({ kind: 'fetching', since: 7 })
+      const last = run(working, said('하나'), idle, reply('답'), barge)
+      expect(run(last, { type: 'resume', isBusy: false, now: 7 })).toEqual({ kind: 'reading', text: '답' })
+    })
+    it('최종 답에 끼어들면 지금처럼 듣기뿐, 읽는 것이 없으면 무시', () => {
+      const phase = run({ kind: 'reading', text: '답' }, barge)
+      expect(phase).toEqual({ kind: 'listening' })
+      expect(liveReducer(phase, { type: 'resume', isBusy: false, now: 7 })).toBe(phase)
+      expect(liveReducer(working, barge)).toBe(working)
+    })
+  })
+})
+
+describe('unheardOf·replyStepOf (도중에 읽은 말을 다시 읽지 않는다)', () => {
+  const at = (seconds: number) => `2026-12-08T00:00:${String(seconds).padStart(2, '0')}.000Z`
+  const msg = (id: string, role: ChatMessage['role'], text: string, seconds: number, extra: Partial<ChatMessage> = {}): ChatMessage => ({ id, role, text, timestamp: at(seconds), toolUses: [], ...extra })
+  const toolUses = [{ id: 't', name: 'mcp__pray__assistant_overview', input: {}, result: null }]
+  const since = Date.parse(at(10))
+  const before = [msg('u0', 'user', '앞 말', 1), msg('a0', 'assistant', '앞 차례 답', 2)]
+  const asked = [...before, msg('u1', 'user', '메모장 열어', 11)]
+  const first = msg('a1', 'assistant', '네, 메모장 열게요.', 12, { toolUses })
+  const none = new Map<string, string>()
+  const texts = (messages: ChatMessage[], heard = none, from: number | null = since) => unheardOf(messages, from, heard).said.map((item) => item.text)
+
+  it('도구 앞말은 도구 줄이 붙기 전·뒤 모두 한 번만 (같은 메시지)', () => {
+    expect(texts([...asked, { ...first, toolUses: [] }])).toEqual(['네, 메모장 열게요.'])
+    expect(texts([...asked, first], new Map([['a1', '네, 메모장 열게요.']]))).toEqual([])
+  })
+  it('같은 메시지의 글이 늘었으면 늘어난 뒤쪽만', () => {
+    expect(texts([...asked, { ...first, text: '네, 메모장 열게요.\n잠시만요.' }], new Map([['a1', '네, 메모장 열게요.']]))).toEqual(['잠시만요.'])
+  })
+  it('도중 말 여러 개는 오래된 것부터, 코드뿐인 말은 뺀다', () => {
+    expect(texts([...asked, first, msg('a2', 'assistant', '```\ncode\n```', 13, { toolUses }), msg('a3', 'assistant', '**적을게요.**', 14, { toolUses })])).toEqual(['네, 메모장 열게요.', '적을게요.'])
+  })
+  it('앞 차례 답은 뺀다: 이번 말이 아직 안 적힘(시각)·사람 말·보고 줄이 경계', () => {
+    expect(texts(before)).toEqual([])
+    expect(texts(asked)).toEqual([])
+    const report = msg('r', 'system', '<pray-report>Andrew 차례 끝</pray-report>', 20)
+    expect(texts([...asked, first, report], none, Date.parse(at(20)))).toEqual([])
+    expect(texts([...asked, first, report, msg('a4', 'assistant', '읽어 볼게요.', 21, { toolUses })], none, Date.parse(at(20)))).toEqual(['읽어 볼게요.'])
+  })
+  it('앞 차례에 읽은 것과 같은 글이라도 이번 차례 말이면 읽는다', () => {
+    expect(texts([...asked, msg('a1', 'assistant', '앞 차례 답', 12)], new Map([['a0', '앞 차례 답']]))).toEqual(['앞 차례 답'])
+  })
+  it('중지 줄이 맨 끝이면 isStopped 이고 그 앞말도 주지 않는다', () => {
+    const stop = msg('s', 'system', '[Request interrupted by user]', 13, { isInterrupt: true })
+    expect(unheardOf([...asked, first, stop], since, none)).toEqual({ isStopped: true, said: [] })
+    expect(replyStepOf([...asked, first, stop], since, 0, new Map([['a1', '네, 메모장 열게요.']]))).toEqual({ type: 'give-up', reason: 'stopped' })
+  })
+
+  const heard = new Map([['a1', '네, 메모장 열게요.']])
+  it('최종 답: 도중에 읽은 말 뒤의 새 답만 읽는다', () => {
+    expect(replyStepOf([...asked, first], since, 0, heard)).toEqual({ type: 'wait' })
+    expect(replyStepOf([...asked, first, msg('a2', 'assistant', '열었어요.', 15)], since, 0, heard)).toEqual({ type: 'read', text: '열었어요.' })
+  })
+  it('최종 답이 이미 읽은 말이면(같은 메시지·같은 글) heard', () => {
+    expect(replyStepOf([...asked, { ...first, toolUses: [] }], since, 0, heard)).toEqual({ type: 'heard' })
+    expect(replyStepOf([...asked, first, msg('a2', 'assistant', '네, 메모장 열게요.', 15)], since, 0, heard)).toEqual({ type: 'heard' })
+  })
+  it('도중 말만 있고 최종 답이 끝내 없으면 알리지 않고 끝낸다', () => {
+    expect(replyStepOf([...asked, first], since, REPLY_RETRY_LIMIT_MS, heard)).toEqual({ type: 'heard' })
+  })
+  it('도구 없는 답·도중에 읽지 못한 차례는 지금과 같다', () => {
+    const messages = [...asked, msg('a1', 'assistant', '네, **그래요**.', 12)]
+    expect(replyStepOf(messages, since, 0)).toEqual({ type: 'read', text: '네, **그래요**.' })
+    expect(replyStepOf(messages, since, 0, new Map([['a0', '앞 차례 답']]))).toEqual({ type: 'read', text: '네, 그래요.' })
+  })
+  it('코드뿐인 최종 답은 그대로 준다 (부른 쪽이 Nothing to read 를 알린다)', () => {
+    expect(replyStepOf([...asked, first, msg('a2', 'assistant', '```\nx\n```', 15)], since, 0, heard)).toEqual({ type: 'read', text: '```\nx\n```' })
   })
 })
 

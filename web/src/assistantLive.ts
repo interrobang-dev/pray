@@ -3,6 +3,7 @@
  * 듣기(마이크)는 listening 일 때 연다 — 보낸 뒤·비서 작업 중에는 닫고, 읽는 중에는 끼어들기를 할 수 있을 때(canBargeIn)만 높은 문턱으로 연다.
  * 규칙 → .claude/rules/voice.md "앱 전체 Live". 마이크·요청·읽기는 useAssistantLive.ts
  */
+import { speakableText } from './speechText'
 import { attendanceOf, type ChatMessage, type Session } from './types'
 
 /** 보낸 뒤 비서가 일을 시작하길 기다리는 최대 시간. 넘으면 답을 한 번 찾아보고(놓친 짧은 차례) 다시 듣는다 */
@@ -14,18 +15,20 @@ export const WAKE_TIMEOUT_MS = 90000
  * - waking: 비서를 만들거나 깨우는 중 (마이크 닫힘)
  * - listening: 마이크를 열고 듣는다 (안의 단계 starting·listening·speaking·transcribing 은 듣기 엔진이 준다)
  * - sent: 보냈다, 비서가 일을 시작하길 기다린다
- * - working: 비서 차례 (작업 중·승인 대기)
- * - fetching: 차례가 끝나 마지막 답을 받는 중
- * - reading: 답을 읽는 중
+ * - working: 비서 차례 (작업 중·승인 대기). said = 차례 도중에 한 말 중 읽을 것 (첫째가 지금 읽는 글)
+ * - fetching: 차례가 끝나 마지막 답을 받는 중. said 는 working 에서 이어 읽는다
+ * - reading: 답을 읽는 중. next = 이어 읽을 글 (읽던 도중 말 뒤의 최종 답)
+ *
+ * listening 의 after: 차례 도중 말을 끊고 끼어들어 듣는 중 — 보낼 말이 없으면(되울림·빈 받아쓰기) 돌아갈 단계
  */
 export type LivePhase =
   | { kind: 'off' }
   | { kind: 'waking'; since: number }
-  | { kind: 'listening' }
+  | { kind: 'listening'; after?: LivePhase }
   | { kind: 'sent'; at: number }
-  | { kind: 'working' }
-  | { kind: 'fetching'; since: number }
-  | { kind: 'reading'; text: string }
+  | { kind: 'working'; said?: readonly string[] }
+  | { kind: 'fetching'; since: number; said?: readonly string[] }
+  | { kind: 'reading'; text: string; next?: readonly string[] }
 
 /** 비서 상태를 줄인 것: 없음(퇴근·목록에 없음)·휴식(호스트가 다시 띄우는 중)·사람 차례·비서 차례 */
 export type AssistantState = 'missing' | 'break' | 'idle' | 'busy'
@@ -37,16 +40,49 @@ export type LiveEvent =
   | { type: 'stop' }
   /** 비서 상태 (목록이 바뀔 때마다) */
   | { type: 'assistant'; state: AssistantState; now: number }
-  /** 받아쓴 글을 비서에게 보냈다 */
-  | { type: 'sent'; now: number }
+  /** 받아쓴 글을 비서에게 보냈다. isBusy = 비서가 아직 앞 차례를 하는 중 (도중 말을 끊고 끼어들었다) */
+  | { type: 'sent'; now: number; isBusy?: boolean }
+  /** 비서가 차례 도중에 한 말 (읽을 글) */
+  | { type: 'said'; text: string }
   /** 끝난 차례의 마지막 답 (읽을 글. 없으면 null) */
   | { type: 'reply'; text: string | null }
-  /** 읽기가 끝났다 (다 읽음·탭·Esc 로 멈춤·읽을 수 없음) */
+  /** 지금 글 읽기가 끝났다 (다 읽음·탭·Esc 로 멈춤·읽을 수 없음). 이어 읽을 글이 있으면 그것으로 간다 */
   | { type: 'readEnd' }
+  /** 읽는 중 사람이 말하기 시작했다 */
+  | { type: 'bargeIn' }
+  /** 끼어들었는데 보낼 말이 없었다 */
+  | { type: 'resume'; isBusy: boolean; now: number }
+  /** 도중 말과 기다리던 답을 읽지 않는다 (음소거를 켬·차례가 중지됨). 최종 답을 이미 읽는 중이면 그대로 */
+  | { type: 'hush' }
   /** 시간 확인 (보낸 뒤 기다림·깨우기 시간 초과) */
   | { type: 'tick'; now: number }
 
 export const LIVE_OFF: LivePhase = { kind: 'off' }
+
+/** 지금 소리로 읽을 글. 없으면 null */
+export function speakingTextOf(phase: LivePhase): string | null {
+  if (phase.kind === 'reading') return phase.text
+  if (phase.kind === 'working' || phase.kind === 'fetching') return phase.said?.[0] ?? null
+  return null
+}
+
+function withSaid(phase: Extract<LivePhase, { kind: 'working' | 'fetching' }>, said: readonly string[]): LivePhase {
+  const { said: _, ...rest } = phase
+  return said.length > 0 ? { ...rest, said } : rest
+}
+
+function readingOf(texts: readonly string[]): LivePhase {
+  if (texts.length === 0) return { kind: 'listening' }
+  const [text, ...next] = texts
+  return next.length > 0 ? { kind: 'reading', text, next } : { kind: 'reading', text }
+}
+
+/** 지금 읽던 글을 끝낸 단계. 읽던 것이 없으면 그대로 */
+function afterSpeaking(phase: LivePhase): LivePhase {
+  if (phase.kind === 'reading') return readingOf(phase.next ?? [])
+  if ((phase.kind === 'working' || phase.kind === 'fetching') && phase.said) return withSaid(phase, phase.said.slice(1))
+  return phase
+}
 
 /** 상태 전이. 끄는 것(비서가 사라짐 등)도 여기서 off 로 — 알림 글은 부르는 쪽이 정한다 */
 export function liveReducer(phase: LivePhase, event: LiveEvent): LivePhase {
@@ -70,16 +106,36 @@ export function liveReducer(phase: LivePhase, event: LiveEvent): LivePhase {
         return phase.kind === 'working' ? phase : { kind: 'working' }
       }
       // idle (사람 차례): 일하던 차례가 끝났으면 답을 받는다
-      if (phase.kind === 'working') return { kind: 'fetching', since: event.now }
+      if (phase.kind === 'working') return withSaid({ kind: 'fetching', since: event.now }, phase.said ?? [])
       return phase
     }
     case 'sent':
-      return phase.kind === 'listening' ? { kind: 'sent', at: event.now } : phase
-    case 'reply':
+      if (phase.kind !== 'listening') return phase
+      // 비서가 이미 일하는 중이면 상태가 바뀌는 알림이 오지 않으므로 바로 working 으로 간다
+      return event.isBusy ? { kind: 'working' } : { kind: 'sent', at: event.now }
+    case 'said':
+      if ((phase.kind !== 'working' && phase.kind !== 'fetching') || phase.said?.includes(event.text)) return phase
+      return withSaid(phase, [...(phase.said ?? []), event.text])
+    case 'reply': {
       if (phase.kind !== 'fetching') return phase
-      return event.text ? { kind: 'reading', text: event.text } : { kind: 'listening' }
+      const said = phase.said ?? []
+      return readingOf(event.text && !said.includes(event.text) ? [...said, event.text] : said)
+    }
     case 'readEnd':
-      return phase.kind === 'reading' ? { kind: 'listening' } : phase
+      return afterSpeaking(phase)
+    case 'bargeIn': {
+      if (speakingTextOf(phase) === null) return phase
+      const after = afterSpeaking(phase)
+      return after.kind === 'listening' ? after : { kind: 'listening', after }
+    }
+    case 'resume':
+      if (phase.kind !== 'listening' || !phase.after) return phase
+      // 듣는 사이 차례가 끝났으면 최종 답을 받으러, 아직 일하는 중이면 working 으로
+      if (phase.after.kind === 'working' && !event.isBusy) return withSaid({ kind: 'fetching', since: event.now }, phase.after.said ?? [])
+      return phase.after
+    case 'hush':
+      if (phase.kind === 'fetching') return { kind: 'listening' }
+      return phase.kind === 'working' && phase.said ? { kind: 'working' } : phase
     case 'tick':
       // 보냈는데 비서 차례가 안 보임 (슬래시 명령·목록 갱신 사이에 끝난 짧은 차례) → 답을 한 번 찾아본다
       if (phase.kind === 'sent' && event.now - phase.at >= SENT_WAIT_MS) return { kind: 'fetching', since: event.now }
@@ -188,20 +244,67 @@ export function turnReplyOf(messages: readonly ChatMessage[], sinceMs: number | 
   return { kind: 'pending' }
 }
 
-/** 답 받기 한 번의 결과로 다음 할 일 (순수). failed = 그 요청이 실패(네트워크·ok 아님) */
-export type ReplyStep = { type: 'read'; text: string } | { type: 'wait' } | { type: 'give-up'; reason: SilentReason }
+/** 비서가 일하는 동안 도중 말을 찾아 대화를 다시 받는 간격 (앞 요청이 끝난 뒤부터) */
+export const SAID_POLL_MS = 300
+
+/** 이미 읽은(읽기로 넘긴) 말: 메시지 ID → 읽은 글(speakableText 를 거친 것) */
+export type HeardTexts = ReadonlyMap<string, string>
+
+/**
+ * 이번 차례에 비서가 한 말 중 아직 읽지 않은 것 (오래된 것 먼저, 읽을 글로 다듬음). 도구를 부르기 전에 한 말과 최종 답을 가리지 않는다.
+ * 차례의 경계는 turnReplyOf 와 같다: 사람 말·자동 보고 줄·중지 줄·sinceMs 앞 메시지. 맨 끝이 중지 줄이면 isStopped.
+ * 같은 message.id 의 글이 읽은 뒤 늘었으면 늘어난 뒤쪽만, 이번 차례에 이미 읽은 것과 같은 글은 뺀다
+ */
+export function unheardOf(messages: readonly ChatMessage[], sinceMs: number | null, heard: HeardTexts): { isStopped: boolean; said: { id: string; text: string; full: string }[] } {
+  const turn: ChatMessage[] = []
+  let isStopped = false
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]
+    if (message.isQueued) continue
+    if (sinceMs !== null && !(Date.parse(message.timestamp) >= sinceMs)) break
+    if (message.role === 'user' || isReportLine(message)) break
+    if (message.isInterrupt) {
+      isStopped = turn.length === 0
+      break
+    }
+    if (message.role === 'assistant' && message.text.trim()) turn.unshift(message)
+  }
+  const known = new Set(turn.flatMap((message) => heard.get(message.id) ?? []))
+  const said: { id: string; text: string; full: string }[] = []
+  for (const message of turn) {
+    const full = speakableText(message.text)
+    const before = heard.get(message.id)
+    const text = before !== undefined && full.startsWith(before) ? full.slice(before.length).trim() : full
+    if (!text || known.has(text)) continue
+    known.add(text)
+    said.push({ id: message.id, text, full })
+  }
+  return { isStopped, said }
+}
+
+/** 답 받기 한 번의 결과로 다음 할 일 (순수). heard = 최종 답이 도중에 이미 읽은 글이다 (더 읽을 것이 없다) */
+export type ReplyStep = { type: 'read'; text: string } | { type: 'heard' } | { type: 'wait' } | { type: 'give-up'; reason: SilentReason }
+
+/** 최종 답으로 고른 글에서 도중에 읽은 것을 뺀다 */
+function finalStepOf(messages: readonly ChatMessage[], sinceMs: number | null, text: string, heard: HeardTexts): ReplyStep {
+  const message = [...messages].reverse().find((m) => m.role === 'assistant' && !m.isQueued && m.text === text)
+  // 읽을 글이 없는 답(코드·표뿐)은 부른 쪽이 "Nothing to read" 를 알리게 그대로 준다
+  if (!message || heard.size === 0 || !speakableText(text)) return { type: 'read', text }
+  const rest = unheardOf(messages, sinceMs, heard).said.find((item) => item.id === message.id)
+  return rest ? { type: 'read', text: rest.text } : { type: 'heard' }
+}
 
 /**
  * pending·실패면 REPLY_RETRY_LIMIT_MS 까지 다시 읽는다(wait). 시간이 다 되면 예전 규칙(lastReplyOf — 마지막 사람 말 뒤 마지막 claude 글)으로
- * 한 번 고르고 그것도 없으면 포기한다. elapsedMs = 첫 요청부터 지금까지
+ * 한 번 고르고 그것도 없으면 포기한다. elapsedMs = 첫 요청부터 지금까지. heard = 차례 도중에 이미 읽은 말 (다시 읽지 않는다)
  */
-export function replyStepOf(messages: readonly ChatMessage[] | null, sinceMs: number | null, elapsedMs: number): ReplyStep {
+export function replyStepOf(messages: readonly ChatMessage[] | null, sinceMs: number | null, elapsedMs: number, heard: HeardTexts = new Map()): ReplyStep {
   const turn = messages ? turnReplyOf(messages, sinceMs) : null
-  if (turn?.kind === 'reply') return { type: 'read', text: turn.text }
+  if (messages && turn?.kind === 'reply') return finalStepOf(messages, sinceMs, turn.text, heard)
   if (turn?.kind === 'none') return { type: 'give-up', reason: 'stopped' }
   if (elapsedMs + REPLY_RETRY_MS <= REPLY_RETRY_LIMIT_MS) return { type: 'wait' }
   const fallback = messages ? lastReplyOf(messages, sinceMs) : null
-  if (fallback) return { type: 'read', text: fallback }
+  if (messages && fallback) return finalStepOf(messages, sinceMs, fallback, heard)
   return { type: 'give-up', reason: messages ? 'no-reply' : 'fetch-failed' }
 }
 
