@@ -53,6 +53,8 @@ const GUARD_BYTES = 256
 /** 한 번에 읽는 바이트. 조각 사이에 이벤트 루프가 돈다 (처음 읽는 큰 jsonl 이 다른 요청을 오래 막지 않게) */
 export const READ_CHUNK_BYTES = 4 * 1024 * 1024
 const NEWLINE = 0x0a
+/** 끝에서 거꾸로 읽을 때 한 번에 읽는 바이트 (줄 해석까지 한 조각씩이라 앞으로 읽기보다 작게 둔다) */
+const BACKWARD_CHUNK_BYTES = 1024 * 1024
 /** readSince 가 처음 읽는 끝부분. 큰 세션에서는 20분 남짓일 때도 있어(도구 결과·그림) 모자라면 4배씩 늘린다 */
 const SINCE_TAIL_BYTES = 16 * 1024 * 1024
 /** 문자열 하나로 읽을 수 있는 크기 (읽는 사이 덧붙을 여유를 뺀다) */
@@ -131,6 +133,35 @@ export async function readLines(
 }
 
 /**
+ * 파일의 [0, end) 를 조각으로 끝에서부터 거꾸로 읽어 줄마다 onLine (줄바꿈 제외, 빈 줄 포함). onLine 이 true 면 멈춘다.
+ * 조각 버퍼 하나를 돌려 써 메모리가 조각(보다 긴 줄이면 그 줄) 크기에 머문다 — 그래서 line 은 onLine 안에서만 쓴다
+ */
+export async function readLinesBackward(handle: FileHandle, end: number, chunkBytes: number, onLine: (line: Buffer) => boolean): Promise<void> {
+  const buffer = Buffer.alloc(Math.min(chunkBytes, end))
+  /** 아직 줄의 처음을 못 본 뒤 조각들 (한 줄이 조각보다 길 수 있다) */
+  let pending: Buffer[] = []
+  for (let position = end; position > 0; ) {
+    const start = Math.max(0, position - chunkBytes)
+    const { bytesRead } = await handle.read(buffer, 0, position - start, start)
+    const bytes = buffer.subarray(0, bytesRead)
+    position = start
+    let lineEnd = bytes.length
+    let newline = bytes.lastIndexOf(NEWLINE)
+    while (newline >= 0) {
+      const head = bytes.subarray(newline + 1, lineEnd)
+      const line = pending.length > 0 ? Buffer.concat([head, ...pending]) : head
+      pending = []
+      if (onLine(line)) return
+      lineEnd = newline
+      newline = lineEnd > 0 ? bytes.lastIndexOf(NEWLINE, lineEnd - 1) : -1
+    }
+    // 복사한다 (버퍼는 다음 조각이 덮어쓴다)
+    if (lineEnd > 0) pending.unshift(Buffer.from(bytes.subarray(0, lineEnd)))
+  }
+  if (pending.length > 0) onLine(Buffer.concat(pending))
+}
+
+/**
  * 세션 jsonl 의 경로와 요약·백그라운드 shell 을 서버 메모리에 둔다. 세션 목록은 5초마다 다시 만드는데
  * 끝난 세션의 파일은 바뀌지 않으므로, 크기·수정 시각이 그대로면 다시 읽지 않고 재사용한다.
  * 일하는 세션의 jsonl 은 계속 덧붙고 수백 MB 가 되기도 해서, 커졌고 지난번 끝 바로 앞 바이트(GUARD_BYTES)가 그대로면
@@ -195,6 +226,24 @@ export class TranscriptCache {
       if (text === null) return null
       const isCovered = start === 0 || startsBefore(text, sinceMs)
       if (isCovered || bytes >= maxBytes) return { text, isCovered }
+    }
+  }
+
+  /** 끝에서부터 줄마다 onLine (true 면 멈춤, readLinesBackward). 없거나 도중에 못 읽으면 false. chunkBytes 는 테스트가 경계를 보려고 준다 */
+  async readBackward(sessionId: string, onLine: (line: Buffer) => boolean, chunkBytes = BACKWARD_CHUNK_BYTES): Promise<boolean> {
+    const found = await this.locate(sessionId)
+    if (!found) return false
+    try {
+      const handle = await open(found.path, 'r')
+      try {
+        await readLinesBackward(handle, found.stats.size, chunkBytes, onLine)
+        return true
+      } finally {
+        await handle.close()
+      }
+    } catch {
+      this.forget(sessionId)
+      return false
     }
   }
 
@@ -348,6 +397,11 @@ export async function findTranscriptFrom(sessionId: string, start: number): Prom
 /** jsonl 끝에서 sinceMs 뒤의 줄이 다 들어올 때까지 읽은 글 (TranscriptCache.readSince). 없으면 null */
 export async function findTranscriptSince(sessionId: string, sinceMs: number): Promise<TranscriptSince | null> {
   return transcripts.readSince(sessionId, sinceMs)
+}
+
+/** jsonl 을 끝에서부터 한 줄씩 onLine 에 준다 (true 면 멈춤, TranscriptCache.readBackward). 없거나 도중에 못 읽으면 false */
+export async function readTranscriptBackward(sessionId: string, onLine: (line: Buffer) => boolean): Promise<boolean> {
+  return transcripts.readBackward(sessionId, onLine)
 }
 
 /** jsonl 경로와 크기·수정 시각 (같은 경로 캐시로 찾는다). 없으면 null */

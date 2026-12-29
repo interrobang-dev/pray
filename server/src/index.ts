@@ -177,7 +177,7 @@ import { makeSendCode } from './mail.js'
 import { applyApprovalAnswered, applyApprovalDenied, applyHook, applyInterrupted, applyQuestionDenied, applyShellStarted, type HookPayload, type HookState } from './hookState.js'
 import { judgeSendNow, SEND_NOW_KEYS, type SendNowJudgement } from './sendNow.js'
 import { answerInterruptBox, decideInterrupt, isAwaitingFirstResponse, judgeInterrupt, type InterruptBox, type InterruptJudgement } from './interrupt.js'
-import { findLiveSession, findTranscriptAnalysis, findTranscriptFile, findTranscriptFrom, findTranscriptSince, findTranscriptSummary, isLiveSession, listLiveSessions, listSessions, projectsDir, sessionStatus, type TranscriptAnalysis } from './sessions.js'
+import { findLiveSession, findTranscriptAnalysis, findTranscriptFile, findTranscriptFrom, findTranscriptSince, findTranscriptSummary, isLiveSession, listLiveSessions, listSessions, projectsDir, readTranscriptBackward, sessionStatus, type TranscriptAnalysis } from './sessions.js'
 import { restConflict } from './rest.js'
 import {
   contentTypeOf,
@@ -304,7 +304,7 @@ const host = new HostClient()
 const tasks = new TaskStore(undefined, {
   onChange: () => taskLog.save(),
   onFinish: (task) => {
-    readTaskEnd(task, { summary: findTranscriptSummary, since: findTranscriptSince })
+    readTaskEnd(task, { summary: findTranscriptSummary, readBackward: readTranscriptBackward })
       .then((end) => tasks.setEnd(task.id, end))
       .catch((error: unknown) => console.error(`task 끝 문맥 크기·사용량 읽기 실패 (${task.id}): ${error}`))
   },

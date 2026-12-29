@@ -1,5 +1,6 @@
 import { open, readdir, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import { readLinesBackward } from './sessions.js'
 import type { TaskUsage } from './taskUsage.js'
 
 /**
@@ -94,25 +95,7 @@ const newState = (): FileState => ({ scanned: 0, byId: new Map(), anonymous: emp
 async function scanBackward(path: string, end: number, from: number, to: number, state: FileState): Promise<void> {
   const handle = await open(path, 'r')
   try {
-    let position = end
-    let carry: Buffer = Buffer.alloc(0)
-    while (position > 0) {
-      const start = Math.max(0, position - CHUNK_BYTES)
-      const chunk = Buffer.alloc(position - start)
-      await handle.read(chunk, 0, chunk.length, start)
-      position = start
-      const buffer = carry.length > 0 ? Buffer.concat([chunk, carry]) : chunk
-      // 맨 앞 조각은 줄 중간일 수 있어 다음 덩어리로 넘긴다 (파일 처음이면 그대로 한 줄)
-      let lineEnd = buffer.length
-      let index = buffer.lastIndexOf(NEWLINE, lineEnd - 1)
-      while (index >= 0) {
-        if (applyBackward(buffer.subarray(index + 1, lineEnd), from, to, state)) return
-        lineEnd = index
-        index = lineEnd > 0 ? buffer.lastIndexOf(NEWLINE, lineEnd - 1) : -1
-      }
-      carry = buffer.subarray(0, lineEnd)
-      if (position === 0 && carry.length > 0) applyBackward(carry, from, to, state)
-    }
+    await readLinesBackward(handle, end, CHUNK_BYTES, (line) => applyBackward(line, from, to, state))
   } finally {
     await handle.close()
   }
