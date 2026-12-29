@@ -39,6 +39,7 @@ import { formatDateTime, type AskQuestion, type ChatMessage, type ScheduledMessa
 import { isWorkOpen, type ChatStyle } from './appearance'
 import { appearance, subscribeTheme } from './theme'
 import { asPlainText, sentAsTextIds, unknownCommandTitle } from './unknownCommand'
+import { hasShellCommand, shellOutputTitle } from './shellMode'
 import { useMediaQuery } from './useMediaQuery'
 import { lastLoginNeededId } from './loginNeeded'
 import { AddAccountModal } from './Accounts'
@@ -395,6 +396,26 @@ function ToolBlock({ toolUse, searchKey = null }: { toolUse: ToolUse; searchKey?
       <pre>{JSON.stringify(toolUse.input, null, 2)}</pre>
       {toolUse.result !== null && <pre className="result">{toolUse.result}</pre>}
     </details>
+  )
+}
+
+/** 셸 모드(`!명령`) 출력: 짧으면 그대로, 길면 도구 줄처럼 접는다 (펼치면 안에서 스크롤). 실패는 빨강 */
+function ShellOutput({ output, isError }: { output: string; isError: boolean }) {
+  const title = shellOutputTitle(output)
+  return (
+    <div className={isError ? 'shell-output failed' : 'shell-output'}>
+      {isError && <div className="shell-failed">Failed</div>}
+      {!output ? (
+        <div className="shell-empty">No output</div>
+      ) : title ? (
+        <details>
+          <summary>{title}</summary>
+          <pre>{output}</pre>
+        </details>
+      ) : (
+        <pre>{output}</pre>
+      )}
+    </div>
   )
 }
 
@@ -825,6 +846,8 @@ interface PendingMessage {
   /** 보낸 시점에 이미 있던 메시지 ID. 같은 글을 전에 보낸 적이 있어도 그것과 맞추지 않게 뺀다 */
   knownIds: Set<string>
   isFailed: boolean
+  /** PENDING_TIMEOUT_MS 가 지난 셸 명령. 도는 동안 jsonl 에 아무것도 안 남아 작업이 끝날 때까지 둔다 */
+  isExpired?: boolean
 }
 
 /** 확인되지 않은 임시 말풍선을 조용히 없애기까지. `/help` 같은 슬래시 명령은 user 메시지로 안 남을 수 있다 */
@@ -1206,10 +1229,11 @@ const ChatRowView = memo(function ChatRowView({
   const isMarkable = isMarkableMessage(message)
   return (
     <div
-      className={`msg ${message.role}${message.isQueued ? ' queued' : ''}${isMarkable && isMarked ? ' marked' : ''}${highlightClass(message.id)}`}
+      className={`msg ${message.role}${message.shell ? ' shell-run' : ''}${message.isQueued ? ' queued' : ''}${isMarkable && isMarked ? ' marked' : ''}${highlightClass(message.id)}`}
       data-jump-key={message.id}
     >
       {message.text && <div className="text">{message.text}</div>}
+      {message.shell && message.shell.output !== null && <ShellOutput output={message.shell.output} isError={message.shell.isError === true} />}
       {message.isQueued && (
         <div className="queued-label">
           Queued
@@ -1835,6 +1859,11 @@ export function Chat({
     setPendings((current) => settlePendings(current, messages))
   }, [messages])
 
+  // 오래 걸린 셸 명령의 임시 말풍선: 작업이 끝났는데도 대화에 안 나타났으면 없앤다
+  useEffect(() => {
+    if (!isWorking && pendings.some((pending) => pending.isExpired)) setPendings((current) => current.filter((pending) => !pending.isExpired))
+  }, [isWorking, pendings])
+
   useEffect(() => {
     sessionIdRef.current = sessionId
     setCancellingId(null)
@@ -2062,7 +2091,15 @@ export function Chat({
     const knownIds = new Set(messages.map((message) => message.id))
     flushSync(() => setPendings((current) => [...current, { id: pendingId, text, knownIds, isFailed: false }]))
     scrollToBottom()
-    setTimeout(() => setPendings((current) => current.filter((pending) => pending.id !== pendingId || pending.isFailed)), PENDING_TIMEOUT_MS)
+    setTimeout(
+      () =>
+        setPendings((current) =>
+          hasShellCommand(text)
+            ? current.map((pending) => (pending.id === pendingId && !pending.isFailed ? { ...pending, isExpired: true } : pending))
+            : current.filter((pending) => pending.id !== pendingId || pending.isFailed),
+        ),
+      PENDING_TIMEOUT_MS,
+    )
     const markFailed = () =>
       setPendings((current) => current.map((pending) => (pending.id === pendingId ? { ...pending, isFailed: true } : pending)))
     // 글 전체를 한 번에 쓰고 잠시 뒤 Enter: 조각이나 \r 을 짧은 간격으로 이으면 claude 가 한 read 로 받아 \r 이 줄바꿈이 된다.
@@ -2480,10 +2517,10 @@ export function Chat({
             </OpenChatPath.Provider>
           </ChatImageSession.Provider>
           {pendings.map((pending) => (
-            <div key={`pending-${pending.id}`} className={`msg user pending${pending.isFailed ? ' failed' : ''}`}>
+            <div key={`pending-${pending.id}`} className={`msg user pending${pending.isFailed ? ' failed' : ''}${hasShellCommand(pending.text) ? ' shell-run' : ''}`}>
               <div className="text">{pending.text}</div>
               <div className="pending-label">
-                {pending.isFailed ? 'Send failed' : 'Sending'}
+                {pending.isFailed ? 'Send failed' : isWorking && hasShellCommand(pending.text) ? 'Running' : 'Sending'}
                 {pending.isFailed && (
                   <button type="button" className="pending-dismiss" aria-label="Dismiss" onClick={() => dismissPending(pending.id)}>
                     ×

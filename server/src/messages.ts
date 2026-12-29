@@ -48,6 +48,12 @@ export interface ChatMessage {
    * thinking 블록(jsonl `thinkingDisplay: "updates"`)의 짧은 요약으로만 남긴다. 화면은 작업 묶음 안에 넣고 답변으로 보지 않는다
    */
   isUpdate?: true
+  /**
+   * 셸 모드(`!명령`)로 실행한 명령과 출력 (role user, text 는 `!` + 명령). output 은 stdout·stderr 를 이은 글이고 출력 줄이 아직 없으면 null.
+   * isError 는 실패(0 아닌 종료 코드): Claude Code 는 실패하면 출력을 모두 stderr 칸에, 성공하면 stderr 도 stdout 칸에 적는다 (실측).
+   * 종료 코드는 남지 않아 출력 없이 실패한 명령은 가리지 못한다
+   */
+  shell?: { command: string; output: string | null; isError?: true }
 }
 
 /** instructions.jsonl 한 줄. 서버가 팀원 터미널에 지시를 보낼 때 남긴다 */
@@ -105,6 +111,27 @@ const PASTE_BLOCK = /\n{0,2}<pasted_content id="([0-9a-f]{4})">\n([\s\S]*?)\n<\/
 
 export function unwrapPastes(text: string): string {
   return text.replace(PASTE_BLOCK, '$2')
+}
+
+/** 셸 모드로 친 명령 줄 (`<bash-input>`. 글은 이스케이프 없이 그대로다)의 명령. 아니면 null */
+function shellInputOf(content: string): string | null {
+  return /^<bash-input>([\s\S]*)<\/bash-input>$/.exec(content)?.[1] ?? null
+}
+
+/** 셸 모드 출력 줄. stdout·stderr 는 `&`·`<`·`>` 가 엔티티로 바뀌어 있다. 긴 출력(약 30KB↑)은 Claude Code 가 파일 경로와 앞 2KB 만 남긴다 */
+function shellOutputOf(content: string): { output: string; isError: boolean } | null {
+  const match = /^<bash-stdout>([\s\S]*?)<\/bash-stdout><bash-stderr>([\s\S]*)<\/bash-stderr>$/.exec(content)
+  if (!match) return null
+  const [stdout, stderr] = match.slice(1).map((part) =>
+    part
+      .replace(/^<persisted-output>\n?|\n?<\/persisted-output>$/g, '')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&amp;', '&')
+      .replaceAll('\r\n', '\n')
+      .trimEnd(),
+  )
+  return { output: [stdout, stderr].filter(Boolean).join('\n'), isError: stderr !== '' }
 }
 
 interface QueueItem {
@@ -291,7 +318,8 @@ function promptAfter(lines: readonly (MessageLine | null)[], index: number): str
     if (line.type === 'queued-command') return typeof line.prompt === 'string' ? line.prompt : undefined
     if (line.type !== 'user') continue
     const { content } = line
-    if (typeof content === 'string') return content
+    // 셸 명령의 enqueue 에는 태그가 없다
+    if (typeof content === 'string') return shellInputOf(content) ?? content
     const texts = Array.isArray(content) ? content.map((block) => block.text!) : []
     if (texts.length > 0) return texts.join('\n')
   }
@@ -423,6 +451,8 @@ export function buildMessages(lines: readonly (MessageLine | null)[]): ChatMessa
   /** 대기열 (enqueue 순). 글이 없는 enqueue 도 dequeue 순서를 맞추려고 넣고 화면에는 안 낸다 */
   const queue: QueueState = { items: [], isAfterExit: false }
   const restored = restoredPromptLines(lines)
+  /** 출력 줄을 기다리는 셸 모드 명령 */
+  let openShell: ChatMessage['shell']
 
   for (const [index, line] of lines.entries()) {
     if (!line) continue
@@ -468,6 +498,21 @@ export function buildMessages(lines: readonly (MessageLine | null)[]): ChatMessa
       }
       // 응답 전 중지로 입력칸에 되돌아가 대화에서 빠진 글
       if (restored.has(index)) continue
+      if (typeof line.content === 'string') {
+        const command = shellInputOf(line.content)
+        if (command !== null) {
+          openShell = { command, output: null }
+          messages.push({ id: uuid, role: 'user', timestamp, text: `!${command}`, toolUses: [], shell: openShell })
+          continue
+        }
+        const result = openShell && shellOutputOf(line.content)
+        if (openShell && result) {
+          openShell.output = result.output
+          if (result.isError) openShell.isError = true
+          openShell = undefined
+          continue
+        }
+      }
       const user = userTextMessage(uuid, timestamp, line.content)
       // 중지 기록은 사람 쪽 글 줄로 남지만 사람 말이 아니다
       if (user && isInterruptText(user.text)) messages.push({ ...user, role: 'system', isInterrupt: true })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyApprovalAnswered, applyApprovalDenied, applyHook, applyInterrupted, applyQuestionDenied } from './hookState.js'
+import { applyApprovalAnswered, applyApprovalDenied, applyHook, applyInterrupted, applyQuestionDenied, applyShellStarted } from './hookState.js'
 
 const base = { session_id: 's1', cwd: 'D:/x' }
 const now = new Date('2026-10-20T00:00:00Z')
@@ -179,6 +179,23 @@ describe('applyApprovalAnswered and applyApprovalDenied', () => {
     expect(applyApprovalDenied(nextRequest, requestedAt, now)).toBe(nextRequest)
     expect(applyApprovalAnswered(undefined, requestedAt, now)).toBeUndefined()
     expect(applyApprovalDenied(undefined, requestedAt, now)).toBeUndefined()
+  })
+})
+
+describe('applyShellStarted', () => {
+  it('starts a turn from an ended turn or an unknown state, keeping the last words', () => {
+    const stopped = applyHook(undefined, { ...base, hook_event_name: 'Stop', last_assistant_message: '앞 차례' }, now)
+    const at = new Date('2026-10-21T00:00:00Z')
+    const started = { status: 'working', cwd: 'D:/x', pendingTool: null, workingSince: at.toISOString(), lastPromptAt: at.toISOString(), isInterrupted: false }
+    expect(applyShellStarted(stopped, 'D:/x', at)).toMatchObject({ ...started, lastAssistantText: '앞 차례' })
+    expect(applyShellStarted(undefined, 'D:/x', at)).toMatchObject({ ...started, lastAssistantText: null })
+  })
+
+  it('leaves a running turn (the command is queued) and an approval alone', () => {
+    const working = applyHook(undefined, { ...base, hook_event_name: 'UserPromptSubmit' }, now)
+    const waiting = applyHook(working, { ...base, hook_event_name: 'PermissionRequest', tool_name: 'Bash' }, now)
+    expect(applyShellStarted(working, 'D:/x')).toBe(working)
+    expect(applyShellStarted(waiting, 'D:/x')).toBe(waiting)
   })
 })
 

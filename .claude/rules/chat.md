@@ -12,6 +12,7 @@ paths:
   - "web/src/runningTools*.ts"
   - "web/src/teamTools*.ts"
   - "web/src/chatMarks*.ts"
+  - "web/src/shellMode*.ts"
   - "web/src/MarksButton.tsx"
   - "server/src/messages*.ts"
 ---
@@ -50,13 +51,18 @@ jsonl → 대화 메시지(서버 `messages.ts`)와 대화 탭(말풍선·입력
 - `web/src/chatWindow.ts` — 그리는 범위 계산 (`RENDER_STEP`·`REVEAL_MARGIN`, 시작 번호 `resolveStartIndex`, `windowStartAt`·`expandedStartIndex`·`startIndexRevealing`). 순수 함수, `chatWindow.test.ts`
 - `web/src/chatMarks.ts`·`MarksButton.tsx` — **말풍선 마크** (저장 → server-api.md). 대상: claude 답(`text` 줄)·내 말(`isMarkableMessage`). key = `data-jump-key`. **`MarkButton` 은 claude 답에만** — 내 말은 새로 못 하고 예전 마크는 `.marked`·마크 창에 남는다. 버튼은 오른쪽 위 끝(복사 버튼이 있으면 복사가 그 왼쪽), 마우스는 hover·마크했을 때만, 터치는 늘(말풍선 바깥). 세션마다 GET(SSE 없음), `setMark` 는 화면 먼저·요청은 순서대로 하나씩·실패면 되돌리고 맨 아래 한 줄. `MarksButton`(폴더 위 원 + 개수) 창: 대화 순서, 없는 것은 흐리게 "Message not found"(× 만). 줄 → `goToMark` = 점프와 같은 `revealRow`·`highlight`. `chatMarks.test.ts`
 
+- `web/src/shellMode.ts` — 셸 모드(`!` 로 시작하는 입력) 판정(`isShellMode`·`hasShellCommand`)과 출력 접기 제목(`shellOutputTitle`). 순수 함수, `shellMode.test.ts`
+
 ## 핵심 개념
+
+- **셸 모드 (`!명령`) 화면.** Claude Code 동작 실측·서버 규칙 → queue-interrupt.md. **입력 상자**: 앞뒤 공백을 뗀 글이 `!` 로 시작하면 테두리(`--shell`)·"Shell mode"·고정폭. `!` 만이면 보내지 않는다 (터미널 입력칸이 셸 모드로 남아 다음 글이 명령으로 실행된다). 첨부·인용 칩은 명령에 붙이지 않고 그대로 남긴다 (경로 줄이 명령으로 실행되고, 인용이 앞에 붙으면 셸 모드가 안 된다). 예약 버튼은 막는다. **말풍선**: `messages.ts` 가 `<bash-input>` 줄과 뒤따르는 출력 줄을 role user 메시지 하나(`text` = `!` + 명령, `shell` = 출력·실패)로 묶고 Chat 의 `ShellOutput` 이 그린다. 10줄·1,000자를 넘으면 `<details>` 로 접는다. 복사·검색은 명령만 대상이다 (도구 출력과 같다). **임시 말풍선**: jsonl 이 명령이 끝나야 적히므로 셸 명령은 15초가 지나도 작업 중인 동안 "Running" 으로 둔다
 
 - **`.messages` 의 flex 기준 크기는 `0px` 이다** (`flex: 1 1 0px`, style.css). `flex: 1` 의 0% 는 세로 flex 안에서 정해지지 않은 높이로 풀려 브라우저가 대화 내용 높이를 재는데, 입력 상자 레이아웃이 바뀔 때마다(글자 하나마다) 긴 대화 전체를 다시 재서 큰 세션은 글자당 레이아웃이 약 35ms 들었다 (2,700 메시지 가짜 대화. 0px 이면 약 3ms). 늘어난 크기는 같다 (작은·큰 대화·검색 막대·폰 폭에서 확인). `flex: 1` 로 되돌리지 않는다
 
 
 ## 확인하지 못한 것
 
+- 셸 모드는 실제 claude(node-pty)로 잰 꼴을 흉내낸 가짜 호스트 + 시험 서버 화면으로 봤다. 실제 Pray 웹 세션·트레이 창·실제 폰에서는 못 봤다
 - 트레이 앱 창·실제 폰(iOS Safari·Android Chrome)·Firefox 에서는 대화 탭을 보지 못했다 (headless 폰 에뮬레이션까지): 숫자·경로 강조·대화 모양, 곁가지 질문 카드·입력 상자의 가상 키보드, 복사 메뉴 터치·Word·메일·카카오톡에 붙인 모양, 첨부의 파일 선택, 관성 스크롤 중 위로 더 그리기·위치 보정
 - 한글 조합 중 Enter(입력 상자·대화 안 검색·곁가지 질문 카드)는 CDP 흉내(`Input.imeSetComposition`)로만 봤다. 흉내에서는 Enter 가 입력칸에 줄바꿈으로 들어갔다 (보내지는 않음)
 - 실제 claude 와 주고받는 흐름은 보지 못했다 (API 비용이 든다. 자동 검증은 `/help` 까지): 보내기(한 번에 쓰고 300ms 뒤 `\r`, 줄 세움 — 가짜 API 로 `/input` 순서·간격, node-pty 실측으로 claude 가 받는 쪽만), 첨부 경로를 확인 창 없이 Read 하는지·실제 클립보드(스크린샷·탐색기 파일 복사), 곁가지 질문 답이 카드에 오는 흐름, 실제 백그라운드 shell(긴 출력·끝나는 순간)과 Shells 출력 API, 질문 카드 Enter, 작업 중 표시기에서 끝난 도구 이름이 대화를 다시 받을 때까지 남는 시간·서브에이전트·백그라운드로 넘어간 도구, Stop 훅과 대화 기록 갱신의 순서

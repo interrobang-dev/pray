@@ -168,6 +168,8 @@ describe('팔레트', () => {
         const vars = paletteVars(palette.id, mode)
         const label = `${palette.id}/${mode}`
         expect(contrast(vars['relay-text'], vars['relay-bg']), label).toBeGreaterThanOrEqual(4.5)
+        // 입력 상자의 "Shell mode"
+        expect(contrast(vars.shell, vars.panel), label).toBeGreaterThanOrEqual(4.5)
         // Default 다크는 지금 색 그대로(흰 글자 / #b88a00 = 3.1)라 뺀다
         if (label !== 'default/dark') expect(contrast(vars['search-current-text'], vars['search-current-bg']), label).toBeGreaterThanOrEqual(4.5)
         expect(contrast(vars['on-red'], vars['red-fill']), label).toBeGreaterThanOrEqual(3.5)

@@ -614,6 +614,7 @@ export function expandPalette(core: PaletteCore, mode: Mode): Vars {
     overlay: isDark ? 'rgba(0, 0, 0, 0.55)' : rgba(text, 0.35),
     'scrollbar-thumb': rgba(text, isDark ? 0.2 : 0.22),
     'scrollbar-thumb-hover': rgba(text, isDark ? 0.36 : 0.4),
+    shell: core.markdown.code,
     'md-heading': core.markdown.heading,
     'md-code': core.markdown.code,
     'md-number': core.markdown.number,

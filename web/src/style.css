@@ -99,6 +99,7 @@
   --office-partition-base: #e9eaef;
   --office-space-label: #4a4f5c;
   /* 대화 마크다운 기본 글자 색: 제목·인라인 코드·숫자·파일 경로 (.chat-scope, .markdown .num·.path). 설정 창 Chat 탭 Colors 가 --chat-* 로 덮는다 */
+  --shell: #b3256e;
   --md-heading: #6a51a5;
   --md-code: #9e486a;
   --md-number: #9e5d38;
@@ -208,6 +209,7 @@
   --overlay: rgba(0, 0, 0, 0.55);
   --scrollbar-thumb: rgba(227, 229, 234, 0.2);
   --scrollbar-thumb-hover: rgba(227, 229, 234, 0.36);
+  --shell: #ff79b8;
   --md-heading: #ceadf1;
   --md-code: #eda7ba;
   --md-number: #e7b186;
@@ -6470,6 +6472,43 @@ li.group.drop-after::after {
 .tool pre.result {
   border-left: 3px solid var(--accent);
 }
+/* 셸 모드(`!명령`)로 실행한 명령과 출력 (Chat.tsx ShellOutput). 명령·출력은 고정폭, 긴 출력은 도구 줄처럼 접고 안에서 스크롤한다 */
+.msg.shell-run .text,
+.shell-output pre {
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: calc(12px * var(--font-scale));
+}
+.shell-output {
+  margin-top: 6px;
+  font-size: calc(12px * var(--font-scale));
+}
+.shell-output pre {
+  max-height: 240px;
+  overflow: auto;
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--code-bg);
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.shell-output summary {
+  cursor: pointer;
+}
+.shell-output details[open] summary {
+  margin-bottom: 4px;
+}
+.shell-output.failed pre {
+  border-left: 3px solid var(--red);
+}
+.shell-failed {
+  margin-bottom: 4px;
+  color: var(--error);
+}
+.shell-empty {
+  opacity: 0.75;
+}
 /* 복사 버튼 (CopyButton.tsx, 아이콘만). 자리는 부모 안 직속으로 정한다: claude·지시 말풍선은 위 모서리에 걸치고(글을 가리지 않는다),
    코드 블록은 오른쪽 위 안쪽(pre 오른쪽 padding 이 비워 둔다), 도구 줄은 summary 오른쪽 끝.
    마우스 기기는 올렸거나 포커스가 있을 때만 보이고, 터치 기기는 늘 흐리게 보인다 (아래 hover: none) */
@@ -7273,6 +7312,23 @@ li.group.drop-after::after {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* 셸 모드 (글이 `!` 로 시작): 상자 둘레와 표시 글자를 --shell 색으로, 글은 고정폭 */
+.composer.shell,
+.composer.shell:has(textarea:focus) {
+  box-shadow:
+    0 0 0 2px var(--shell),
+    var(--shadow-pop);
+}
+.composer.shell textarea {
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+}
+.composer .shell-note {
+  flex: 0 0 100%;
+  padding: 0 6px;
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 600;
+  color: var(--shell);
 }
 .composer .voice-note.recording {
   color: var(--red);
@@ -11584,6 +11640,7 @@ button.machine-row:hover:not(:disabled) {
   }
   .composer .composer-quote,
   .composer .attachments,
+  .composer .shell-note,
   .composer .voice-note {
     order: -2;
   }

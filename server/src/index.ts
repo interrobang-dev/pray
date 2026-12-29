@@ -174,7 +174,7 @@ import {
 import { isOwnPeerAddress, selfHostNames, Tailscale } from './tailscale.js'
 import { readAppVersion } from './appVersion.js'
 import { makeSendCode } from './mail.js'
-import { applyApprovalAnswered, applyApprovalDenied, applyHook, applyInterrupted, applyQuestionDenied, type HookPayload, type HookState } from './hookState.js'
+import { applyApprovalAnswered, applyApprovalDenied, applyHook, applyInterrupted, applyQuestionDenied, applyShellStarted, type HookPayload, type HookState } from './hookState.js'
 import { judgeSendNow, SEND_NOW_KEYS, type SendNowJudgement } from './sendNow.js'
 import { answerInterruptBox, decideInterrupt, isAwaitingFirstResponse, judgeInterrupt, type InterruptBox, type InterruptJudgement } from './interrupt.js'
 import { findLiveSession, findTranscript, findTranscriptAnalysis, findTranscriptFile, findTranscriptSummary, isLiveSession, listLiveSessions, listSessions, projectsDir, sessionStatus } from './sessions.js'
@@ -220,6 +220,7 @@ import { openFolderRejection, openInExplorer, revealFileRejection, selectInExplo
 import { areasOf, locateOpenPath, splitLineSuffix, type OtherArea } from './openPath.js'
 import { checkChatPaths, MAX_PATH_CHECKS } from './pathCheck.js'
 import { copyFileRejection, copyFileToClipboard } from './fileClipboard.js'
+import { ShellCommands } from './shellMode.js'
 import { attachInstructions, queuedPrompts, restoredPromptId, withoutQueued, type ChatMessage } from './messages.js'
 import { InstructionLogCache, MessageVersions, messageJsons, TranscriptMessageCache } from './messageCache.js'
 import { TranscriptWatcher } from './transcriptWatcher.js'
@@ -354,6 +355,8 @@ const interrupts = new Map<string, InterruptBox>()
  * 메모리에만 — 서버를 재시작하면 다음 글을 보낼 때까지 다시 보인다. exit·호스트 끊김 때 지운다 (resume 하면 그 글이 문맥에 들어간다)
  */
 const restoredPrompts = new Map<string, Set<string>>()
+/** 대화 입력 상자가 보낸 셸 모드 명령 (shellMode.ts). 대기열·되돌아온 글에 빠진 `!` 를 되돌린다. exit·호스트 끊김 때 지운다 */
+const shellCommands = new ShellCommands()
 /** 곁가지 질문(btw) 문답 (btw.ts). 세션마다 최근 20개. 메모리에만 */
 const btw = new BtwStore()
 /** 답을 기다리는 btw 요청의 시간 초과 타이머 (요청 ID → 세션·타이머) */
@@ -1064,6 +1067,10 @@ async function chatMessagesOf(sessionId: string): Promise<ChatMessage[]> {
   if (messages.some((m) => m.isQueued)) {
     const isPresent = host.sessions.some((s) => s.sessionId === sessionId) || (await isLiveSession(sessionId))
     if (!isPresent) messages = withoutQueued(messages)
+    messages = messages.map((m) => {
+      const text = m.isQueued && m.role === 'user' ? shellCommands.restore(sessionId, m.text) : m.text
+      return text === m.text ? m : { ...m, text }
+    })
   }
   const records = await instructionLog.recordsOf(sessionId)
   if (records.length === 0) return messages
@@ -2356,7 +2363,46 @@ app.post('/api/sessions/:id/input', (req, res) => {
   lastInputAt.set(req.params.id, Date.now())
   host.send({ type: 'input', sessionId: req.params.id, data })
   res.json({})
+  if (isTerminal !== true && shellCommands.onInput(req.params.id, data)) startShellTurn(req.params.id)
 })
+
+/** 셸 명령을 보낸 뒤 pid 기록을 보기 시작하기까지 (실측으로 1초 안에 busy 가 된다) 와 보는 간격 */
+const SHELL_WATCH_MS = 2_000
+
+/** 셸 모드 명령은 UserPromptSubmit 훅이 오지 않아 서버가 새 차례로 만든다 (작업 중 표시·[Stop]·모델 변경 막기가 보통 차례와 같게) */
+function startShellTurn(sessionId: string): void {
+  const session = host.sessions.find((s) => s.sessionId === sessionId)
+  const previous = hookStates.get(sessionId)
+  const next = session && applyShellStarted(previous, session.cwd)
+  if (!next || next === previous) return
+  hookStates.set(sessionId, next)
+  endRest(sessionId)
+  void broadcast()
+  setTimeout(() => void watchShellTurn(sessionId, next.workingSince), SHELL_WATCH_MS)
+}
+
+/**
+ * 셸 차례의 끝을 pid 기록으로도 본다: 터미널 탭의 Esc 나 설정 `respondToBashCommands: false` 에서는 Stop 이 오지 않아 working 으로 남는다.
+ * 아직 그 차례가 working 인데 Claude Code 가 쉬고 있으면 my-turn 으로 돌린다. 기록에 상태가 없는 옛 Claude Code 는 그만둔다. 요청 밖이라 던지지 않는다
+ */
+async function watchShellTurn(sessionId: string, turnStartedAt: string | null): Promise<void> {
+  try {
+    while (host.sessions.some((s) => s.sessionId === sessionId)) {
+      const activity = (await findLiveSession(sessionId))?.activity
+      const state = hookStates.get(sessionId)
+      if (!activity || state?.status !== 'working' || state.workingSince !== turnStartedAt) return
+      if (activity.status === 'idle' || activity.status === 'shell') {
+        const next = applyInterrupted(state, turnStartedAt)
+        if (next) hookStates.set(sessionId, next)
+        void broadcast()
+        return
+      }
+      await sleep(SHELL_WATCH_MS)
+    }
+  } catch (error) {
+    console.error(`셸 차례 보기 실패 (${sessionId.slice(0, 8)}): ${error}`)
+  }
+}
 
 /** 빈 입력칸의 ↑: 사람이 친 대기 메시지를 전부 입력칸에 꺼낸다 (Esc·Ctrl+C 는 작업 중인 차례를 멈추므로 쓰지 않는다) */
 const UP_KEY = '\x1b[A'
@@ -2416,8 +2462,14 @@ app.post('/api/sessions/:id/queue/cancel-last', async (req, res) => {
     return
   }
   const queued = queuedPrompts(jsonl)
-  if (queued.at(-1)?.text !== text) {
+  const shown = queued.map((item) => shellCommands.restore(sessionId, item.text))
+  if (shown.at(-1) !== text) {
     res.status(409).json({ message: 'Not the last queued message (claude may have received it)' })
+    return
+  }
+  // ↑ 는 같은 모드의 것만 꺼내고, 다시 넣으면 셸 명령이 보통 글로 간다 (실측)
+  if (queued.length > 1 && queued.some((item, index) => shown[index] !== item.text)) {
+    res.status(409).json({ message: "Can't cancel while a shell command is queued with other messages" })
     return
   }
   const progress: UnqueueProgress = { queued: queued.map((item) => item.raw), step: { kind: 'popping' } }
@@ -2518,7 +2570,7 @@ async function interruptRoute(req: Request<{ id: string }>, res: Response): Prom
       if (next) hookStates.set(sessionId, next)
     }
     // 비운 것이 확인된 글만 준다 (비우지 못했으면 아직 Claude Code 입력칸에 있어 화면에 넣으면 두 곳에 있게 된다)
-    const restoredText = box.isCleared ? box.restoredText : null
+    const restoredText = box.isCleared && box.restoredText !== null ? shellCommands.restore(sessionId, box.restoredText) : null
     res.json(restoredText !== null ? { outcome, text: restoredText } : { outcome })
     void broadcast()
     // 화면 입력칸으로 넘긴 글은 대화에서도 뺀다 (응답을 늦추지 않게 응답 뒤에). 중지 줄이 남은 것(stopped 등)은 claude 가 받은 글이라 둔다
@@ -6092,6 +6144,7 @@ host.on('reachable', (isReachable: boolean) => {
     suggestions.clear()
     unqueues.clear()
     restoredPrompts.clear()
+    shellCommands.clear()
     for (const { timer } of btwTimers.values()) clearTimeout(timer)
     btwTimers.clear()
     for (const sessionId of btw.clearAll()) broadcastBtw(sessionId)
@@ -6111,6 +6164,7 @@ function forgetSessionProcess(sessionId: string): void {
   suggestions.delete(sessionId)
   unqueues.delete(sessionId)
   restoredPrompts.delete(sessionId)
+  shellCommands.delete(sessionId)
   if (clearBtw(sessionId)) broadcastBtw(sessionId)
   tasks.markExited(sessionId)
   releaseQuestion(sessionId)

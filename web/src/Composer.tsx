@@ -7,6 +7,7 @@ import type { LiveShow } from './liveShow'
 import { LiveTyping } from './LiveTyping'
 import { ScheduleMessageModal } from './ScheduleMessageModal'
 import { ScreenControlModeButton, type ScreenControlMode } from './ScreenControlMode'
+import { hasShellCommand, isShellMode } from './shellMode'
 import type { ScheduledMessage } from './types'
 import { formatRecordTime, insertTranscript } from './voice'
 import { useVoiceInput, type VoiceState } from './voiceInput'
@@ -166,6 +167,10 @@ export function Composer({ ref, sessionId, isWritable, isAsking, isHandingOver, 
   const [quote, setQuoteState] = useState<ComposerQuote | null>(() => (composerDraft.quote?.sessionId === sessionId ? composerDraft.quote : null))
   /** 예약 보내기 창에 넘긴 최종 글과 그때 붙인 첨부 ID. 창이 닫혀 있으면 null */
   const [scheduleDraft, setScheduleDraft] = useState<{ text: string; attachmentIds: ReadonlySet<number> } | null>(null)
+  /** 셸 모드(`!` 로 시작. 보낼 때 앞 공백을 떼므로 뗀 글로 본다): 명령만 보내고 첨부·인용 칩은 남긴다 (첨부 경로 줄이 명령으로 실행되고, 인용이 앞에 붙으면 셸 모드가 안 된다) */
+  const isShell = isShellMode(draft.trim())
+  /** 보낼 것이 있는지 (첨부는 다 올라간 것만) */
+  const canSend = isShell ? hasShellCommand(draft.trim()) : Boolean(draft.trim()) || uploaded.length > 0
   const nextAttachmentIdRef = useRef(1)
   const composerRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -328,6 +333,13 @@ export function Composer({ ref, sessionId, isWritable, isAsking, isHandingOver, 
       onBtw(btw.question)
       return true
     }
+    if (isShell) {
+      if (!canSend || isLocked) return false
+      const command = draft.trim()
+      changeDraft('')
+      onSend(command, isNow)
+      return true
+    }
     // 인용은 칩만으로는 보내지 않는다 (글이나 첨부가 있어야 한다). 순서는 인용 → 글 → 첨부
     const body = withAttachmentPaths(draft.trim(), uploaded.map((attachment) => attachment.path))
     if (!body || isLocked || isUploading) return false
@@ -444,7 +456,12 @@ export function Composer({ ref, sessionId, isWritable, isAsking, isHandingOver, 
   if (!isWritable) return null
   return (
     <>
-    <form className="composer" onSubmit={submit}>
+    <form className={isShell ? 'composer shell' : 'composer'} onSubmit={submit}>
+      {isShell && (
+        <span className="shell-note" role="status" title="Runs the command directly in this session's folder, without asking claude. The output is added to the conversation.">
+          Shell mode
+        </span>
+      )}
       {quote && (
         <div className="composer-quote">
           <button type="button" className="composer-quote-go" onClick={() => onGoQuote(quote.key)} title="Go to the quoted message">
@@ -559,10 +576,10 @@ export function Composer({ ref, sessionId, isWritable, isAsking, isHandingOver, 
       <button
         type="button"
         className="schedule-open"
-        disabled={(!draft.trim() && uploaded.length === 0) || isLocked || isUploading}
+        disabled={!canSend || isLocked || isUploading || isShell}
         onClick={openSchedule}
         aria-label="Schedule send"
-        title={isUploading ? "Can't schedule while files are uploading" : 'Schedule send'}
+        title={isShell ? "Can't schedule a shell command" : isUploading ? "Can't schedule while files are uploading" : 'Schedule send'}
       >
         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
           <circle cx="12" cy="12" r="8.5" />
@@ -572,9 +589,9 @@ export function Composer({ ref, sessionId, isWritable, isAsking, isHandingOver, 
       <button
         type="submit"
         className="send"
-        disabled={(!draft.trim() && uploaded.length === 0) || isLocked || (isUploading && !parseBtwCommand(draft))}
+        disabled={!canSend || isLocked || (isUploading && !isShell && !parseBtwCommand(draft))}
         aria-label="Send"
-        title={isUploading ? "Can't send while files are uploading" : 'Send (Enter)'}
+        title={isShell ? 'Run (Enter)' : isUploading ? "Can't send while files are uploading" : 'Send (Enter)'}
       >
         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
           <path d="M3 3.5 21.5 12 3 20.5 3 13.6 14 12 3 10.4Z" fill="currentColor" stroke="currentColor" strokeWidth="1" strokeLinejoin="round" />

@@ -74,6 +74,25 @@ export function applyInterrupted(previous: HookState | undefined, turnStartedAt:
   return { ...previous, status: 'my-turn', pendingTool: null, updatedAt: now.toISOString(), workingSince: null, isInterrupted: true }
 }
 
+/**
+ * 대화 입력 상자에서 셸 모드(`!명령`)를 실행한 직후의 상태. UserPromptSubmit 훅이 오지 않아(실측) 서버가 새 차례로 working 을 만든다.
+ * 이미 작업 중(대기열에 들어간다)·승인 대기면 그대로 둔다. 끝은 Stop 훅이고, Stop 이 없는 때는 index.ts 의 watchShellTurn 이 푼다
+ */
+export function applyShellStarted(previous: HookState | undefined, cwd: string, now: Date = new Date()): HookState | undefined {
+  if (previous?.status === 'working' || previous?.status === 'needs-approval') return previous
+  return {
+    status: 'working',
+    cwd,
+    lastAssistantText: previous?.lastAssistantText ?? null,
+    pendingTool: null,
+    updatedAt: now.toISOString(),
+    workingSince: now.toISOString(),
+    statusBeforeEnd: null,
+    lastPromptAt: now.toISOString(),
+    isInterrupted: false,
+  }
+}
+
 export function applyHook(
   previous: HookState | undefined,
   payload: HookPayload,
