@@ -188,6 +188,35 @@ function analyzeWhole(jsonl: string) {
   return { summary: summarizeTranscript(jsonl), shells: runningShells(jsonl), backgroundTasks: runningBackgroundTasks(jsonl) }
 }
 
+describe('TranscriptCache.readFrom', () => {
+  const sessionId = 'abc'
+  let projects: string
+  let file: string
+
+  beforeEach(() => {
+    projects = mkdtempSync(join(tmpdir(), 'pray-transcripts-'))
+    mkdirSync(join(projects, 'p'))
+    file = join(projects, 'p', `${sessionId}.jsonl`)
+  })
+  afterEach(() => rmSync(projects, { recursive: true, force: true }))
+
+  it('reads only from the given byte and sees what was appended later', async () => {
+    writeFileSync(file, '가나\nold\n')
+    const cache = new TranscriptCache(projects)
+    expect(await cache.readFrom(sessionId, 7)).toBe('old\n')
+    appendFileSync(file, 'new\n')
+    expect(await cache.readFrom(sessionId, 7)).toBe('old\nnew\n')
+    expect(await cache.readFrom(sessionId, 0)).toBe('가나\nold\nnew\n')
+  })
+
+  it('is empty past the end and null without a file', async () => {
+    writeFileSync(file, 'old\n')
+    const cache = new TranscriptCache(projects)
+    expect(await cache.readFrom(sessionId, 100)).toBe('')
+    expect(await cache.readFrom('none', 0)).toBeNull()
+  })
+})
+
 describe('TranscriptCache appends', () => {
   let projects: string
   let path: string

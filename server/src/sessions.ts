@@ -137,6 +137,28 @@ export class TranscriptCache {
     }
   }
 
+  /**
+   * start 바이트부터 끝까지. 없으면 null. read 는 512MB(V8 문자열 한계)를 넘는 파일에서 실패해 null 이라, 덧붙은 끝만 보면 되는 곳은 이것을 쓴다.
+   * start 가 줄·글자 중간이면 첫 줄은 깨져 있다
+   */
+  async readFrom(sessionId: string, start: number): Promise<string | null> {
+    const found = await this.locate(sessionId)
+    if (!found) return null
+    try {
+      const handle = await open(found.path, 'r')
+      try {
+        const buffer = Buffer.alloc(Math.max(0, found.stats.size - start))
+        const { bytesRead } = await handle.read(buffer, 0, buffer.length, start)
+        return buffer.toString('utf8', 0, bytesRead)
+      } finally {
+        await handle.close()
+      }
+    } catch {
+      this.forget(sessionId)
+      return null
+    }
+  }
+
   /** jsonl 경로와 지금 크기·수정 시각 (내용은 읽지 않는다). 없으면 null */
   async file(sessionId: string): Promise<{ path: string; size: number; mtimeMs: number } | null> {
     const found = await this.locate(sessionId)
@@ -280,6 +302,11 @@ const transcripts = new TranscriptCache(projectsDir)
 
 export async function findTranscript(sessionId: string): Promise<string | null> {
   return transcripts.read(sessionId)
+}
+
+/** jsonl 의 start 바이트부터 끝까지 (큰 파일도 읽는다). 없으면 null */
+export async function findTranscriptFrom(sessionId: string, start: number): Promise<string | null> {
+  return transcripts.readFrom(sessionId, start)
 }
 
 /** jsonl 경로와 크기·수정 시각 (같은 경로 캐시로 찾는다). 없으면 null */

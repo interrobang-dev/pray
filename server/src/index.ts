@@ -177,7 +177,7 @@ import { makeSendCode } from './mail.js'
 import { applyApprovalAnswered, applyApprovalDenied, applyHook, applyInterrupted, applyQuestionDenied, applyShellStarted, type HookPayload, type HookState } from './hookState.js'
 import { judgeSendNow, SEND_NOW_KEYS, type SendNowJudgement } from './sendNow.js'
 import { answerInterruptBox, decideInterrupt, isAwaitingFirstResponse, judgeInterrupt, type InterruptBox, type InterruptJudgement } from './interrupt.js'
-import { findLiveSession, findTranscript, findTranscriptAnalysis, findTranscriptFile, findTranscriptSummary, isLiveSession, listLiveSessions, listSessions, projectsDir, sessionStatus } from './sessions.js'
+import { findLiveSession, findTranscript, findTranscriptAnalysis, findTranscriptFile, findTranscriptFrom, findTranscriptSummary, isLiveSession, listLiveSessions, listSessions, projectsDir, sessionStatus } from './sessions.js'
 import { restConflict } from './rest.js'
 import {
   contentTypeOf,
@@ -2364,6 +2364,9 @@ app.post('/api/sessions/:id/input', (req, res) => {
   host.send({ type: 'input', sessionId: req.params.id, data })
   res.json({})
   if (isTerminal !== true && shellCommands.onInput(req.params.id, data)) startShellTurn(req.params.id)
+  // 터미널 탭의 Esc 로 멈춘 차례에도 Stop 훅이 오지 않는다. 멈추지 않는 Esc(목록 닫기 등)면 계속 busy 라 working 그대로다
+  const state = hookStates.get(req.params.id)
+  if (isTerminal === true && data === ESC_KEY && state?.status === 'working') void watchShellTurn(req.params.id, state.workingSince)
 })
 
 /** 셸 명령을 보낸 뒤 pid 기록을 보기 시작하기까지 (실측으로 1초 안에 busy 가 된다) 와 보는 간격 */
@@ -2382,7 +2385,7 @@ function startShellTurn(sessionId: string): void {
 }
 
 /**
- * 셸 차례의 끝을 pid 기록으로도 본다: 터미널 탭의 Esc 나 설정 `respondToBashCommands: false` 에서는 Stop 이 오지 않아 working 으로 남는다.
+ * 셸 차례와 터미널 탭에서 Esc 를 누른 차례의 끝을 pid 기록으로도 본다: 터미널 탭의 Esc 나 설정 `respondToBashCommands: false` 에서는 Stop 이 오지 않아 working 으로 남는다.
  * 아직 그 차례가 working 인데 Claude Code 가 쉬고 있으면 my-turn 으로 돌린다. 기록에 상태가 없는 옛 Claude Code 는 그만둔다. 요청 밖이라 던지지 않는다
  */
 async function watchShellTurn(sessionId: string, turnStartedAt: string | null): Promise<void> {
@@ -2511,6 +2514,13 @@ const ESC_KEY = '\x1b'
 /** Esc 뒤 jsonl 에 중지가 적히기를 기다리는 시간 (실측은 0.1초 안). 안 적히면 응답 전 중지였는지로 가린다 (interrupt.ts) */
 const INTERRUPT_RECORD_TIMEOUT_MS = 3_000
 const INTERRUPT_POLL_MS = 100
+/** 중지·거절 판정에 읽는 jsonl 끝부분. 전체를 읽으면 512MB 를 넘는 세션에서 실패해 늘 unknown 이고 working 이 남는다 */
+const INTERRUPT_TAIL_BYTES = 16 * 1024 * 1024
+
+/** Esc 를 보내기 전 jsonl 끝부분의 시작 바이트. 뒤에 다시 읽을 때도 같은 자리부터 읽어야 줄 번호가 맞는다 */
+async function interruptTailStart(sessionId: string): Promise<number> {
+  return Math.max(0, ((await findTranscriptFile(sessionId))?.size ?? 0) - INTERRUPT_TAIL_BYTES)
+}
 
 /**
  * 작업 중인 claude 를 멈춘다 (pty 에 Esc 하나). 근무 중인 웹 세션이 working 이고 승인 대기·질문 중·대기 메시지 취소 중이 아닐 때만
@@ -2537,7 +2547,8 @@ async function interruptRoute(req: Request<{ id: string }>, res: Response): Prom
   const box: InterruptBox = { restoredText: null, isCleared: false }
   interrupts.set(sessionId, box)
   try {
-    const jsonl = (await findTranscript(sessionId)) ?? ''
+    const tailStart = await interruptTailStart(sessionId)
+    const jsonl = (await findTranscriptFrom(sessionId, tailStart)) ?? ''
     // 위 await 사이에 차례가 끝났거나 질문·대기 취소가 시작됐을 수 있어 다시 본다
     const lateConflict = interruptConflict(sessionId)
     if (lateConflict) {
@@ -2556,7 +2567,7 @@ async function interruptRoute(req: Request<{ id: string }>, res: Response): Prom
     const deadline = Date.now() + INTERRUPT_RECORD_TIMEOUT_MS
     // 돌아온 글을 비웠으면 jsonl 에 남을 것이 없어 기다리지 않는다
     while (!box.isCleared) {
-      judgement = judgeInterrupt((await findTranscript(sessionId)) ?? '', fromLine)
+      judgement = judgeInterrupt((await findTranscriptFrom(sessionId, tailStart)) ?? '', fromLine)
       if (judgement !== 'unknown' || Date.now() >= deadline) break
       await sleep(INTERRUPT_POLL_MS)
     }
@@ -3006,7 +3017,8 @@ async function approvalRoute(req: Request<{ id: string }>, res: Response): Promi
   }
   approvals.add(sessionId)
   try {
-    const jsonl = (await findTranscript(sessionId)) ?? ''
+    const tailStart = await interruptTailStart(sessionId)
+    const jsonl = (await findTranscriptFrom(sessionId, tailStart)) ?? ''
     // 위 await 사이에 터미널에서 답했거나 새 승인 요청이 왔을 수 있어 다시 본다
     const lateConflict = approvalConflict(sessionId) ?? (hookStates.get(sessionId)?.updatedAt !== requestedAt ? 'The approval request changed' : null)
     if (lateConflict) {
@@ -3022,7 +3034,7 @@ async function approvalRoute(req: Request<{ id: string }>, res: Response): Promi
     let judgement: InterruptJudgement = 'unknown'
     const deadline = Date.now() + INTERRUPT_RECORD_TIMEOUT_MS
     while (true) {
-      judgement = judgeInterrupt((await findTranscript(sessionId)) ?? '', fromLine)
+      judgement = judgeInterrupt((await findTranscriptFrom(sessionId, tailStart)) ?? '', fromLine)
       if (judgement !== 'unknown' || Date.now() >= deadline) break
       await sleep(INTERRUPT_POLL_MS)
     }
