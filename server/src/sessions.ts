@@ -1,4 +1,5 @@
-import { open, readdir, readFile, stat, type FileHandle } from 'node:fs/promises'
+import { open, readdir, stat, type FileHandle } from 'node:fs/promises'
+import { constants } from 'node:buffer'
 import type { Stats } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
@@ -21,8 +22,10 @@ import {
   newBackgroundState,
   runningBackgroundTasksOf,
   runningShellsOf,
+  shellsOf,
   type BackgroundState,
   type BackgroundTask,
+  type ShellRecord,
 } from './shells.js'
 import { turnEndStatus, type TurnEndFacts } from './turnEnd.js'
 import { isResting } from './rest.js'
@@ -40,6 +43,8 @@ const sessionsDir = join(claudeDir, 'sessions')
 export interface TranscriptAnalysis {
   summary: TranscriptSummary
   shells: Shell[]
+  /** 끝난 것까지 전부 (출력 파일 경로 포함. shell 출력 API 용이라 화면에 내보내지 않는다) */
+  shellRecords: ShellRecord[]
   backgroundTasks: BackgroundTask[]
 }
 
@@ -48,6 +53,10 @@ const GUARD_BYTES = 256
 /** 한 번에 읽는 바이트. 조각 사이에 이벤트 루프가 돈다 (처음 읽는 큰 jsonl 이 다른 요청을 오래 막지 않게) */
 export const READ_CHUNK_BYTES = 4 * 1024 * 1024
 const NEWLINE = 0x0a
+/** readSince 가 처음 읽는 끝부분. 큰 세션에서는 20분 남짓일 때도 있어(도구 결과·그림) 모자라면 4배씩 늘린다 */
+const SINCE_TAIL_BYTES = 16 * 1024 * 1024
+/** 문자열 하나로 읽을 수 있는 크기 (읽는 사이 덧붙을 여유를 뺀다) */
+const MAX_TEXT_BYTES = constants.MAX_STRING_LENGTH - 16 * 1024 * 1024
 
 interface CachedSummary {
   /** 읽기 직전 stat 값 (파일이 읽는 사이 줄었으면 실제로 읽은 끝) */
@@ -60,6 +69,27 @@ interface CachedSummary {
   transcript: TranscriptState
   background: BackgroundState
   analysis: TranscriptAnalysis
+}
+
+/** 끝부분을 어떤 시각까지 거슬러 읽은 것. isCovered = 그 시각 뒤의 줄이 다 들어 있다 */
+export interface TranscriptSince {
+  text: string
+  isCovered: boolean
+}
+
+/** 첫 claude 응답 줄이 sinceMs 보다 앞인지 (jsonl 은 시간순으로 덧붙는다. 대기 메시지 첨부의 시각은 보낸 때라 보지 않는다) */
+function startsBefore(text: string, sinceMs: number): boolean {
+  for (let start = 0; start < text.length; ) {
+    const newline = text.indexOf('\n', start)
+    const end = newline < 0 ? text.length : newline
+    const line = text.slice(start, end)
+    start = end + 1
+    if (!line.includes('"assistant"')) continue
+    const record = parseRecord(line)
+    if (record?.type !== 'assistant' || typeof record.timestamp !== 'string') continue
+    return Date.parse(record.timestamp) < sinceMs
+  }
+  return false
 }
 
 /**
@@ -125,21 +155,9 @@ export class TranscriptCache {
     this.readChunkBytes = readChunkBytes
   }
 
-  /** 파일 내용 전체. 없으면 null */
-  async read(sessionId: string): Promise<string | null> {
-    const found = await this.locate(sessionId)
-    if (!found) return null
-    try {
-      return await readFile(found.path, 'utf8')
-    } catch {
-      this.forget(sessionId)
-      return null
-    }
-  }
-
   /**
-   * start 바이트부터 끝까지. 없으면 null. read 는 512MB(V8 문자열 한계)를 넘는 파일에서 실패해 null 이라, 덧붙은 끝만 보면 되는 곳은 이것을 쓴다.
-   * start 가 줄·글자 중간이면 첫 줄은 깨져 있다
+   * start 바이트부터 끝까지. 없으면 null. 파일 전체는 512MB(V8 문자열 한계)를 넘으면 문자열로 못 읽어, 덧붙은 끝만 보면 되는 곳은 이것을 쓴다.
+   * start 가 줄·글자 중간이면 그 잘린 첫 줄은 버린다
    */
   async readFrom(sessionId: string, start: number): Promise<string | null> {
     const found = await this.locate(sessionId)
@@ -147,15 +165,36 @@ export class TranscriptCache {
     try {
       const handle = await open(found.path, 'r')
       try {
-        const buffer = Buffer.alloc(Math.max(0, found.stats.size - start))
-        const { bytesRead } = await handle.read(buffer, 0, buffer.length, start)
-        return buffer.toString('utf8', 0, bytesRead)
+        // 한 바이트 앞부터 읽어 그것이 줄바꿈이면 start 가 줄의 처음이다
+        const from = Math.max(0, start - 1)
+        const buffer = Buffer.alloc(Math.max(0, found.stats.size - from))
+        const { bytesRead } = await handle.read(buffer, 0, buffer.length, from)
+        const bytes = buffer.subarray(0, bytesRead)
+        if (start <= 0) return bytes.toString('utf8')
+        const newline = bytes.indexOf(NEWLINE)
+        return newline < 0 ? '' : bytes.toString('utf8', newline + 1)
       } finally {
         await handle.close()
       }
     } catch {
       this.forget(sessionId)
       return null
+    }
+  }
+
+  /**
+   * 끝에서부터 sinceMs 뒤의 줄이 다 들어올 때까지 읽은 글. 없거나 못 읽으면 null.
+   * 문자열 한계까지 읽어도 못 미치면 isCovered false. 크기 인자는 테스트가 작은 파일로 경계를 보려고 준다
+   */
+  async readSince(sessionId: string, sinceMs: number, tailBytes = SINCE_TAIL_BYTES, maxBytes = MAX_TEXT_BYTES): Promise<TranscriptSince | null> {
+    const file = await this.file(sessionId)
+    if (!file) return null
+    for (let bytes = tailBytes; ; bytes *= 4) {
+      const start = Math.max(0, file.size - Math.min(bytes, maxBytes))
+      const text = await this.readFrom(sessionId, start)
+      if (text === null) return null
+      const isCovered = start === 0 || startsBefore(text, sinceMs)
+      if (isCovered || bytes >= maxBytes) return { text, isCovered }
     }
   }
 
@@ -215,7 +254,7 @@ export class TranscriptCache {
         guard: Buffer.alloc(0),
         transcript: newTranscriptState(),
         background: newBackgroundState(),
-        analysis: { summary: summaryOf(newTranscriptState()), shells: [], backgroundTasks: [] },
+        analysis: { summary: summaryOf(newTranscriptState()), shells: [], shellRecords: [], backgroundTasks: [] },
       }
       return await this.append(handle, fresh, size, mtimeMs)
     } finally {
@@ -246,6 +285,7 @@ export class TranscriptCache {
     entry.analysis = {
       summary: summaryOf(finalTranscript),
       shells: runningShellsOf(finalBackground),
+      shellRecords: shellsOf(finalBackground),
       backgroundTasks: runningBackgroundTasksOf(finalBackground),
     }
     // 읽는 사이 파일이 줄었으면 실제로 읽은 끝을 크기로 둔다 (다음 번에 크기가 달라 다시 본다)
@@ -300,13 +340,14 @@ export class TranscriptCache {
 
 const transcripts = new TranscriptCache(projectsDir)
 
-export async function findTranscript(sessionId: string): Promise<string | null> {
-  return transcripts.read(sessionId)
-}
-
-/** jsonl 의 start 바이트부터 끝까지 (큰 파일도 읽는다). 없으면 null */
+/** jsonl 의 start 바이트부터 끝까지 (잘린 첫 줄은 버린다). 없으면 null */
 export async function findTranscriptFrom(sessionId: string, start: number): Promise<string | null> {
   return transcripts.readFrom(sessionId, start)
+}
+
+/** jsonl 끝에서 sinceMs 뒤의 줄이 다 들어올 때까지 읽은 글 (TranscriptCache.readSince). 없으면 null */
+export async function findTranscriptSince(sessionId: string, sinceMs: number): Promise<TranscriptSince | null> {
+  return transcripts.readSince(sessionId, sinceMs)
 }
 
 /** jsonl 경로와 크기·수정 시각 (같은 경로 캐시로 찾는다). 없으면 null */

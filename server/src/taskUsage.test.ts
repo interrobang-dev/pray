@@ -60,18 +60,27 @@ describe('readTaskEnd', () => {
     const reads: string[] = []
     const end = await readTaskEnd(task, {
       summary: async (id) => (reads.push(`summary ${id}`), { contextTokens: 4200 }),
-      text: async (id) => (reads.push(`text ${id}`), text),
+      since: async (id, sinceMs) => (reads.push(`since ${id} ${sinceMs}`), { text, isCovered: true }),
     })
     expect(end).toEqual({
       contextTokens: 4200,
       usage: { inputTokens: 5, outputTokens: 6, cacheCreationTokens: 7, cacheReadTokens: 8, turns: 1 },
       model: 'claude-opus-5-5',
     })
-    expect(reads.sort()).toEqual(['summary m1', 'text m1'])
+    expect(reads.sort()).toEqual([`since m1 ${Date.parse(SINCE)}`, 'summary m1'])
+  })
+
+  it('gives no usage rather than a partial sum when the read did not reach the task start', async () => {
+    const text = assistant('2026-11-01T10:00:05Z', { id: 'a', model: 'claude-opus-5-5', usage: usage(5, 6, 7, 8) })
+    expect(await readTaskEnd(task, { summary: async () => null, since: async () => ({ text, isCovered: false }) })).toEqual({
+      contextTokens: null,
+      usage: null,
+      model: 'claude-opus-5-5',
+    })
   })
 
   it('gives nulls when the transcript is missing', async () => {
-    expect(await readTaskEnd(task, { summary: async () => null, text: async () => null })).toEqual({
+    expect(await readTaskEnd(task, { summary: async () => null, since: async () => null })).toEqual({
       contextTokens: null,
       usage: null,
       model: null,

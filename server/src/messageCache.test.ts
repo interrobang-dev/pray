@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { firstDifference, InstructionLogCache, messageJsons, MessageVersions, TranscriptMessageCache, versionOf } from './messageCache.js'
-import { attachInstructions, parseMessages, withoutQueued, type ChatMessage, type InstructionRecord } from './messages.js'
+import { attachInstructions, parseMessages, queuedPrompts, withoutQueued, type ChatMessage, type InstructionRecord } from './messages.js'
 
 const line = (record: unknown) => `${JSON.stringify(record)}\n`
 const user = (uuid: string, content: unknown) => line({ type: 'user', uuid, timestamp: uuid, message: { role: 'user', content } })
@@ -39,6 +39,31 @@ describe('TranscriptMessageCache', () => {
     expect(messages).toEqual(parseMessages(readFileSync(file, 'utf8')))
     return messages!
   }
+
+  async function queued() {
+    const { size, mtimeMs } = statSync(path)
+    return cache.queued(path, size, mtimeMs)
+  }
+
+  it('queued: finds a queued message far before the end and where the finished lines end', async () => {
+    cache = new TranscriptMessageCache(2, 64)
+    writeFileSync(path, enqueue('오래 전 대기') + user('u1', 'x'.repeat(1000)) + enqueue('둘째'))
+    const first = await queued()
+    expect(first).toEqual({ prompts: queuedPrompts(readFileSync(path, 'utf8')), end: statSync(path).size })
+    expect(first!.prompts.map((p) => p.text)).toEqual(['오래 전 대기', '둘째'])
+    // 덜 쓰인 마지막 줄은 끝 위치에 넣지 않는다 (키를 보낸 뒤 그 줄부터 본다)
+    appendFileSync(path, dequeue() + user('u2', '오래 전 대기') + '{"type":"queue-op')
+    const second = await queued()
+    expect(second!.prompts.map((p) => p.text)).toEqual(['둘째'])
+    expect(readFileSync(path).subarray(second!.end).toString()).toBe('{"type":"queue-op')
+    // 해석되는 마지막 줄은 줄바꿈이 없어도 센다
+    writeFileSync(path, enqueue('하나').trimEnd())
+    expect(await queued()).toEqual({ prompts: [{ raw: '하나', text: '하나' }], end: 0 })
+  })
+
+  it('queued: is null when the file cannot be read', async () => {
+    expect(await cache.queued(join(dir, 'none.jsonl'), 10, 0)).toBeNull()
+  })
 
   it('reads only what was appended and still matches a full parse when earlier messages change', async () => {
     writeFileSync(path, user('u1', '안녕') + assistant('a1', 'm1', [{ type: 'text', text: '볼게요' }]))

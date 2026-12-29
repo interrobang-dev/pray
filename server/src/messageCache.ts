@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { open, readFile, stat, type FileHandle } from 'node:fs/promises'
-import { buildMessages, MessageLineParser, parseInstructionLog, type ChatMessage, type InstructionRecord } from './messages.js'
+import { buildMessages, MessageLineParser, parseInstructionLog, queuedPromptsOf, type ChatMessage, type InstructionRecord, type MessageLine, type QueuedPrompt } from './messages.js'
 import { READ_CHUNK_BYTES, readLines } from './sessions.js'
 
 /**
@@ -18,7 +18,14 @@ interface ParsedTranscript {
   /** committedBytes 바로 앞 최대 256바이트 (복사본). 덧붙은 것만 읽을 때 앞부분이 그대로인지 본다 */
   guard: Buffer
   parser: MessageLineParser
+  /** 덜 쓰였을 수 있는 마지막 줄 (해석이 안 되면 null) */
+  tailLine: MessageLine | null
   messages: ChatMessage[]
+}
+
+/** 끝난 줄과 마지막 줄 */
+function linesOf({ parser, tailLine }: ParsedTranscript): readonly (MessageLine | null)[] {
+  return tailLine ? [...parser.lines, tailLine] : parser.lines
 }
 
 /**
@@ -43,6 +50,19 @@ export class TranscriptMessageCache {
 
   /** size·mtimeMs 는 읽기 직전 stat 값이고 그 크기까지만 읽는다 (그 뒤 덧붙은 것은 다음 번에). 파일을 못 읽으면 null */
   async read(path: string, size: number, mtimeMs: number): Promise<ChatMessage[] | null> {
+    return (await this.entryOf(path, size, mtimeMs))?.messages ?? null
+  }
+
+  /**
+   * 대기 중인 사람 쪽 글(queuedPrompts 와 같다)과 그것을 본 끝난 줄의 끝 바이트. 못 읽으면 null.
+   * 대기 글은 파일 끝에서 멀리 있을 수도 있어 끝부분이 아니라 전체를 해석한 줄로 본다. 키를 보낸 뒤의 결말은 end 부터 읽는다
+   */
+  async queued(path: string, size: number, mtimeMs: number): Promise<{ prompts: QueuedPrompt[]; end: number } | null> {
+    const entry = await this.entryOf(path, size, mtimeMs)
+    return entry && { prompts: queuedPromptsOf(linesOf(entry)), end: entry.committedBytes }
+  }
+
+  private async entryOf(path: string, size: number, mtimeMs: number): Promise<ParsedTranscript | null> {
     for (let running = this.updating.get(path); running; running = this.updating.get(path)) {
       await running.catch(() => {})
       // 기다리는 사이 앞의 것이 더 길게 읽었을 수 있어, 받은 크기로 되돌아가지 않게 다시 stat 한다
@@ -68,7 +88,7 @@ export class TranscriptMessageCache {
       if (this.entries.size <= this.maxEntries) break
       this.entries.delete(oldest)
     }
-    return entry.messages
+    return entry
   }
 
   private async update(path: string, size: number, mtimeMs: number, cached: ParsedTranscript | undefined): Promise<ParsedTranscript | null> {
@@ -82,7 +102,7 @@ export class TranscriptMessageCache {
           // 읽는 사이 줄었으면(size 까지 못 읽음) 처음부터 다시 읽는다
           if (bytesRead === guard.length && guard.equals(cached.guard) && (await this.append(handle, cached, size, mtimeMs)) === size) return cached
         }
-        const fresh: ParsedTranscript = { size, mtimeMs, committedBytes: 0, guard: Buffer.alloc(0), parser: new MessageLineParser(), messages: [] }
+        const fresh: ParsedTranscript = { size, mtimeMs, committedBytes: 0, guard: Buffer.alloc(0), parser: new MessageLineParser(), tailLine: null, messages: [] }
         await this.append(handle, fresh, size, mtimeMs)
         return fresh
       } finally {
@@ -101,7 +121,8 @@ export class TranscriptMessageCache {
       entry.parser.push(line),
     )
     const tailLine = entry.parser.peek(tail.toString('utf8'))
-    entry.messages = buildMessages(tailLine ? [...entry.parser.lines, tailLine] : entry.parser.lines)
+    entry.tailLine = tailLine
+    entry.messages = buildMessages(linesOf(entry))
     entry.committedBytes = committedBytes
     entry.guard = guard
     entry.size = size

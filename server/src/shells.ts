@@ -198,7 +198,7 @@ function scanBackground(jsonl: string): BackgroundState {
 }
 
 /** 상태의 shell 들 (시작 순, 복사본) */
-function shellsOf(state: BackgroundState): ShellRecord[] {
+export function shellsOf(state: BackgroundState): ShellRecord[] {
   return [...state.shells.values()].map((shell) => ({ ...shell }))
 }
 

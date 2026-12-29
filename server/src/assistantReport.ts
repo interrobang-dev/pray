@@ -152,7 +152,7 @@ function promptTextOf(prompt: unknown): string | null {
 }
 
 /** 지켜보기 시작 시각보다 이만큼 앞 줄까지 본다 (서버·Claude Code 시각이 같은 PC 라 작은 여유만) */
-const TRACE_SLACK_MS = 5_000
+export const TRACE_SLACK_MS = 5_000
 
 /**
  * 지시 글이 대기열을 거쳤는지 jsonl 로 본다 (sinceMs 뒤 줄만). 대기열에 넣으면 `queue-operation` enqueue(content),

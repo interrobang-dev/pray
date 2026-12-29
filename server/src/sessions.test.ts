@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { isBusy } from './switchImpact.js'
 import type { TurnEndFacts } from './turnEnd.js'
 import { summarizeTranscript, type TurnOutcome } from './transcript.js'
-import { runningBackgroundTasks, runningShells } from './shells.js'
+import { parseShells, runningBackgroundTasks, runningShells } from './shells.js'
 import { compareByCreatedAt, displayStatus, PREVIEW_TEXT_LIMIT, previewText, sessionStatus, TranscriptCache } from './sessions.js'
 import { clipStatusText } from './teamMembers.js'
 import { noticeBody, type NotifySession } from '@pray/host/sessionNotice'
@@ -48,8 +48,8 @@ describe('TranscriptCache', () => {
     expect((await cache.summarize(SESSION))?.title).toBe('AAAA')
     writeSameStat(path, 'BBBB')
     expect((await cache.summarize(SESSION))?.title).toBe('AAAA')
-    // 내용 전체를 주는 read 는 캐시한 요약과 상관없이 늘 읽는다
-    expect(await cache.read(SESSION)).toBe(titleLine('BBBB'))
+    // 내용을 주는 readFrom 은 캐시한 요약과 상관없이 늘 읽는다
+    expect(await cache.readFrom(SESSION, 0)).toBe(titleLine('BBBB'))
   })
 
   it('re-reads after an append and returns the new summary', async () => {
@@ -62,7 +62,7 @@ describe('TranscriptCache', () => {
 
   it('finds a file created after a lookup that found nothing', async () => {
     expect(await cache.summarize(SESSION)).toBeNull()
-    expect(await cache.read(SESSION)).toBeNull()
+    expect(await cache.readFrom(SESSION, 0)).toBeNull()
     writeFileSync(join(projects, 'D--b', `${SESSION}.jsonl`), titleLine('late'))
     expect((await cache.summarize(SESSION))?.title).toBe('late')
   })
@@ -77,7 +77,7 @@ describe('TranscriptCache', () => {
     expect((await cache.summarize(SESSION))?.title).toBe('BBBB')
     rmSync(moved)
     expect(await cache.summarize(SESSION)).toBeNull()
-    expect(await cache.read(SESSION)).toBeNull()
+    expect(await cache.readFrom(SESSION, 0)).toBeNull()
   })
 
   it('drops sessions missing from the list', async () => {
@@ -185,7 +185,7 @@ function sampleJsonl(): string {
 
 /** 내용 전체를 한 번에 해석한 결과 (TranscriptCache.analyze 와 같아야 한다) */
 function analyzeWhole(jsonl: string) {
-  return { summary: summarizeTranscript(jsonl), shells: runningShells(jsonl), backgroundTasks: runningBackgroundTasks(jsonl) }
+  return { summary: summarizeTranscript(jsonl), shells: runningShells(jsonl), shellRecords: parseShells(jsonl), backgroundTasks: runningBackgroundTasks(jsonl) }
 }
 
 describe('TranscriptCache.readFrom', () => {
@@ -209,11 +209,57 @@ describe('TranscriptCache.readFrom', () => {
     expect(await cache.readFrom(sessionId, 0)).toBe('가나\nold\nnew\n')
   })
 
+  it('drops a first line cut in the middle of a line or a character', async () => {
+    writeFileSync(file, '가나\nold\nnew\n')
+    const cache = new TranscriptCache(projects)
+    expect(await cache.readFrom(sessionId, 1)).toBe('old\nnew\n')
+    expect(await cache.readFrom(sessionId, 6)).toBe('old\nnew\n')
+    expect(await cache.readFrom(sessionId, 8)).toBe('new\n')
+    // 줄바꿈 없이 끝난 줄의 중간이면 온전한 줄이 없다
+    writeFileSync(file, 'old\nunfinished')
+    expect(await cache.readFrom(sessionId, 6)).toBe('')
+  })
+
   it('is empty past the end and null without a file', async () => {
     writeFileSync(file, 'old\n')
     const cache = new TranscriptCache(projects)
     expect(await cache.readFrom(sessionId, 100)).toBe('')
     expect(await cache.readFrom('none', 0)).toBeNull()
+  })
+})
+
+describe('TranscriptCache.readSince', () => {
+  const at = (minute: number) => `2026-11-01T10:0${minute}:00.000Z`
+  const reply = (minute: number) => `${JSON.stringify({ type: 'assistant', timestamp: at(minute), message: { content: '가'.repeat(20) } })}\n`
+  const lines = [0, 1, 2, 3, 4, 5].map(reply)
+  const lineBytes = Buffer.byteLength(lines[0])
+  let projects: string
+  let cache: TranscriptCache
+
+  beforeEach(() => {
+    projects = mkdtempSync(join(tmpdir(), 'pray-transcripts-'))
+    mkdirSync(join(projects, 'p'))
+    writeFileSync(join(projects, 'p', 'abc.jsonl'), lines.join(''))
+    cache = new TranscriptCache(projects)
+  })
+  afterEach(() => rmSync(projects, { recursive: true, force: true }))
+
+  it('reads only the tail when a response before the time is in it, without the cut first line', async () => {
+    const result = await cache.readSince('abc', Date.parse(at(4)), Math.floor(lineBytes * 3.5))
+    expect(result).toEqual({ text: lines.slice(3).join(''), isCovered: true })
+  })
+
+  it('reads further back until the time is covered, up to the whole file', async () => {
+    expect(await cache.readSince('abc', Date.parse(at(4)), lineBytes)).toEqual({ text: lines.slice(2).join(''), isCovered: true })
+    expect(await cache.readSince('abc', Date.parse(at(0)), lineBytes)).toEqual({ text: lines.join(''), isCovered: true })
+  })
+
+  it('says so when the readable maximum does not reach the time', async () => {
+    expect(await cache.readSince('abc', Date.parse(at(1)), lineBytes, lineBytes * 2)).toEqual({ text: lines.slice(4).join(''), isCovered: false })
+  })
+
+  it('is null without a file', async () => {
+    expect(await cache.readSince('none', 0)).toBeNull()
   })
 })
 

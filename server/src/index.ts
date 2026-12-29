@@ -146,7 +146,7 @@ import { abortableSleep, SCREEN_TICK_MS, ScreenControl, ScreenRefusal } from './
 import { lastSaidOf } from './screenTalk.js'
 import { openScreenHelper } from './screenHelper.js'
 import { appendScreenLog } from './screenLog.js'
-import { queueTraceOf, ReportOutbox, ReportWatches, reportText, type QueueTrace, type ReportKind } from './assistantReport.js'
+import { queueTraceOf, ReportOutbox, ReportWatches, reportText, TRACE_SLACK_MS, type QueueTrace, type ReportKind } from './assistantReport.js'
 // 사무실 배치는 화면 규칙 하나를 같이 쓴다 (비서 팀 만들기의 새 팀 자리 = 화면 팀 만들기 창의 자리)
 import { layoutOffice, spotForNewTeam } from '../../web/src/officeLayout.js'
 import { setupFileLog } from '@pray/host/runtime'
@@ -177,7 +177,7 @@ import { makeSendCode } from './mail.js'
 import { applyApprovalAnswered, applyApprovalDenied, applyHook, applyInterrupted, applyQuestionDenied, applyShellStarted, type HookPayload, type HookState } from './hookState.js'
 import { judgeSendNow, SEND_NOW_KEYS, type SendNowJudgement } from './sendNow.js'
 import { answerInterruptBox, decideInterrupt, isAwaitingFirstResponse, judgeInterrupt, type InterruptBox, type InterruptJudgement } from './interrupt.js'
-import { findLiveSession, findTranscript, findTranscriptAnalysis, findTranscriptFile, findTranscriptFrom, findTranscriptSummary, isLiveSession, listLiveSessions, listSessions, projectsDir, sessionStatus } from './sessions.js'
+import { findLiveSession, findTranscriptAnalysis, findTranscriptFile, findTranscriptFrom, findTranscriptSince, findTranscriptSummary, isLiveSession, listLiveSessions, listSessions, projectsDir, sessionStatus, type TranscriptAnalysis } from './sessions.js'
 import { restConflict } from './rest.js'
 import {
   contentTypeOf,
@@ -193,7 +193,7 @@ import {
   saveAttachment,
   scratchpadFolderPath,
 } from './scratchpad.js'
-import { hasWakingTask, parseShells, readTail, runningBackgroundTasks, runningShells } from './shells.js'
+import { hasWakingTask, readTail } from './shells.js'
 import { downloadHeaders, findFiles, isValidRequestPath, listFolder, makeFileIndexCache, rawRequestPath, readWorkspaceFile, resolveWorkspacePath } from './workspaceFiles.js'
 import { chatImagePathKind, resolveChatImage } from './chatImage.js'
 import { chromeArguments, locateChrome, openInChrome, resolveChatHtml } from './openInChrome.js'
@@ -221,7 +221,7 @@ import { areasOf, locateOpenPath, splitLineSuffix, type OtherArea } from './open
 import { checkChatPaths, MAX_PATH_CHECKS } from './pathCheck.js'
 import { copyFileRejection, copyFileToClipboard } from './fileClipboard.js'
 import { ShellCommands } from './shellMode.js'
-import { attachInstructions, queuedPrompts, restoredPromptId, withoutQueued, type ChatMessage } from './messages.js'
+import { attachInstructions, restoredPromptId, withoutQueued, type ChatMessage, type QueuedPrompt } from './messages.js'
 import { InstructionLogCache, MessageVersions, messageJsons, TranscriptMessageCache } from './messageCache.js'
 import { TranscriptWatcher } from './transcriptWatcher.js'
 import { makeUsageCache } from './usage.js'
@@ -298,13 +298,13 @@ const sentSessions = new WeakMap<Response, string>()
 const host = new HostClient()
 /**
  * 팀 task. `~/.claude/pray/team-tasks.json` 에 저장해 서버 재시작에도 남는다 (teamTaskFile.ts).
- * 끝나면 그 팀원의 문맥 크기(요약 캐시 — 덧붙은 줄만 읽는다)와 이 task 의 응답 usage·model(jsonl 글 한 번, taskUsage.ts)을 기록한다.
+ * 끝나면 그 팀원의 문맥 크기(요약 캐시 — 덧붙은 줄만 읽는다)와 이 task 의 응답 usage·model(jsonl 끝에서 task 시작까지, taskUsage.ts)을 기록한다.
  * onChange·onFinish 는 훅·타이머에서도 불리므로 던지지 않는다
  */
 const tasks = new TaskStore(undefined, {
   onChange: () => taskLog.save(),
   onFinish: (task) => {
-    readTaskEnd(task, { summary: findTranscriptSummary, text: findTranscript })
+    readTaskEnd(task, { summary: findTranscriptSummary, since: findTranscriptSince })
       .then((end) => tasks.setEnd(task.id, end))
       .catch((error: unknown) => console.error(`task 끝 문맥 크기·사용량 읽기 실패 (${task.id}): ${error}`))
   },
@@ -1815,8 +1815,7 @@ app.get('/api/sessions/:id/shells/:shellId/output', async (req, res) => {
     res.status(400).json({ message: 'Invalid session ID, shell ID or lines (positive integer)' })
     return
   }
-  const jsonl = await findTranscript(sessionId)
-  const shell = jsonl ? parseShells(jsonl).find((s) => s.id === shellId) : undefined
+  const shell = (await findTranscriptAnalysis(sessionId))?.shellRecords.find((s) => s.id === shellId)
   const file = shell?.outputPath ? await resolveSessionTempFile(sessionId, shell.outputPath) : null
   // 확인한 뒤 읽기 전에 지워졌을 수도 있다
   const tail = file ? await readTail(file, Math.min(count, MAX_SHELL_LINES)).catch(() => null) : null
@@ -2439,7 +2438,7 @@ app.post('/api/sessions/:id/queue/cancel-last', async (req, res) => {
     res.status(409).json({ message: 'Can only cancel while claude is working' })
     return
   }
-  const jsonl = (await findTranscript(sessionId)) ?? ''
+  const { prompts: queued, end } = (await queuedOf(sessionId)) ?? { prompts: [], end: 0 }
   // 위 await 사이에 다른 취소가 시작됐을 수 있어 여기서 본다
   if (unqueues.has(sessionId)) {
     res.status(409).json({ message: 'Already cancelling' })
@@ -2464,7 +2463,6 @@ app.post('/api/sessions/:id/queue/cancel-last', async (req, res) => {
     res.status(409).json({ message: 'Sending queued messages now' })
     return
   }
-  const queued = queuedPrompts(jsonl)
   const shown = queued.map((item) => shellCommands.restore(sessionId, item.text))
   if (shown.at(-1) !== text) {
     res.status(409).json({ message: 'Not the last queued message (claude may have received it)' })
@@ -2477,8 +2475,6 @@ app.post('/api/sessions/:id/queue/cancel-last', async (req, res) => {
   }
   const progress: UnqueueProgress = { queued: queued.map((item) => item.raw), step: { kind: 'popping' } }
   const target = progress.queued.at(-1)!
-  // 마지막 조각이 쓰다 만 줄이면 그 줄부터 본다 (↑ 직전의 받아들임일 수 있다)
-  const fromLine = jsonl.split('\n').length - 1
   unqueues.set(sessionId, progress)
   try {
     if (!host.send({ type: 'input', sessionId, data: UP_KEY })) {
@@ -2499,7 +2495,7 @@ app.post('/api/sessions/:id/queue/cancel-last', async (req, res) => {
     let judgement: QueueJudgement = 'unknown'
     const deadline = Date.now() + UNQUEUE_RECORD_TIMEOUT_MS
     while (step.kind !== 'stuck') {
-      judgement = judgeQueue((await findTranscript(sessionId)) ?? '', fromLine, target)
+      judgement = judgeQueue((await findTranscriptFrom(sessionId, end)) ?? '', 0, target)
       if (judgement !== 'unknown' || Date.now() >= deadline) break
       await sleep(UNQUEUE_POLL_MS)
     }
@@ -2520,6 +2516,15 @@ const INTERRUPT_TAIL_BYTES = 16 * 1024 * 1024
 /** Esc 를 보내기 전 jsonl 끝부분의 시작 바이트. 뒤에 다시 읽을 때도 같은 자리부터 읽어야 줄 번호가 맞는다 */
 async function interruptTailStart(sessionId: string): Promise<number> {
   return Math.max(0, ((await findTranscriptFile(sessionId))?.size ?? 0) - INTERRUPT_TAIL_BYTES)
+}
+
+/**
+ * 대기 중인 사람 쪽 글과, 그 뒤 결말을 읽기 시작할 바이트 (마지막 줄이 쓰다 만 줄이면 그 줄의 처음). jsonl 이 없거나 비었거나 못 읽으면 null.
+ * 대기 글은 끝부분 밖에 있을 수 있어 대화 API 와 같은 해석 캐시로 본다 (큰 파일도 덧붙은 것만 읽는다)
+ */
+async function queuedOf(sessionId: string): Promise<{ prompts: QueuedPrompt[]; end: number } | null> {
+  const file = await findTranscriptFile(sessionId)
+  return file && file.size > 0 ? transcriptMessages.queued(file.path, file.size, file.mtimeMs) : null
 }
 
 /**
@@ -2601,8 +2606,9 @@ const RESTORED_PROMPT_TIMEOUT_MS = 1_000
 async function hideRestoredPrompt(sessionId: string, text: string): Promise<void> {
   try {
     const deadline = Date.now() + RESTORED_PROMPT_TIMEOUT_MS
+    const tailStart = await interruptTailStart(sessionId)
     while (hookStates.get(sessionId)?.status !== 'working' && host.sessions.some((s) => s.sessionId === sessionId)) {
-      const uuid = restoredPromptId((await findTranscript(sessionId)) ?? '', text)
+      const uuid = restoredPromptId((await findTranscriptFrom(sessionId, tailStart)) ?? '', text)
       if (uuid) {
         const ids = restoredPrompts.get(sessionId) ?? new Set<string>()
         restoredPrompts.set(sessionId, ids.add(uuid))
@@ -2655,20 +2661,19 @@ app.post('/api/sessions/:id/send-now', async (req, res) => {
   sendNows.add(sessionId)
   try {
     // 화면이 Enter 바로 뒤에 부르면 enqueue 줄이 아직 없을 수 있어 잠깐 기다린다
-    let jsonl = (await findTranscript(sessionId)) ?? ''
+    let queued = await queuedOf(sessionId)
     const queueDeadline = Date.now() + SEND_NOW_QUEUE_WAIT_MS
-    while (queuedPrompts(jsonl).length === 0 && Date.now() < queueDeadline) {
+    while (!queued?.prompts.length && Date.now() < queueDeadline) {
       await sleep(SEND_NOW_POLL_MS)
-      jsonl = (await findTranscript(sessionId)) ?? ''
+      queued = await queuedOf(sessionId)
     }
     // 위 await 사이에 차례가 끝났거나 승인·질문·대기 취소가 시작됐을 수 있어 다시 본다
-    const lateConflict = sendNowConflict(sessionId) ?? (queuedPrompts(jsonl).length === 0 ? 'Nothing queued (claude may have taken it already)' : null)
+    const lateConflict = sendNowConflict(sessionId) ?? (!queued?.prompts.length ? 'Nothing queued (claude may have taken it already)' : null)
     if (lateConflict) {
       res.status(409).json({ message: lateConflict })
       return
     }
-    // 마지막 조각이 쓰다 만 줄이면 그 줄부터 본다
-    const fromLine = jsonl.split('\n').length - 1
+    const end = queued?.end ?? 0
     if (!host.send({ type: 'input', sessionId, data: SEND_NOW_KEYS })) {
       res.status(503).json({ message: 'Not connected to session host' })
       return
@@ -2676,7 +2681,7 @@ app.post('/api/sessions/:id/send-now', async (req, res) => {
     let judgement: SendNowJudgement = 'unknown'
     const deadline = Date.now() + SEND_NOW_RECORD_TIMEOUT_MS
     while (true) {
-      judgement = judgeSendNow((await findTranscript(sessionId)) ?? '', fromLine)
+      judgement = judgeSendNow((await findTranscriptFrom(sessionId, end)) ?? '', 0)
       if (judgement !== 'unknown' || Date.now() >= deadline) break
       await sleep(SEND_NOW_POLL_MS)
     }
@@ -2821,9 +2826,9 @@ async function modelRoute(req: Request<{ id: string }>, res: Response): Promise<
     res.json({ isRestarted: false })
     return
   }
-  const jsonl = await findTranscript(sessionId)
+  const transcript = await restartFactsOf(sessionId)
   // 위 await 사이에 차례가 시작됐거나 질문·대기 취소·중지가 시작됐을 수 있어 그 뒤에 본다
-  const conflict = modelChangeConflict(sessionId, jsonl)
+  const conflict = modelChangeConflict(sessionId, transcript)
   if (conflict) {
     res.status(409).json({ message: conflict })
     return
@@ -2868,8 +2873,8 @@ app.put('/api/sessions/:id/shell-reap', async (req, res) => {
     res.json({ isRestarted: false })
     return
   }
-  const jsonl = await findTranscript(sessionId)
-  const conflict = modelChangeConflict(sessionId, jsonl, 'restart')
+  const transcript = await restartFactsOf(sessionId)
+  const conflict = modelChangeConflict(sessionId, transcript, 'restart')
   if (conflict) {
     res.status(409).json({ message: conflict })
     return
@@ -2904,8 +2909,8 @@ app.post('/api/sessions/:id/restart', async (req, res) => {
     res.status(404).json({ message: 'No web session record' })
     return
   }
-  const jsonl = await findTranscript(sessionId)
-  const conflict = modelChangeConflict(sessionId, jsonl, 'restart')
+  const transcript = await restartFactsOf(sessionId)
+  const conflict = modelChangeConflict(sessionId, transcript, 'restart')
   if (conflict) {
     res.status(409).json({ message: conflict })
     return
@@ -2917,12 +2922,24 @@ app.post('/api/sessions/:id/restart', async (req, res) => {
   res.json({})
 })
 
+/** 끄면 사라지는 것 중 jsonl 로 아는 것 */
+interface RestartFacts {
+  queued: QueuedPrompt[]
+  background: Pick<TranscriptAnalysis, 'shells' | 'backgroundTasks'>
+}
+
+/** 대기 글도 백그라운드 작업도 파일 끝에서 멀리 시작했을 수 있어 전체를 이어 읽는 캐시로 본다. jsonl 이 없거나 비었거나 못 읽으면 null */
+async function restartFactsOf(sessionId: string): Promise<RestartFacts | null> {
+  const [queued, background] = await Promise.all([queuedOf(sessionId), findTranscriptAnalysis(sessionId)])
+  return queued && background && { queued: queued.prompts, background }
+}
+
 /**
  * 모델·effort 를 바꾸려고 claude 를 끌 수 없는 이유 (409 문구, 화면이 그대로 보인다). 없으면 null.
  * 끄면 진행 중인 차례·붙잡은 질문·대기 메시지(프로세스 메모리에만 있다)·백그라운드 작업(shell·MCP 호출·에이전트)이 사라진다.
  * 그냥 다시 띄우기(POST /restart)도 같은 판정이고 문구의 동사만 action 으로 바꾼다
  */
-function modelChangeConflict(sessionId: string, jsonl: string | null, action = 'change the model'): string | null {
+function modelChangeConflict(sessionId: string, transcript: RestartFacts | null, action = 'change the model'): string | null {
   const status = hookStates.get(sessionId)?.status
   if (heldQuestions.has(sessionId)) return `Can't ${action} while claude is asking a question`
   if (status === 'working') return `Can't ${action} while claude is working`
@@ -2932,11 +2949,11 @@ function modelChangeConflict(sessionId: string, jsonl: string | null, action = '
   if (sendNows.has(sessionId)) return `Can't ${action} while sending a queued message now`
   if (scheduledSender.isTyping(sessionId)) return `Can't ${action} while sending a scheduled message`
   // 대화가 한 번도 없으면 jsonl 이 없어 resume 할 수 없다 (끄면 호스트가 기록을 지운다)
-  if (!jsonl) return `Can't ${action} before the first message`
-  if (queuedPrompts(jsonl).length) return `Can't ${action} while messages are queued`
-  if (runningShells(jsonl).length) return `Can't ${action} while background shells are running`
+  if (!transcript) return `Can't ${action} before the first message`
+  if (transcript.queued.length) return `Can't ${action} while messages are queued`
+  if (transcript.background.shells.length) return `Can't ${action} while background shells are running`
   // 백그라운드로 넘어간 MCP 호출(팀장의 team_wait 등)·백그라운드 에이전트도 프로세스와 같이 끝난다
-  if (runningBackgroundTasks(jsonl).length) return `Can't ${action} while background tasks are running`
+  if (transcript.background.backgroundTasks.length) return `Can't ${action} while background tasks are running`
   return null
 }
 
@@ -4624,8 +4641,9 @@ async function judgeReportTurnEnd(sessionId: string): Promise<void> {
   const text = reportWatches.textOf(sessionId)
   let trace: QueueTrace | null = null
   try {
-    const jsonl = text === null ? null : await findTranscript(sessionId)
-    if (jsonl && text !== null) trace = queueTraceOf(jsonl, text, reportWatches.sinceOf(sessionId) ?? 0)
+    const since = reportWatches.sinceOf(sessionId) ?? 0
+    const transcript = text === null ? null : await findTranscriptSince(sessionId, since - TRACE_SLACK_MS)
+    if (transcript?.text && text !== null) trace = queueTraceOf(transcript.text, text, since)
   } catch (error) {
     console.error(`비서 보고 차례 판정 실패 (${sessionId.slice(0, 8)}): ${error}`)
   }
@@ -5596,7 +5614,7 @@ app.post('/api/assistant/tools/models', async (req, res) => {
     res.status(409).json({ message: '이미 그 모델·effort 다' })
     return
   }
-  const conflict = modelChangeConflict(target.session.id, await findTranscript(target.session.id))
+  const conflict = modelChangeConflict(target.session.id, await restartFactsOf(target.session.id))
   if (conflict) {
     res.status(409).json({ message: `지금은 바꿀 수 없다: ${conflict}` })
     return

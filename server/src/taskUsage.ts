@@ -77,13 +77,16 @@ export function taskUsageOf(text: string, sinceIso: string): { usage: TaskUsage 
 export interface TaskEndReader {
   /** 요약 캐시 — 덧붙은 줄만 읽는다. jsonl 이 없으면 null */
   summary: (sessionId: string) => Promise<{ contextTokens: number | null } | null>
-  /** jsonl 글 전체. 없으면 null */
-  text: (sessionId: string) => Promise<string | null>
+  /** jsonl 끝에서 sinceMs 뒤의 줄이 다 들어올 때까지 읽은 글. isCovered false = 거기까지 못 읽음. 없으면 null */
+  since: (sessionId: string, sinceMs: number) => Promise<{ text: string; isCovered: boolean } | null>
 }
 
-/** 끝난 task 의 문맥 크기·사용량·모델. 큰 jsonl 글은 한 번만 읽는다. 읽기 실패는 던진다 (부르는 쪽이 로그) */
+/** 끝난 task 의 문맥 크기·사용량·모델. task 가 시작한 데까지 못 읽었으면 모자란 합 대신 usage null. 읽기 실패는 던진다 (부르는 쪽이 로그) */
 export async function readTaskEnd(task: { memberSessionId: string; createdAt: string }, reader: TaskEndReader): Promise<TaskEnd> {
-  const [summary, text] = await Promise.all([reader.summary(task.memberSessionId), reader.text(task.memberSessionId)])
-  const { usage, model } = text === null ? { usage: null, model: null } : taskUsageOf(text, task.createdAt)
-  return { contextTokens: summary?.contextTokens ?? null, usage, model }
+  const [summary, since] = await Promise.all([
+    reader.summary(task.memberSessionId),
+    reader.since(task.memberSessionId, Date.parse(task.createdAt)),
+  ])
+  const { usage, model } = since === null ? { usage: null, model: null } : taskUsageOf(since.text, task.createdAt)
+  return { contextTokens: summary?.contextTokens ?? null, usage: since?.isCovered ? usage : null, model }
 }

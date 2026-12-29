@@ -574,8 +574,12 @@ export interface QueuedPrompt {
  * `<` 로 시작하는 글(백그라운드 작업 알림 등. 화면에서는 system)은 뺀다
  */
 export function queuedPrompts(jsonl: string): QueuedPrompt[] {
+  return queuedPromptsOf(messageLinesOf(jsonl))
+}
+
+/** queuedPrompts 의 뒷단계 (이미 해석한 줄로) */
+export function queuedPromptsOf(lines: readonly (MessageLine | null)[]): QueuedPrompt[] {
   const queue: QueueState = { items: [], isAfterExit: false }
-  const lines = messageLinesOf(jsonl)
   for (const [index, line] of lines.entries()) {
     if (!line) continue
     if (line.type === 'queue-operation' || line.type === 'cost-state') applyQueueRecord(queue, line, index, lines)
