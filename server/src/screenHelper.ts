@@ -1,13 +1,14 @@
 import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import type { Point, RawInput, Region, Size } from './screenAction.js'
+import type { OpenTarget, Point, RawInput, Region, Size, StartApp } from './screenAction.js'
 
 /**
  * 화면 찍기·입력 넣기를 하는 Windows PowerShell 5.1 도우미 (조작 하나 동안만 떠 있다). 의존성 없이 user32 SendInput·GDI 를 쓰려고
  * Add-Type 으로 작은 C# 을 컴파일하고 그 안에서 stdin 한 줄 = 요청, stdout 한 줄 = 응답을 돈다. stdin 이 닫히면(서버가 죽어도) 끝난다.
  *
  * 요청 `<번호> pos` · `<번호> shot <가로> <세로> [<영역 x> <영역 y> <영역 가로> <영역 세로>]` · `<번호> probe` · `<번호> input <화면 가로> <화면 세로> <입력;입력;…>`(m,x,y · b,flags,data · k,vk,scan,flags)
- * 응답 `<번호> ok <커서 x> <커서 y> <화면 가로> <화면 세로> <창 제목 base64 또는 -> [<JPEG base64 또는 probe 의 해시>]` · `<번호> err <이유 base64>`
+ *   · `<번호> apps` · `<번호> open app|url <AppID 또는 주소 base64>`
+ * 응답 `<번호> ok <커서 x> <커서 y> <화면 가로> <화면 세로> <창 제목 base64 또는 -> [<JPEG base64 · probe 의 해시 · 앱 목록 base64(이름·AppID 를 \0 으로 이음)>]` · `<번호> err <이유 base64>`
  */
 
 export interface ScreenPosition {
@@ -27,6 +28,10 @@ export interface ScreenDriver {
   probe(): Promise<ScreenPosition & { digest: string }>
   /** 한 묶음을 끊기지 않게 넣는다. 화면 크기가 screen 과 다르면 넣지 않고 던진다 */
   input(inputs: RawInput[], screen: Size): Promise<ScreenPosition>
+  /** 시작 메뉴 앱 목록 (Get-StartApps) */
+  apps(): Promise<StartApp[]>
+  /** 앱(목록의 AppID)이나 http(s) 주소를 연다. 창이 뜨기를 기다리지 않는다 */
+  open(target: OpenTarget): Promise<ScreenPosition>
   close(): void
 }
 
@@ -39,17 +44,36 @@ export class ScreenHelperGoneError extends Error {}
 const FIRST_REQUEST_TIMEOUT_MS = 30_000
 const REQUEST_TIMEOUT_MS = 10_000
 
+/** 여는 요청이 끝나기를 기다리는 시간. 관리자 확인 창이 뜨면 사람이 답할 때까지 안 끝나는데, REQUEST_TIMEOUT_MS 를 넘기면 도우미가 죽은 것으로 보아 조작이 끝난다 */
+const OPEN_WAIT_MS = 2000
+
+/** powershell 에 소스를 넘기는 환경변수. 명령줄이 아니라서 따옴표를 이스케이프하지 않아도 된다 */
+const SOURCE_ENV = 'PRAY_SCREEN_SOURCE'
+
+/**
+ * 도우미의 환경변수. 도우미가 연 앱이 물려받으므로 Pray·Claude 가 자식에게 주는 값을 뺀다
+ * (설치판 서버의 ELECTRON_RUN_AS_NODE 가 새면 VS Code 같은 Electron 앱이 창 없이 node 로 돈다)
+ */
+export function helperEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const kept = Object.entries(env).filter(([key]) => !/^(PRAY_|CLAUDE|ELECTRON_|NO_COLOR$)/i.test(key))
+  return { ...Object.fromEntries(kept), [SOURCE_ENV]: HELPER_SOURCE }
+}
+
 // C# 5 문법만 (PowerShell 5.1 의 Add-Type). DPI 는 스레드 단위로 맞춘다 — powershell.exe 프로세스 값은 이미 정해져 있어 못 바꾼다
 const HELPER_SOURCE = `
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
+using System.Management.Automation;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
 public static class PrayScreen {
   [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
@@ -145,6 +169,34 @@ public static class PrayScreen {
     if (sent != inputs.Count) throw new Exception("SendInput blocked " + sent + "/" + inputs.Count + " (locked or secure screen)");
   }
 
+  static string Apps() {
+    StringBuilder list = new StringBuilder();
+    using (PowerShell shell = PowerShell.Create(RunspaceMode.CurrentRunspace)) {
+      foreach (PSObject app in shell.AddCommand("Get-StartApps").Invoke()) {
+        if (list.Length > 0) list.Append((char)0);
+        list.Append(app.Properties["Name"].Value).Append((char)0).Append(app.Properties["AppID"].Value);
+      }
+    }
+    return Base64(list.ToString());
+  }
+
+  static void Open(string kind, string value) {
+    bool isUrl = value.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || value.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+    if (kind == "url" ? !isUrl : kind != "app") throw new Exception("open refused");
+    ProcessStartInfo info = new ProcessStartInfo(kind == "app" ? "shell:AppsFolder\\\\" + value : value);
+    info.UseShellExecute = true;
+    string failure = null;
+    Thread thread = new Thread(delegate() {
+      try { using (Process.Start(info)) { } }
+      catch (Win32Exception error) { failure = "open failed (Windows error " + error.NativeErrorCode + ")"; }
+      catch (Exception error) { failure = "open failed (" + error.GetType().Name + ")"; }
+    });
+    thread.SetApartmentState(ApartmentState.STA);
+    thread.IsBackground = true;
+    thread.Start();
+    if (thread.Join(${OPEN_WAIT_MS}) && failure != null) throw new Exception(failure);
+  }
+
   static string Handle(string[] p) {
     int width = GetSystemMetrics(0);
     int height = GetSystemMetrics(1);
@@ -162,10 +214,16 @@ public static class PrayScreen {
       if (Int(p[2]) != width || Int(p[3]) != height) throw new Exception("screen size changed");
       Send(p[4], width, height);
     }
+    if (p[1] == "apps") {
+      string apps = Apps();
+      return Position(width, height) + " " + apps;
+    }
+    if (p[1] == "open") Open(p[2], Encoding.UTF8.GetString(Convert.FromBase64String(p[3])));
     return Position(width, height);
   }
 
   public static void Run() {
+    Environment.SetEnvironmentVariable("${SOURCE_ENV}", null);
     SetThreadDpiAwarenessContext(new IntPtr(-4));
     Stream output = Console.OpenStandardOutput();
     StreamReader reader = new StreamReader(Console.OpenStandardInput(), Encoding.ASCII);
@@ -184,8 +242,6 @@ public static class PrayScreen {
 }
 `
 
-/** powershell 실행 인자. 소스는 명령줄이 아니라 환경변수로 넘긴다 (따옴표를 이스케이프하지 않게) */
-const SOURCE_ENV = 'PRAY_SCREEN_SOURCE'
 const HELPER_ARGS = [
   '-NoProfile',
   '-NonInteractive',
@@ -204,7 +260,16 @@ export function encodeInputs(inputs: RawInput[]): string {
     .join(';')
 }
 
+const toBase64 = (text: string) => Buffer.from(text, 'utf8').toString('base64')
 const fromBase64 = (text: string) => (text === '-' ? '' : Buffer.from(text, 'base64').toString('utf8'))
+
+/** 앱 목록 응답 해석 (이름·AppID 가 번갈아) */
+export function parseApps(data: string): StartApp[] {
+  const parts = fromBase64(data).split('\0')
+  const apps: StartApp[] = []
+  for (let i = 0; i + 1 < parts.length; i += 2) if (parts[i] && parts[i + 1]) apps.push({ name: parts[i], id: parts[i + 1] })
+  return apps
+}
 
 export type HelperReply = { id: number } & ({ position: ScreenPosition; data: string | null } | { error: string })
 
@@ -227,7 +292,7 @@ export function openScreenHelper(spawn: typeof nodeSpawn = nodeSpawn): ScreenDri
   let gone: string | null = null
   let stderr = ''
   const child: ChildProcess = spawn('powershell.exe', HELPER_ARGS, {
-    env: { ...process.env, [SOURCE_ENV]: HELPER_SOURCE },
+    env: helperEnv(process.env),
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   })
@@ -279,6 +344,12 @@ export function openScreenHelper(spawn: typeof nodeSpawn = nodeSpawn): ScreenDri
       return { ...position, digest: data }
     },
     input: async (inputs, screen) => (await request(`input ${screen.width} ${screen.height} ${encodeInputs(inputs)}`)).position,
+    apps: async () => parseApps((await request('apps')).data ?? '-'),
+    open: async (target) => {
+      const value = target.kind === 'app' ? target.id : target.url
+      if (!value) throw new ScreenRequestError('시작 메뉴와 맞추지 않은 앱')
+      return (await request(`open ${target.kind} ${toBase64(value)}`)).position
+    },
     close: () => fail('닫음'),
   }
 }

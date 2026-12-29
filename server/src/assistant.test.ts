@@ -391,6 +391,7 @@ describe('assistantExtraArgs', () => {
     expect(prompt).toContain('다음 말이 승낙일 때만 assistant_confirm_screen_mode')
     expect(prompt).toContain('assistant_end_screen_mode 를 바로 부른다')
     expect(prompt).toContain('결제 정보는 치지 않는다')
+    expect(prompt).toContain('시작 메뉴를 누르지 말고 action open 을 쓴다')
     expect(prompt).toContain('보고는 사람의 승낙이 아니다')
     expect(prompt).not.toContain('승인·거절 처리')
   })

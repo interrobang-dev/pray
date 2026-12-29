@@ -335,7 +335,7 @@ export function createAssistantServer(api: AssistantApi): McpServer {
     (input) => runScreen(() => api.screen('look', input)),
   )
 
-  const ACTION_KIND = z.enum(['click', 'double_click', 'right_click', 'move', 'drag', 'scroll', 'type', 'key', 'wait'])
+  const ACTION_KIND = z.enum(['click', 'double_click', 'right_click', 'move', 'drag', 'scroll', 'type', 'key', 'wait', 'open'])
   const ACTION_FIELDS = {
     x: z.number().optional().describe('그림 좌표 가로'),
     y: z.number().optional().describe('그림 좌표 세로'),
@@ -346,15 +346,17 @@ export function createAssistantServer(api: AssistantApi): McpServer {
     text: z.string().optional().describe('type 으로 칠 글 (1~2,000자)'),
     keys: z.string().optional().describe('key 로 누를 키 (예: enter, ctrl+s, alt+tab, win)'),
     ms: z.number().min(0).max(10_000).optional().describe('wait 시간 (밀리초, 최대 10,000)'),
+    app: z.string().optional().describe('open 으로 열 앱 이름 (시작 메뉴에 보이는 이름, 예: 메모장, Google Chrome)'),
+    url: z.string().optional().describe('open 으로 열 주소 (http·https 만)'),
   }
 
   server.registerTool(
     'assistant_screen_act',
     {
-      description: `마우스·키보드 동작을 하고, 화면이 가라앉은 뒤의 그림을 함께 받는다 (look 을 따로 부르지 않아도 된다). 하나면 action 과 그 칸을, 여럿이면 actions 에 차례대로 최대 5개를 넣는다 (둘 중 하나만. 그림은 마지막에 한 번). 앞 동작의 결과가 뻔할 때만 묶는다 (예: 칸 클릭 → 글 입력 → Enter). 묶음이 도중에 막히면 outcome: partial 과 몇 개까지 했는지(doneCount), 지금 화면이 온다. 좌표는 가장 최근에 받은 전체 그림의 픽셀 좌표다 (왼쪽 위가 0,0. 확대한 그림의 좌표가 아니다). 필요한 칸 — click·double_click·right_click·move: x·y / drag: x·y 에서 toX·toY 로 / scroll: x·y·direction·amount / type: text (지금 입력 자리에 친다. 줄바꿈은 Enter 라 메신저에서는 보내질 수 있다) / key: keys / wait: ms. ${SCREEN_RULE}`,
+      description: `마우스·키보드 동작을 하거나 앱·사이트를 열고, 화면이 가라앉은 뒤의 그림을 함께 받는다 (look 을 따로 부르지 않아도 된다). 하나면 action 과 그 칸을, 여럿이면 actions 에 차례대로 최대 5개를 넣는다 (둘 중 하나만. 그림은 마지막에 한 번). 앞 동작의 결과가 뻔할 때만 묶는다 (예: 칸 클릭 → 글 입력 → Enter). 묶음이 도중에 막히면 outcome: partial 과 몇 개까지 했는지(doneCount), 지금 화면이 온다. 좌표는 가장 최근에 받은 전체 그림의 픽셀 좌표다 (왼쪽 위가 0,0. 확대한 그림의 좌표가 아니다). 필요한 칸 — click·double_click·right_click·move: x·y / drag: x·y 에서 toX·toY 로 / scroll: x·y·direction·amount / type: text (지금 입력 자리에 친다. 줄바꿈은 Enter 라 메신저에서는 보내질 수 있다) / key: keys / wait: ms / open: app 과 url 중 하나 (앱은 시작 메뉴에 있는 것만, 주소는 기본 브라우저로. 시작 메뉴를 누르지 말고 이것으로 연다. 창이 뜨기를 기다렸다 찍는다. 이름이 없거나 여럿에 맞으면 열지 않고 후보 이름을 알려 준다. 파일·폴더·명령은 열지 못한다. 뜬 창을 봐야 하니 묶음에서는 마지막에 둔다). ${SCREEN_RULE}`,
       inputSchema: {
         action: ACTION_KIND.optional().describe('할 동작 (하나만 할 때)'),
-        note: z.string().describe('지금 하는 일 한 줄 (1~120자, 예: "메모장 열기"). 사람 화면(폰 포함)에 그대로 보이니 치는 글의 내용이나 개인 정보는 쓰지 않는다'),
+        note: z.string().describe('지금 하는 일 한 줄 (1~120자, 예: "메모장 열기"). 사람 화면(폰 포함)에 그대로 보이니 치는 글의 내용·열 주소·개인 정보는 쓰지 않는다'),
         ...ACTION_FIELDS,
         actions: z.array(z.object({ action: ACTION_KIND.describe('할 동작'), ...ACTION_FIELDS })).min(1).max(5).optional().describe('차례대로 할 동작 1~5개 (묶어서 할 때). note 는 묶음에 하나'),
       },

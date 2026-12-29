@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { inputStepsOf, isTakenOver, parseKeys, parseLine, parseRegion, parseScreenAction, parseScreenActions, shotSizeOf, toScreenPoint, toScreenRegion, toShotPoint, type ScreenAction } from './screenAction.js'
+import { inputStepsOf, isTakenOver, matchStartApp, MAX_APP_CANDIDATES, MAX_URL, parseKeys, resolveApps, parseLine, parseRegion, parseScreenAction, parseScreenActions, shotSizeOf, toScreenPoint, toScreenRegion, toShotPoint, type ScreenAction } from './screenAction.js'
 
 const screen = { width: 1920, height: 1080 }
 const shot = { width: 1456, height: 819 }
@@ -116,6 +116,79 @@ describe('parseScreenAction', () => {
     expect(parseLine('  ', 120)).toBeNull()
     expect(parseLine('a'.repeat(121), 120)).toBeNull()
     expect(parseLine(undefined, 120)).toBeNull()
+  })
+})
+
+describe('open 의 칸', () => {
+  const urlOf = (url: unknown) => {
+    const action = actionOf({ action: 'open', url })
+    return action.kind === 'open' && action.target.kind === 'url' ? action.target.url : null
+  }
+
+  it('app 과 url 중 하나만, 그림을 본 적이 없어도 된다', () => {
+    expect(parseScreenAction({ action: 'open', app: ' 메모장\n' }, null)).toEqual({ action: { kind: 'open', target: { kind: 'app', name: '메모장', id: null } } })
+    for (const bad of [{}, { app: '메모장', url: 'https://a.com' }, { app: '' }, { app: 3 }, { app: null }, { app: 'a'.repeat(101) }, { url: '' }, { url: 3 }, { url: null }]) {
+      expect(parseScreenAction({ action: 'open', ...bad }, shot), JSON.stringify(bad)).toHaveProperty('error')
+    }
+  })
+  it('http·https 가 아닌 주소는 거절', () => {
+    for (const url of ['file:///C:/Windows/notepad.exe', 'javascript:alert(1)', 'java\nscript:alert(1)', 'shell:AppsFolder', 'ms-settings:display', 'C:\\Windows\\notepad.exe', '\\\\server\\share', 'data:text/html,x', 'view-source:https://a.com', 'example.com', 'calc', 'http://', '--new-window https://a.com']) {
+      expect(parseScreenAction({ action: 'open', url }, shot), url).toHaveProperty('error')
+    }
+  })
+  it('특수문자가 든 주소는 공백·따옴표가 없는 ASCII 하나가 된다', () => {
+    expect(urlOf('https://a.com/?q=1&b=2')).toBe('https://a.com/?q=1&b=2')
+    expect(urlOf('  HTTPS://A.com ')).toBe('https://a.com/')
+    expect(urlOf('https://a.com/a b?q="x" & calc.exe')).toBe('https://a.com/a%20b?q=%22x%22%20&%20calc.exe')
+    expect(urlOf('https://a.com/%PATH%?x=100%25')).toBe('https://a.com/%PATH%?x=100%25')
+    for (const url of ['https://a.com/" --flag "', 'https://a.com/#" --flag', 'https://a.com/?a\r\nb', 'https://한글.kr/검색?q=날씨 "서울"', 'https://u"s:p w@a.com/']) expect(urlOf(url), url).toMatch(/^https:\/\/[!#-~]+$/)
+  })
+  it('길이는 인코딩한 뒤로 본다', () => {
+    const base = 'https://a.com/'
+    expect(urlOf(base + 'a'.repeat(MAX_URL - base.length))).toHaveLength(MAX_URL)
+    expect(parseScreenAction({ action: 'open', url: base + 'a'.repeat(MAX_URL - base.length + 1) }, shot)).toHaveProperty('error')
+    expect(parseScreenAction({ action: 'open', url: base + '가'.repeat(300) }, shot)).toHaveProperty('error')
+  })
+})
+
+describe('matchStartApp', () => {
+  const apps = ['메모장', 'Google Chrome', 'Chrome Remote Desktop', 'Notepad++', 'Visual Studio Code', 'Visual Studio Installer', '계산기', 'Excel', 'Excel Viewer'].map((name, index) => ({ name, id: `id${index}` }))
+  const errorOf = (name: string, list = apps) => {
+    const match = matchStartApp(name, list)
+    return 'error' in match ? match.error : `열림: ${match.app.name}`
+  }
+
+  it('대소문자를 무시한 완전 일치가 부분 일치보다 먼저', () => {
+    expect(matchStartApp('excel', apps)).toEqual({ app: { name: 'Excel', id: 'id7' } })
+    expect(matchStartApp('google  chrome', apps)).toMatchObject({ app: { name: 'Google Chrome' } })
+    expect(matchStartApp('메모장'.normalize('NFD'), apps)).toMatchObject({ app: { name: '메모장' } })
+  })
+  it('부분 일치는 하나뿐일 때만', () => {
+    expect(matchStartApp('studio code', apps)).toMatchObject({ app: { name: 'Visual Studio Code' } })
+    expect(matchStartApp('notepad', apps)).toMatchObject({ app: { name: 'Notepad++' } })
+    expect(errorOf('chrome')).toContain('2개다: "Google Chrome", "Chrome Remote Desktop".')
+  })
+  it('없으면 비슷한 이름을, 비슷한 것도 없으면 없다고만', () => {
+    expect(errorOf('계산기 앱')).toContain('비슷한 이름: "계산기"')
+    expect(errorOf('Chrome 브라우저')).toContain('"Google Chrome"')
+    expect(errorOf('카카오톡')).toContain('앱이 없다')
+    expect(errorOf('카카오톡')).not.toContain('비슷한')
+    expect(errorOf('calculator', [{ name: 'Configuration tutorial', id: '1' }])).not.toContain('비슷한')
+    expect(errorOf('메모장', [])).toContain('앱이 없다')
+  })
+  it('후보는 정한 수까지, 같은 이름이 여럿이면 고르지 않는다', () => {
+    const many = Array.from({ length: 20 }, (_, index) => ({ name: `Tool ${index}`, id: String(index) }))
+    expect(errorOf('tool', many).match(/"Tool \d+"/g)).toHaveLength(MAX_APP_CANDIDATES)
+    expect(errorOf('tool', many)).toContain('20개')
+    expect(errorOf('A', [{ name: 'A', id: '1' }, { name: 'a', id: '2' }])).toContain('고를 수 없다')
+  })
+  it('묶음에서 몇 번째가 틀렸는지 알리고, 다른 동작은 그대로 둔다', () => {
+    const open = (name: string): ScreenAction => ({ kind: 'open', target: { kind: 'app', name, id: null } })
+    const wait: ScreenAction = { kind: 'wait', ms: 1 }
+    const url: ScreenAction = { kind: 'open', target: { kind: 'url', url: 'https://a.com/' } }
+    expect(resolveApps([wait, url, open('notepad')], true, apps)).toEqual({ actions: [wait, url, { kind: 'open', target: { kind: 'app', name: 'Notepad++', id: 'id3' } }] })
+    expect(resolveApps([wait, open('없는앱')], true, apps)).toMatchObject({ error: expect.stringMatching(/^2번째 동작이 틀려/) })
+    expect(resolveApps([open('없는앱')], false, apps)).toMatchObject({ error: expect.stringMatching(/^시작 메뉴에/) })
   })
 })
 

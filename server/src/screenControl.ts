@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import {
+  hasAppToOpen,
   inputStepsOf,
   isTakenOver,
   MAX_GOAL,
@@ -9,14 +10,17 @@ import {
   parseRegion,
   parseScreenActions,
   RELEASE_INPUTS,
+  resolveApps,
   shotSizeOf,
   toScreenPoint,
   toScreenRegion,
   toShotPoint,
+  type OpenTarget,
   type Point,
   type Region,
   type ScreenAction,
   type Size,
+  type StartApp,
 } from './screenAction.js'
 import { ScreenHelperGoneError, ScreenRequestError, type ScreenDriver, type ScreenPosition } from './screenHelper.js'
 import type { ScreenLogEntry } from './screenLog.js'
@@ -45,6 +49,10 @@ export const SETTLE_MIN_MS = 400
 export const SETTLE_MAX_MS = 3000
 /** 묶음의 동작과 동작 사이 (누른 칸에 포커스가 가는 시간) */
 const ACTION_GAP_MS = 200
+/** open 뒤 창이 뜨기(활성 창이나 화면이 바뀌기)를 기다리는 상한. 처음 켜는 앱은 몇 초 걸리고, 이미 앞에 있는 앱이면 바뀌는 것이 없어 이만큼 다 기다린다 */
+export const OPEN_MAX_MS = 5000
+/** 활성 창은 그대로인데 화면만 바뀐 것은 이만큼 이어져야 창이 뜬 것으로 본다 (깜박이는 커서는 약 0.5초 안에 되돌아온다) */
+export const OPEN_CHANGED_MS = 600
 /** 화면에 주는 단계 메모 (최근 것만) */
 const MAX_NOTES = 50
 
@@ -136,7 +144,7 @@ export interface ScreenPartial {
   reason: string
 }
 
-const blockedText = (error: Error) => `화면을 찍거나 입력을 넣지 못했다 (${error.message}). 잠금 화면이나 관리자 확인 창이면 사람만 할 수 있으니 사람에게 알려라`
+const blockedText = (error: Error) => `화면을 찍거나 입력을 넣거나 열지 못했다 (${error.message}). 잠금 화면이나 관리자 확인 창이면 사람만 할 수 있으니 사람에게 알려라`
 
 export interface ScreenControlDeps {
   openDriver: () => ScreenDriver
@@ -156,6 +164,8 @@ interface Run {
   expected: Point | null
   /** 비서에게 마지막으로 준 그림의 크기와 그때 화면 크기 */
   shot: { size: Size; screen: Size } | null
+  /** 시작 메뉴 앱 목록. 읽는 데 0.2~0.7초라 처음 쓸 때 한 번만 읽는다 */
+  apps: StartApp[] | null
   isBusy: boolean
   isPolling: boolean
   /** 멈췄으면 그 사유 */
@@ -282,7 +292,7 @@ export class ScreenControl {
   start(goal: string): ScreenControlState {
     const line = this.checkStart(goal)
     const id = randomUUID().slice(0, 8)
-    this.run = { id, driver: this.deps.openDriver(), abort: new AbortController(), expected: null, shot: null, isBusy: false, isPolling: false, stopReason: null, lastUsedAt: this.deps.now() }
+    this.run = { id, driver: this.deps.openDriver(), abort: new AbortController(), expected: null, shot: null, apps: null, isBusy: false, isPolling: false, stopReason: null, lastUsedAt: this.deps.now() }
     this.isRunInMode = this.mode !== null
     if (this.mode) this.mode.lastUsedAt = this.deps.now()
     const { isMode, modeId, modeStartedAt, modeEndedAt, modeEndReason } = this.current
@@ -316,7 +326,8 @@ export class ScreenControl {
         entry.note = note
         const parsed = parseScreenActions(input, run.shot?.size ?? null)
         if ('error' in parsed) throw new ScreenRefusal(400, 'invalid', parsed.error)
-        const { actions, isBatch } = parsed
+        const { isBatch } = parsed
+        const actions = await this.withApps(run, parsed.actions, isBatch)
         if (isBatch) totalCount = actions.length
         this.update({ ...this.current, notes: [...this.current.notes, { at: this.timeText(), text: note }].slice(-MAX_NOTES) })
 
@@ -329,6 +340,10 @@ export class ScreenControl {
           if ('at' in action) entry.at = action.at
           if ('to' in action) entry.to = action.to
           if (action.kind === 'type') entry.chars = [...action.text].length
+          if (action.kind === 'open') {
+            entry.target = action.target.kind
+            if (action.target.kind === 'app') entry.app = action.target.name
+          }
           try {
             if (index > 0) await this.pause(run, ACTION_GAP_MS)
             await this.perform(run, action, entry)
@@ -357,7 +372,48 @@ export class ScreenControl {
     })
   }
 
-  /** 동작 하나의 입력을 넣는다 (wait 는 기다린다) */
+  /** open 의 앱 이름을 시작 메뉴와 맞춘다. 못 정하는 이름이 있으면 거절한다 (아직 아무 동작도 하지 않았다) */
+  private async withApps(run: Run, actions: ScreenAction[], isBatch: boolean): Promise<ScreenAction[]> {
+    if (!hasAppToOpen(actions)) return actions
+    if (!run.apps) {
+      await this.checkpoint(run)
+      run.apps = await run.driver.apps()
+      this.assertActive(run)
+    }
+    const resolved = resolveApps(actions, isBatch, run.apps)
+    if ('error' in resolved) throw new ScreenRefusal(400, 'invalid', resolved.error)
+    return resolved.actions
+  }
+
+  /** 앱·주소를 열고 창이 뜰 때까지(활성 창이나 화면이 바뀔 때까지) 기다린다. 볼 때마다 멈춤·넘겨받기를 본다 */
+  private async open(run: Run, target: OpenTarget, entry: ScreenLogEntry): Promise<void> {
+    const before = await run.driver.probe()
+    this.assertNotTaken(run, before)
+    const after = await run.driver.open(target)
+    run.expected ??= after.cursor
+    const startedAt = this.deps.now()
+    let changedAt: number | null = null
+    try {
+      // 횟수로도 막는다 (settle 과 같다)
+      for (let count = 0; count < OPEN_MAX_MS / SETTLE_INTERVAL_MS && this.deps.now() - startedAt < OPEN_MAX_MS; count += 1) {
+        await this.deps.sleep(SETTLE_INTERVAL_MS, run.abort.signal)
+        this.assertActive(run)
+        const probe = await run.driver.probe()
+        this.assertNotTaken(run, probe)
+        if (probe.title !== before.title) return
+        if (probe.digest === before.digest) changedAt = null
+        else changedAt ??= this.deps.now()
+        if (changedAt !== null && this.deps.now() - changedAt >= OPEN_CHANGED_MS) return
+      }
+    } catch (error) {
+      // 이미 열었으니 비교만 못 한 것은 실패가 아니다 (관리자 확인 창이 뜨면 화면을 못 찍는다)
+      if (!(error instanceof ScreenRequestError)) throw error
+    } finally {
+      entry.openMs = this.deps.now() - startedAt
+    }
+  }
+
+  /** 동작 하나의 입력을 넣는다 (wait 는 기다리고 open 은 연다) */
   private async perform(run: Run, action: ScreenAction, entry: ScreenLogEntry): Promise<void> {
     const startedAt = this.deps.now()
     try {
@@ -382,6 +438,7 @@ export class ScreenControl {
         if (isHolding) await run.driver.input(RELEASE_INPUTS, screen).catch((error) => console.error(`PC 조작: 마우스 단추를 떼지 못함: ${error}`))
       }
       if (action.kind === 'wait') await this.pause(run, action.ms)
+      if (action.kind === 'open') await this.open(run, action.target, entry)
     } finally {
       entry.inputMs = this.deps.now() - startedAt
     }

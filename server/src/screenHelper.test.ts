@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { describe, expect, it } from 'vitest'
-import { encodeInputs, openScreenHelper, parseReply, ScreenHelperGoneError, ScreenRequestError } from './screenHelper.js'
+import { encodeInputs, helperEnv, openScreenHelper, parseApps, parseReply, ScreenHelperGoneError, ScreenRequestError } from './screenHelper.js'
 
 const base64 = (text: string) => Buffer.from(text).toString('base64')
 
@@ -51,6 +51,27 @@ describe('openScreenHelper', () => {
     expect((await driver.probe()).digest).toBe('QUJD')
     expect(lines).toEqual(['1 pos', '2 input 1920 1080 m,1,1', '3 shot 10 5', '4 shot 10 5 1 2 20 10', '5 probe'])
     driver.close()
+  })
+  it('앱 목록을 읽고, 여는 값은 구분자·줄바꿈이 있어도 한 칸으로 넘긴다', async () => {
+    const list = base64(['메모장', 'Ms.Notepad!App', 'Notepad++', '{6D80}\\n p\\notepad++.exe'].join('\0'))
+    const { lines, spawn } = fakeSpawn((line) => `${line.split(' ')[0]} ok 1 2 1920 1080 -${line.endsWith('apps') ? ` ${list}` : ''}`)
+    const driver = openScreenHelper(spawn)
+    const apps = await driver.apps()
+    expect(apps).toEqual([{ name: '메모장', id: 'Ms.Notepad!App' }, { name: 'Notepad++', id: '{6D80}\\n p\\notepad++.exe' }])
+    const url = 'https://a.com/?q=%22x%22&b=%PATH%'
+    await driver.open({ kind: 'app', ...apps[1] })
+    await driver.open({ kind: 'url', url })
+    await driver.open({ kind: 'app', name: 'x', id: 'a b\n9 open url x' })
+    await expect(driver.open({ kind: 'app', name: '메모장', id: null })).rejects.toThrow(ScreenRequestError)
+    expect(lines).toEqual(['1 apps', `2 open app ${base64(apps[1].id)}`, `3 open url ${base64(url)}`, `4 open app ${base64('a b\n9 open url x')}`])
+    driver.close()
+  })
+  it('빈 앱 목록', () => {
+    expect(parseApps('-')).toEqual([])
+  })
+  it('연 앱이 물려받지 않게 Pray·Claude·Electron 환경변수를 뺀다', () => {
+    const env = helperEnv({ Path: 'C:/x', USERPROFILE: 'C:/u', ELECTRON_RUN_AS_NODE: '1', PRAY_APP_WEB_DIST: 'x', CLAUDECODE: '1', CLAUDE_X: '1', NO_COLOR: '1' })
+    expect(Object.keys(env).sort()).toEqual(['PRAY_SCREEN_SOURCE', 'Path', 'USERPROFILE'])
   })
   it('프로세스가 끝나면 기다리던 요청과 그 뒤 요청이 모두 실패한다', async () => {
     const { child, spawn } = fakeSpawn(() => null)

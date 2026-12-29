@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { Point, RawInput, Region, Size } from './screenAction.js'
-import { ScreenControl, SCREEN_IDLE_MS, SCREEN_MODE_IDLE_MS, SETTLE_MAX_MS, SETTLE_MIN_MS, type ScreenControlState, type ScreenRefusal } from './screenControl.js'
+import type { OpenTarget, Point, RawInput, Region, Size } from './screenAction.js'
+import { OPEN_CHANGED_MS, OPEN_MAX_MS, ScreenControl, SCREEN_IDLE_MS, SCREEN_MODE_IDLE_MS, SETTLE_MAX_MS, SETTLE_MIN_MS, type ScreenControlState, type ScreenRefusal } from './screenControl.js'
 import { ScreenHelperGoneError, ScreenRequestError, type ScreenDriver } from './screenHelper.js'
 import type { ScreenLogEntry } from './screenLog.js'
 
@@ -23,9 +23,14 @@ function setup() {
     failLog: false,
     failShot: null as Error | null,
     failPosition: null as Error | null,
+    title: '메모장',
+    opened: [] as OpenTarget[],
+    onOpen: () => {},
+    failOpen: null as Error | null,
+    appReads: 0,
   }
   const states: ScreenControlState[] = []
-  const position = () => ({ cursor: world.cursor, screen: world.screen, title: '메모장' })
+  const position = () => ({ cursor: world.cursor, screen: world.screen, title: world.title })
   const driver: ScreenDriver = {
     position: async () => {
       if (world.failPosition) throw world.failPosition
@@ -47,6 +52,16 @@ function setup() {
       const move = inputs.find((input) => input.type === 'move')
       if (move) world.cursor = { x: move.x, y: move.y }
       world.onInput(world.inputs.length)
+      return position()
+    },
+    apps: async () => {
+      world.appReads += 1
+      return ['메모장', 'Google Chrome', 'Chrome Remote Desktop'].map((name) => ({ name, id: `id:${name}` }))
+    },
+    open: async (target) => {
+      if (world.failOpen) throw world.failOpen
+      world.opened.push(target)
+      world.onOpen()
       return position()
     },
     close: () => (world.isClosed = true),
@@ -486,6 +501,124 @@ describe('동작 묶음', () => {
       expect(world.shots).toHaveLength(1)
       expect(world.isClosed).toBe(true)
     }
+  })
+})
+
+describe('open', () => {
+  const openApp = { action: 'open', app: 'google chrome', note: '브라우저 열기' }
+  const secret = 'https://a.com/?token=hunter2'
+
+  it('시작 전과 멈춘 뒤에는 거절하고 목록도 읽지 않는다', async () => {
+    const { control, world } = setup()
+    expect(await refusal(control.act(openApp))).toMatchObject({ status: 409, code: 'not-started' })
+    control.start('일')
+    control.stop('user')
+    expect(await refusal(control.act(openApp))).toMatchObject({ status: 409, code: 'stopped' })
+    expect([world.opened, world.appReads]).toEqual([[], 0])
+  })
+
+  it('맞춘 앱을 열고 활성 창이 바뀐 뒤 가라앉혀 찍는다. 목록은 조작 하나에 한 번만 읽는다', async () => {
+    const { control, world } = setup()
+    control.start('일')
+    world.onOpen = () => {
+      const openedAt = world.now
+      world.onSleep = () => {
+        if (world.now - openedAt >= 1500) world.title = 'Chrome'
+      }
+    }
+    expect((await control.act(openApp)).view?.activeWindow).toBe('Chrome')
+    expect(world.opened).toEqual([{ kind: 'app', name: 'Google Chrome', id: 'id:Google Chrome' }])
+    expect(world.log.at(-1)).toMatchObject({ action: 'open', target: 'app', app: 'Google Chrome', openMs: 1500, settleMs: SETTLE_MIN_MS, result: 'ok' })
+    await control.act({ ...openApp, app: '메모장' })
+    expect(world.appReads).toBe(1)
+    await control.finish('끝')
+    control.start('다음')
+    await control.act(openApp)
+    expect(world.appReads).toBe(2)
+  })
+
+  it('못 고르는 이름은 열지 않고 후보를 알리고, 조작은 이어진다', async () => {
+    const { control, world } = setup()
+    control.start('일')
+    const error = await refusal(control.act({ ...openApp, app: 'chrome' }))
+    expect(error).toMatchObject({ status: 400, code: 'invalid' })
+    expect(error.message).toContain('"Google Chrome", "Chrome Remote Desktop"')
+    expect(await refusal(control.act({ action: 'open', url: 'file:///C:/a.txt', note: '열기' }))).toMatchObject({ status: 400, code: 'invalid' })
+    expect(world.opened).toEqual([])
+    expect(control.isActive).toBe(true)
+  })
+
+  it('바뀌는 것이 없으면 상한까지, 화면만 바뀌면 그것이 이어질 때까지 기다린다', async () => {
+    const { control, world } = setup()
+    control.start('일')
+    await control.act(openApp)
+    expect(world.log.at(-1)?.openMs).toBe(OPEN_MAX_MS)
+    world.digest = () => `opened${world.opened.length}`
+    await control.act(openApp)
+    expect(world.log.at(-1)?.openMs).toBe(OPEN_CHANGED_MS + 100)
+  })
+
+  it('깜박이는 커서를 창이 뜬 것으로 보지 않는다', async () => {
+    const { control, world } = setup()
+    control.start('일')
+    world.digest = () => String(Math.floor(world.now / 500) % 2)
+    await control.act(openApp)
+    expect(world.log.at(-1)?.openMs).toBe(OPEN_MAX_MS)
+  })
+
+  it('창을 기다리는 동안 Stop·마우스가 바로 듣는다', async () => {
+    for (const reason of ['user', 'mouse'] as const) {
+      const { control, world } = setup()
+      control.start('일')
+      world.onOpen = () => {
+        const openedAt = world.now
+        world.onSleep = () => {
+          if (world.now - openedAt < 300) return
+          if (reason === 'user') control.stop('user')
+          else world.cursor = { x: 1, y: 1 }
+        }
+      }
+      expect(await refusal(control.act(openApp))).toMatchObject({ code: 'stopped' })
+      expect(control.state().stopReason).toBe(reason)
+      expect(world.now).toBeLessThan(1000)
+      expect(world.shots).toEqual([])
+      expect(world.isClosed).toBe(true)
+    }
+  })
+
+  it('연 뒤 화면을 못 보면 (관리자 확인 창) 열었다고 답한다', async () => {
+    const { control, world } = setup()
+    control.start('일')
+    world.onOpen = () => {
+      world.digest = () => {
+        throw new ScreenRequestError('secure screen')
+      }
+      world.failShot = new ScreenRequestError('secure screen')
+    }
+    expect(await control.act(openApp)).toEqual({ view: null })
+    expect(control.isActive).toBe(true)
+  })
+
+  it('묶음: 틀린 이름이 있으면 앞 동작도 하지 않고, 여는 데 막히면 partial', async () => {
+    const { control, world } = setup()
+    control.start('일')
+    const key = { action: 'key', keys: 'esc' }
+    const error = await refusal(control.act({ note: '열기', actions: [key, { action: 'open', app: '없는앱' }] }))
+    expect(error).toMatchObject({ status: 400, code: 'invalid' })
+    expect(error.message).toContain('2번째')
+    expect(world.inputs).toEqual([])
+    world.failOpen = new ScreenRequestError('open failed (Windows error 1155)')
+    const { view, partial } = await control.act({ note: '열기', actions: [key, { action: 'open', url: secret }, key] })
+    expect(view).not.toBeNull()
+    expect(partial).toMatchObject({ doneCount: 1, totalCount: 3 })
+    expect(partial?.reason).toContain('1155')
+    expect(await refusal(control.act({ action: 'open', url: secret, note: '열기' }))).toMatchObject({ status: 409, code: 'blocked' })
+    world.failOpen = null
+    expect((await control.act({ note: '열기', actions: [key, { action: 'open', url: secret }] })).partial).toBeUndefined()
+    expect(world.opened).toEqual([{ kind: 'url', url: secret }])
+    expect(world.log.at(-1)).toMatchObject({ action: 'open', step: '2/2', target: 'url', result: 'ok' })
+    expect(world.log.at(-1)).not.toHaveProperty('app')
+    expect(JSON.stringify([world.log, control.state()])).not.toMatch(/hunter2|a\.com/)
   })
 })
 

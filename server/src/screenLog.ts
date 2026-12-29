@@ -4,7 +4,7 @@ import type { Point, Region } from './screenAction.js'
 
 /**
  * PC 조작 로그 한 줄 (JSON). 어디서 느리고 어디서 틀리는지 보려는 것이다.
- * 비밀번호가 섞일 수 있어 친 글·누른 키·창 제목은 칸을 두지 않는다 (글은 글자 수만)
+ * 비밀번호가 섞일 수 있어 친 글·누른 키·창 제목·연 주소는 칸을 두지 않는다 (글은 글자 수만)
  */
 export interface ScreenLogEntry {
   /** 동작 종류, 보기 look·zoom, 검증에서 거절된 act, 조작이 끝난 end, 모드 켜짐·꺼짐 mode-on·mode-off (그 줄의 id 는 모드 ID) */
@@ -22,6 +22,11 @@ export interface ScreenLogEntry {
   region?: Region
   /** type 의 글자 수 */
   chars?: number
+  /** open 이 연 것의 종류. 앱이면 app 에 시작 메뉴의 이름 (주소는 적지 않는다) */
+  target?: 'app' | 'url'
+  app?: string
+  /** open 뒤 창이나 화면이 바뀌기까지 */
+  openMs?: number
   inputMs?: number
   settleMs?: number
   shotMs?: number

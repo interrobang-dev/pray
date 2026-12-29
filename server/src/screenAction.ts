@@ -101,6 +101,15 @@ export type ScreenAction =
   | { kind: 'type'; text: string }
   | { kind: 'key'; codes: number[] }
   | { kind: 'wait'; ms: number }
+  | { kind: 'open'; target: OpenTarget }
+
+/** 시작 메뉴 앱 하나 (Get-StartApps 의 Name·AppID) */
+export interface StartApp {
+  name: string
+  id: string
+}
+/** 여는 것. 앱의 name 은 검증 직후에는 비서가 말한 이름이고, 시작 메뉴와 맞춘 뒤(resolveApps)에 목록의 이름과 id 가 된다 */
+export type OpenTarget = { kind: 'app'; name: string; id: string | null } | { kind: 'url'; url: string }
 
 export type ScrollDirection = 'up' | 'down' | 'left' | 'right'
 const SCROLL_DIRECTIONS: readonly string[] = ['up', 'down', 'left', 'right']
@@ -111,6 +120,11 @@ export const MAX_SUMMARY = 500
 export const MAX_TYPE_TEXT = 2000
 export const MAX_SCROLL = 20
 export const MAX_WAIT_MS = 10_000
+export const MAX_APP_NAME = 100
+/** 퍼센트 인코딩한 뒤의 길이. Windows 셸이 여는 주소의 상한(2,083자) 안쪽이다 */
+export const MAX_URL = 2000
+/** 거절할 때 알려 주는 앱 이름 수 */
+export const MAX_APP_CANDIDATES = 8
 /** 한 묶음(actions)의 동작 수 */
 export const MAX_ACTIONS = 5
 
@@ -178,7 +192,56 @@ export function parseKeys(value: unknown): { codes: number[] } | { error: string
   return { codes }
 }
 
-const ACTION_KINDS: readonly string[] = ['click', 'double_click', 'right_click', 'move', 'drag', 'scroll', 'type', 'key', 'wait']
+/** open 의 칸 검증: app·url 중 하나만. 주소는 URL 파서가 다시 쓴 꼴(공백·따옴표·한글이 퍼센트 인코딩된 ASCII)로 넘긴다 */
+export function parseOpenTarget(input: Record<string, unknown>): { target: OpenTarget } | { error: string } {
+  const { app, url } = input
+  if ((app === undefined) === (url === undefined)) return { error: 'open 은 app(시작 메뉴의 앱 이름)과 url 중 하나만 쓴다' }
+  if (app !== undefined) {
+    const name = parseLine(app, MAX_APP_NAME)
+    return name ? { target: { kind: 'app', name, id: null } } : { error: `app 은 1~${MAX_APP_NAME}자의 앱 이름` }
+  }
+  const parsed = typeof url === 'string' ? URL.parse(url) : null
+  if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) return { error: 'url 은 http:// 나 https:// 로 시작하는 주소만 된다 (파일·폴더·설정·명령은 열지 못한다)' }
+  if (parsed.href.length > MAX_URL) return { error: `url 이 너무 길다 (인코딩한 뒤 ${MAX_URL}자까지)` }
+  return { target: { kind: 'url', url: parsed.href } }
+}
+
+const foldName = (name: string) => name.normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase()
+
+/** 짧은 쪽 이름의 두 글자 조각이 이만큼은 겹쳐야 비슷한 이름으로 알려 준다 (낮추면 영어 이름에서 상관없는 앱이 섞인다) */
+const MIN_SIMILARITY = 0.5
+
+/** 이어진 두 글자들 (공백 무시). 이름이 얼마나 비슷한지 보는 데 쓴다 */
+function pairsOf(name: string): Set<string> {
+  const chars = [...foldName(name).replaceAll(' ', '')]
+  return new Set(chars.slice(1).map((char, index) => chars[index] + char))
+}
+
+/** 비서가 말한 이름 → 시작 메뉴의 앱. 완전 일치(대소문자 무시), 없으면 하나뿐인 부분 일치. 못 정하면 후보 이름을 알려 준다 */
+export function matchStartApp(name: string, apps: readonly StartApp[]): { app: StartApp } | { error: string } {
+  const wanted = foldName(name)
+  const exact = apps.filter((app) => foldName(app.name) === wanted)
+  if (exact.length > 1) return { error: `시작 메뉴에 "${name}" 이 ${exact.length}개라 open 으로는 고를 수 없다. 화면에서 골라 열어라` }
+  const matches = exact.length === 1 ? exact : apps.filter((app) => foldName(app.name).includes(wanted))
+  if (matches.length === 1) return { app: matches[0] }
+  const listOf = (names: string[]) => names.slice(0, MAX_APP_CANDIDATES).map((item) => `"${item}"`).join(', ')
+  if (matches.length > 1) return { error: `"${name}" 에 맞는 앱이 ${matches.length}개다: ${listOf(matches.map((app) => app.name))}${matches.length > MAX_APP_CANDIDATES ? ' 등' : ''}. 이 가운데 하나의 이름을 그대로 써라` }
+  const pairs = pairsOf(name)
+  const similar = apps
+    .map((app) => {
+      const own = pairsOf(app.name)
+      return { name: app.name, score: [...own].filter((pair) => pairs.has(pair)).length / Math.max(1, Math.min(own.size, pairs.size)) }
+    })
+    .filter(({ score }) => score >= MIN_SIMILARITY)
+    .sort((a, b) => b.score - a.score)
+  const hint = similar.length > 0 ? `비슷한 이름: ${listOf(similar.map((item) => item.name))}. 맞는 것이 있으면 그 이름을 그대로 쓰고, 없으면 ` : ''
+  return { error: `시작 메뉴에 "${name}" 앱이 없다. ${hint}다른 이름(영어·한국어 정식 이름)으로 다시 해 봐라` }
+}
+
+const ACTION_KINDS: readonly string[] = ['click', 'double_click', 'right_click', 'move', 'drag', 'scroll', 'type', 'key', 'wait', 'open']
+
+/** 묶음의 한 동작이 틀렸을 때의 문구 */
+const batchError = (index: number, error: string) => `${index + 1}번째 동작이 틀려 묶음 전체를 하지 않았다: ${error}`
 
 /** 도구 입력 → 동작. shot = 마지막으로 비서에게 준 그림 크기 (없으면 좌표를 쓰는 동작은 거절) */
 export function parseScreenAction(input: Record<string, unknown>, shot: Size | null): { action: ScreenAction } | { error: string } {
@@ -200,6 +263,10 @@ export function parseScreenAction(input: Record<string, unknown>, shot: Size | n
     const ms = input.ms
     if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0 || ms > MAX_WAIT_MS) return { error: `ms 는 0~${MAX_WAIT_MS}` }
     return { action: { kind, ms } }
+  }
+  if (kind === 'open') {
+    const open = parseOpenTarget(input)
+    return 'error' in open ? open : { action: { kind, target: open.target } }
   }
   if (!shot) return { error: '아직 화면을 보지 않았다. assistant_screen_look 으로 먼저 보고 그 그림의 좌표를 써라' }
   const pointOf = (x: unknown, y: unknown): Point | null =>
@@ -233,10 +300,29 @@ export function parseScreenActions(input: Record<string, unknown>, shot: Size | 
   const actions: ScreenAction[] = []
   for (const [index, item] of list.entries()) {
     const parsed = parseScreenAction((item ?? {}) as Record<string, unknown>, shot)
-    if ('error' in parsed) return { error: `${index + 1}번째 동작이 틀려 묶음 전체를 하지 않았다: ${parsed.error}` }
+    if ('error' in parsed) return { error: batchError(index, parsed.error) }
     actions.push(parsed.action)
   }
   return { actions, isBatch: true }
+}
+
+export function hasAppToOpen(actions: readonly ScreenAction[]): boolean {
+  return actions.some((action) => action.kind === 'open' && action.target.kind === 'app')
+}
+
+/** open 의 앱 이름을 모두 시작 메뉴와 맞춘다. 하나라도 못 정하면 거절 (parseScreenActions 처럼 아무것도 하기 전에) */
+export function resolveApps(actions: readonly ScreenAction[], isBatch: boolean, apps: readonly StartApp[]): { actions: ScreenAction[] } | { error: string } {
+  const resolved: ScreenAction[] = []
+  for (const [index, action] of actions.entries()) {
+    if (action.kind !== 'open' || action.target.kind !== 'app') {
+      resolved.push(action)
+      continue
+    }
+    const match = matchStartApp(action.target.name, apps)
+    if ('error' in match) return { error: isBatch ? batchError(index, match.error) : match.error }
+    resolved.push({ kind: 'open', target: { kind: 'app', ...match.app } })
+  }
+  return { actions: resolved }
 }
 
 /** 입력 하나 (도우미가 SendInput 으로 바꾼다). flags 는 Win32 MOUSEEVENTF_*·KEYEVENTF_* */
@@ -302,7 +388,7 @@ function charInputs(char: string): RawInput[] {
   })
 }
 
-/** 동작 → 차례대로 넣을 묶음. wait 는 넣을 것이 없다 */
+/** 동작 → 차례대로 넣을 묶음. wait·open 은 넣을 것이 없다 */
 export function inputStepsOf(action: ScreenAction, shot: Size, screen: Size): InputStep[] {
   const real = (point: Point) => toScreenPoint(point, shot, screen)
   const button = (...flags: number[]): InputStep => ({ inputs: flags.map((flag) => ({ type: 'mouse', flags: flag, data: 0 })), delayMs: 0 })
@@ -340,6 +426,7 @@ export function inputStepsOf(action: ScreenAction, shot: Size, screen: Size): In
     case 'key':
       return [{ inputs: [...action.codes.map((vk) => keyInput(vk, false)), ...[...action.codes].reverse().map((vk) => keyInput(vk, true))], delayMs: 0 }]
     case 'wait':
+    case 'open':
       return []
   }
 }
