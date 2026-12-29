@@ -56,7 +56,7 @@ describe('unavailableReason', () => {
   it('says why a machine cannot be opened, offline first', () => {
     expect(unavailableReason(machine())).toBeNull()
     expect(unavailableReason(machine({ isOnline: false, hasPray: false }))).toBe('Offline')
-    expect(unavailableReason(machine({ hasPray: false }))).toBe('Pray not running')
+    expect(unavailableReason(machine({ hasPray: false }))).toBe('Unreachable')
     expect(unavailableReason(machine({ url: null }))).toBe('No address')
   })
 })
@@ -78,7 +78,7 @@ describe('machineRows', () => {
       ['laptop', false, null],
       ['office', true, null],
       ['alpha', false, 'Offline'],
-      ['s26', false, 'Pray not running'],
+      ['s26', false, 'Unreachable'],
       ['zeta', false, 'Offline'],
     ])
   })

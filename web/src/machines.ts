@@ -104,10 +104,10 @@ export function selfMachine(response: MachinesResponse | null): Machine | null {
   return response.machines.find((machine) => machine.isSelf) ?? null
 }
 
-/** 옮겨 갈 수 없는 이유: 꺼져 있음 → Pray 가 안 돎 → 주소 없음 순으로 하나. 옮겨 갈 수 있으면 null */
+/** 옮겨 갈 수 없는 이유: 꺼져 있음 → Pray 가 답하지 않음(안 돎·연결 막힘·폰, 서버 probe 가 가리지 못한다) → 주소 없음 순으로 하나. 옮겨 갈 수 있으면 null */
 export function unavailableReason(machine: Machine): string | null {
   if (!machine.isOnline) return 'Offline'
-  if (!machine.hasPray) return 'Pray not running'
+  if (!machine.hasPray) return 'Unreachable'
   if (machine.url === null) return 'No address'
   return null
 }
