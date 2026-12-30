@@ -1,4 +1,4 @@
-import { shotSizeOf, type Size } from './screenAction.js'
+import { shotSizeOf, toScreenRatio, type Point, type Size } from './screenAction.js'
 import type { LiveDriver } from './screenHelper.js'
 
 /**
@@ -19,6 +19,13 @@ export interface LiveFrame {
   /** 그림 내용의 해시. 화면이 그대로면 같다 */
   tag: string
   jpeg: Buffer
+  /** 마우스 커서 자리 (전체 화면의 0~1 비율). 그림에는 찍히지 않고 tag 와도 상관없다. 주 모니터 밖이면 null */
+  cursor: Point | null
+}
+
+/** 커서 자리를 싣는 응답 머리 `X-Screen-Cursor: 0.4312,0.2210`. 커서가 없으면 null (머리를 싣지 않는다) */
+export function cursorHeader(cursor: Point | null): string | null {
+  return cursor && `${cursor.x.toFixed(4)},${cursor.y.toFixed(4)}`
 }
 
 /** 연속 화면 그림 크기 */
@@ -36,7 +43,7 @@ export interface ScreenLiveDeps {
 
 export class ScreenLive {
   private driver: LiveDriver | null = null
-  private last: LiveFrame | null = null
+  private last: Omit<LiveFrame, 'cursor'> | null = null
   /** 찍는 중인 것. 같이 온 요청은 하나를 나눠 받는다 */
   private pending: Promise<LiveFrame | null> | null = null
   private lastUsedAt = 0
@@ -74,7 +81,7 @@ export class ScreenLive {
       if (this.driver !== driver) return null
       this.lastScreen = screen
       if (taken.data !== null) this.last = { tag: taken.tag, jpeg: Buffer.from(taken.data, 'base64') }
-      return this.last
+      return this.last && { ...this.last, cursor: toScreenRatio(taken.cursor, screen) }
     } catch (error) {
       // 찍는 사이 카드가 내려가 닫은 것이다
       if (this.driver !== driver) return null

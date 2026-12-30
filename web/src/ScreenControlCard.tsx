@@ -130,12 +130,22 @@ function Say({ text, isReply = false, isError = false, spreadMs, isAppearing, on
   )
 }
 
-/** 화면 그림과 그 위의 핀. 남은 자리에 비율대로 맞춘다 */
-function Shot({ frame, point, alt }: { frame: ScreenFrame; point: ScreenPoint | null; alt: string }) {
+/** 마우스 커서 (늘 화살표). 화살표 끝이 요소의 왼쪽 위 = 그 자리다 */
+function Cursor({ at }: { at: ScreenPoint }) {
+  return (
+    <svg className="screen-cursor" viewBox="0 0 14 21" style={{ left: `${at.x * 100}%`, top: `${at.y * 100}%` }} aria-hidden="true">
+      <path d="M0 0v16.5l3.9-3.7 2.7 6.4 3-1.3-2.7-6.2h5.4z" />
+    </svg>
+  )
+}
+
+/** 화면 그림과 그 위의 핀·커서. 남은 자리에 비율대로 맞춘다 */
+function Shot({ frame, cursor, point, alt }: { frame: ScreenFrame; cursor: ScreenPoint | null; point: ScreenPoint | null; alt: string }) {
   return (
     <span className="screen-shot" style={{ '--shot-ratio': frame.width / frame.height } as CSSProperties}>
       <img src={frame.url} alt={alt} draggable={false} />
       {point && <i className="screen-pin" style={{ left: `${point.x * 100}%`, top: `${point.y * 100}%` }} aria-hidden="true" />}
+      {cursor && <Cursor at={cursor} />}
     </span>
   )
 }
@@ -174,20 +184,20 @@ interface FrameProps {
 
 /** 이 PC 의 지금 화면. 누르면 크게 보기: 한 번 탭하면 핀을 놓고 다음 말과 함께 비서에게 간다. 그림이 없어지면 함께 닫힌다 */
 function Frame({ screen, title, name, note, point, onPoint, isOpen, onOpen, isStopping, onStop, call }: FrameProps) {
-  const { frame, isPending, isStalled } = screen
+  const { frame, cursor, isPending, isStalled } = screen
   if (!frame) return isPending ? <div className="screen-control-frame pending">Loading screen…</div> : null
   const hint = isStalled ? "Screen isn't updating" : point ? `Pointed here. Tell ${name} what to do` : (note ?? 'Tap the screen to point at something')
   return (
     <>
       <button type="button" className="screen-control-frame" onClick={() => onOpen(true)} title="View screen" aria-label="View screen">
-        <Shot frame={frame} point={point} alt="" />
+        <Shot frame={frame} cursor={cursor} point={point} alt="" />
       </button>
       {isOpen &&
         createPortal(
           <Modal title={title} onClose={() => onOpen(false)} className="image-viewer screen-viewer">
             {/* 그림이 바뀌어도 확대·자리는 그대로 두고, 해상도가 바뀌면 맞춤으로 */}
             <ZoomStage steps={IMAGE_ZOOM_STEPS} resetKey={`${frame.width}x${frame.height}`} className="screen-viewer-stage" onTap={(at, shown) => onPoint(isOnPin(at, point, shown) ? null : at)}>
-              {() => <Shot frame={frame} point={point} alt="Screen of the controlled PC" />}
+              {() => <Shot frame={frame} cursor={cursor} point={point} alt="Screen of the controlled PC" />}
             </ZoomStage>
             {/* 창이 통화 카드를 덮으므로 여기에도 둔다 */}
             {call}

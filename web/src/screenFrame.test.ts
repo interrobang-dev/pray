@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { FrameLoop, type FrameState, type LoadedFrame } from './screenFrame'
+import { FrameLoop, parseCursor, type FrameState, type LoadedFrame } from './screenFrame'
 
 beforeEach(() => void vi.useFakeTimers())
 afterEach(() => void vi.useRealTimers())
 
 function setup() {
-  const requests: { tag: string | null; resolve: (value: LoadedFrame<string> | null) => void; reject: (error: Error) => void }[] = []
+  const requests: { tag: string | null; resolve: (value: LoadedFrame<string>) => void; reject: (error: Error) => void }[] = []
   const states: FrameState<string>[] = []
   const discarded: string[] = []
   const loop = new FrameLoop<string>({
@@ -15,8 +15,8 @@ function setup() {
     now: () => Date.now(),
   })
   const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
-  const answer = async (value: LoadedFrame<string> | null) => {
-    requests.at(-1)!.resolve(value)
+  const answer = async (fresh: LoadedFrame<string>['fresh'], cursor: LoadedFrame<string>['cursor'] = null) => {
+    requests.at(-1)!.resolve({ fresh, cursor })
     await pass(0)
   }
   const fail = async () => {
@@ -51,11 +51,31 @@ describe('FrameLoop', () => {
     await answer({ value: 'a', tag: '1' })
     await pass(500)
     await answer(null)
-    expect(states).toEqual([{ frame: 'a', isPending: false, isStalled: false }])
+    expect(states).toEqual([{ frame: 'a', cursor: null, isPending: false, isStalled: false }])
     await pass(500)
     await answer({ value: 'b', tag: '2' })
     expect(discarded).toEqual(['a'])
     expect(states.at(-1)?.frame).toBe('b')
+  })
+
+  it('그림이 그대로여도 커서가 움직이면 알리고 그림은 버리지 않는다', async () => {
+    const { loop, states, discarded, pass, answer, fail } = setup()
+    loop.setInterval(500)
+    loop.start()
+    await answer({ value: 'a', tag: '1' }, { x: 0.1, y: 0.2 })
+    await pass(500)
+    await answer(null, { x: 0.1, y: 0.2 })
+    expect(states).toHaveLength(1)
+    await pass(500)
+    await answer(null, { x: 0.3, y: 0.2 })
+    expect(states.at(-1)).toEqual({ frame: 'a', cursor: { x: 0.3, y: 0.2 }, isPending: false, isStalled: false })
+    await pass(500)
+    await fail()
+    expect(states).toHaveLength(2)
+    await pass(2500)
+    await answer(null, null)
+    expect(states.at(-1)).toEqual({ frame: 'a', cursor: null, isPending: false, isStalled: false })
+    expect(discarded).toEqual([])
   })
 
   it('크게 보기로 빨라지면 기다리지 않고 바로 받는다', async () => {
@@ -96,7 +116,7 @@ describe('FrameLoop', () => {
     expect(states.at(-1)?.isStalled).toBe(false)
     await pass(2500)
     await fail()
-    expect(states.at(-1)).toEqual({ frame: 'a', isPending: false, isStalled: true })
+    expect(states.at(-1)).toEqual({ frame: 'a', cursor: null, isPending: false, isStalled: true })
     await pass(2500)
     await answer(null)
     expect(states.at(-1)?.isStalled).toBe(false)
@@ -109,7 +129,7 @@ describe('FrameLoop', () => {
     await answer({ value: 'a', tag: '1' })
     await pass(500)
     loop.stop()
-    expect(states.at(-1)).toEqual({ frame: null, isPending: true, isStalled: false })
+    expect(states.at(-1)).toEqual({ frame: null, cursor: null, isPending: true, isStalled: false })
     loop.start()
     expect(requests).toHaveLength(2)
     await answer({ value: 'old', tag: '2' })
@@ -120,5 +140,13 @@ describe('FrameLoop', () => {
     await answer(null)
     await pass(60_000)
     expect(requests).toHaveLength(3)
+  })
+})
+
+describe('parseCursor', () => {
+  it('서버 머리를 읽고, 없거나 꼴이 틀리면 null', () => {
+    expect(parseCursor('0.4312,0.2210')).toEqual({ x: 0.4312, y: 0.221 })
+    expect(parseCursor('1.0000,0.0002')).toEqual({ x: 1, y: 0.0002 })
+    for (const header of [null, '', '0.5', '-0.1000,0.5000', 'NaN,0.5000']) expect(parseCursor(header)).toBeNull()
   })
 })

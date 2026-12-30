@@ -1,22 +1,22 @@
 import { describe, expect, it, vi } from 'vitest'
-import { shotSizeOf, type Size } from './screenAction.js'
+import { shotSizeOf, type Point, type Size } from './screenAction.js'
 import { ScreenHelperGoneError, ScreenRequestError, type LiveDriver } from './screenHelper.js'
-import { LIVE_IDLE_MS, LIVE_RETRY_MS, liveSizeOf, ScreenLive } from './screenLive.js'
+import { cursorHeader, LIVE_IDLE_MS, LIVE_RETRY_MS, liveSizeOf, ScreenLive } from './screenLive.js'
 
 function setup() {
-  const world = { now: 0, isUp: true, screen: { width: 1920, height: 1080 } as Size, tag: 'a', opened: 0, closed: 0, isGone: false, fail: null as Error | null, onLive: async () => {} }
+  const world = { now: 0, isUp: true, screen: { width: 1920, height: 1080 } as Size, cursor: { x: 0, y: 0 } as Point, tag: 'a', opened: 0, closed: 0, isGone: false, fail: null as Error | null, onLive: async () => {} }
   const calls: { size: Size; known: string | null }[] = []
   const live = new ScreenLive({
     openDriver: (): LiveDriver => {
       world.opened += 1
       world.isGone = false
       return {
-        position: async () => ({ cursor: { x: 0, y: 0 }, screen: world.screen, title: '' }),
+        position: async () => ({ cursor: world.cursor, screen: world.screen, title: '' }),
         live: async (size, _quality, known) => {
           calls.push({ size, known })
           await world.onLive()
           if (world.fail) throw world.fail
-          return { cursor: { x: 0, y: 0 }, screen: world.screen, title: '', tag: world.tag, data: known === world.tag ? null : Buffer.from(world.tag).toString('base64') }
+          return { cursor: world.cursor, screen: world.screen, title: '', tag: world.tag, data: known === world.tag ? null : Buffer.from(world.tag).toString('base64') }
         },
         isGone: () => world.isGone,
         close: () => (world.closed += 1),
@@ -50,12 +50,35 @@ describe('ScreenLive', () => {
   it('화면이 그대로면 같은 tag 와 그림을 준다', async () => {
     const { world, live, calls } = setup()
     const first = await live.frame()
-    expect(first).toEqual({ tag: 'a', jpeg: Buffer.from('a') })
-    expect(await live.frame()).toBe(first)
+    expect(first).toMatchObject({ tag: 'a', jpeg: Buffer.from('a') })
+    expect(await live.frame()).toEqual(first)
     world.tag = 'b'
     expect((await live.frame())?.jpeg.toString()).toBe('b')
     expect(calls.map(({ known }) => known)).toEqual([null, 'a', 'a'])
     expect(world.opened).toBe(1)
+  })
+
+  it('커서만 움직이면 tag 와 그림은 그대로이고 커서 자리만 새것이다', async () => {
+    const { world, live, calls } = setup()
+    world.cursor = { x: 959, y: 539 }
+    const first = await live.frame()
+    expect(cursorHeader(first!.cursor)).toBe('0.4997,0.4995')
+    world.cursor = { x: 1919, y: 0 }
+    const second = await live.frame()
+    expect(calls.at(-1)?.known).toBe('a')
+    expect(second?.tag).toBe(first?.tag)
+    expect(second?.jpeg).toBe(first?.jpeg)
+    expect(cursorHeader(second!.cursor)).toBe('0.9997,0.0005')
+  })
+
+  it('커서가 주 모니터 밖이면 자리가 없다', async () => {
+    const { world, live } = setup()
+    for (const cursor of [{ x: -1, y: 5 }, { x: 1920, y: 5 }, { x: 5, y: -1 }, { x: 5, y: 1080 }]) {
+      world.cursor = cursor
+      const frame = await live.frame()
+      expect(frame?.cursor).toBeNull()
+      expect(cursorHeader(frame!.cursor)).toBeNull()
+    }
   })
 
   it('같이 온 요청은 한 번 찍은 것을 나눠 받는다', async () => {

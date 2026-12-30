@@ -144,7 +144,7 @@ import {
 import { assistantExtraArgs } from './assistantPrompt.js'
 import { parsePointed } from './screenAction.js'
 import { abortableSleep, SCREEN_TICK_MS, ScreenControl, ScreenRefusal } from './screenControl.js'
-import { ScreenLive } from './screenLive.js'
+import { cursorHeader, ScreenLive } from './screenLive.js'
 import { lastSaidOf } from './screenTalk.js'
 import { openScreenHelper } from './screenHelper.js'
 import { appendScreenLog } from './screenLog.js'
@@ -5938,7 +5938,7 @@ app.get('/api/screen-control', (_req, res) => {
   res.json(screenControl.state())
 })
 
-/** 지금 이 PC 화면 (JPEG). 다른 기기의 카드가 되풀이해 끌어간다. 받은 그림의 ETag 를 If-None-Match 로 보내면 화면이 그대로일 때 304. 카드가 떠 있지 않으면 404 */
+/** 지금 이 PC 화면 (JPEG). 다른 기기의 카드가 되풀이해 끌어간다. 받은 그림의 ETag 를 If-None-Match 로 보내면 화면이 그대로일 때 304. 커서 자리는 그림에 없어 200·304 모두 머리로 싣는다. 카드가 떠 있지 않으면 404 */
 app.get('/api/screen-control/frame', async (req, res) => {
   res.set('Cache-Control', 'no-store')
   try {
@@ -5949,6 +5949,8 @@ app.get('/api/screen-control/frame', async (req, res) => {
     }
     const tag = `"${frame.tag}"`
     res.set({ ETag: tag, 'X-Content-Type-Options': 'nosniff' })
+    const cursor = cursorHeader(frame.cursor)
+    if (cursor) res.set('X-Screen-Cursor', cursor)
     if (req.get('If-None-Match') === tag) {
       res.status(304).end()
       return

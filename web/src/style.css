@@ -8329,6 +8329,25 @@ li.group.drop-after::after {
   height: 16px;
   margin: -8px 0 0 -8px;
 }
+/* 이 PC 의 마우스 커서: 화살표 끝이 왼쪽 위 모서리라 거기를 기준으로 되돌려 확대해도 크기와 가리키는 곳이 같다. 핀 위에 그린다 (핀이 더 커서 둘 다 보인다) */
+.screen-cursor {
+  position: absolute;
+  width: 16px;
+  height: 24px;
+  overflow: visible;
+  fill: var(--scene-text);
+  stroke: var(--scene-bg);
+  stroke-width: 2.5px;
+  stroke-linejoin: round;
+  paint-order: stroke;
+  transform: scale(calc(1 / var(--zoom-scale, 1)));
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.screen-control-frame .screen-cursor {
+  width: 12px;
+  height: 18px;
+}
 /* 크게 보기 (Modal + .image-viewer + ZoomStage): 아래 줄에 지금 하는 일과 Stop */
 .screen-viewer-stage {
   border-radius: var(--radius-lg);

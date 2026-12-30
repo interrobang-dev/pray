@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { FETCH_TIMEOUT_MS, timeoutSignal } from './fetchTimeout'
+import type { ScreenPoint } from './screenControl'
 
 /**
  * PC 조작 카드의 연속 화면 받기 (다른 기기의 카드·크게 보기). 규칙 → .claude/rules/screen-control.md "연속 화면"
@@ -19,22 +20,25 @@ const CARD_INTERVAL_MS = 2500
 const STALLED_FAILURES = 3
 
 export interface LoadedFrame<T> {
-  value: T
-  tag: string | null
+  /** 새 그림. 화면이 그대로면 null */
+  fresh: { value: T; tag: string | null } | null
+  /** 마우스 커서 자리. 그림에는 없어 따로 온다. 주 모니터 밖이거나 옛 서버면 null */
+  cursor: ScreenPoint | null
 }
 
 /** 화면에 보일 것. isPending = 아직 한 번도 답을 못 받음 (자리를 잡아 둔다), isStalled = 이어서 실패해 앞 그림이 남아 있다 */
 export interface FrameState<T> {
   frame: T | null
+  cursor: ScreenPoint | null
   isPending: boolean
   isStalled: boolean
 }
 
-export const NO_FRAME = { frame: null, isPending: true, isStalled: false }
+export const NO_FRAME = { frame: null, cursor: null, isPending: true, isStalled: false }
 
 interface FrameLoopDeps<T> {
-  /** 앞 그림의 tag 를 주고 새 그림을 받는다. 화면이 그대로면 null */
-  load: (tag: string | null) => Promise<LoadedFrame<T> | null>
+  /** 앞 그림의 tag 를 주고 새 그림과 커서 자리를 받는다 */
+  load: (tag: string | null) => Promise<LoadedFrame<T>>
   onState: (state: FrameState<T>) => void
   /** 쓰지 않게 된 그림 */
   discard: (value: T) => void
@@ -104,12 +108,12 @@ export class FrameLoop<T> {
         isFailed = true
       }
       if (generation !== this.generation) {
-        if (loaded) this.deps.discard(loaded.value)
+        if (loaded?.fresh) this.deps.discard(loaded.fresh.value)
         continue
       }
       this.failures = isFailed ? this.failures + 1 : 0
-      if (loaded) this.tag = loaded.tag
-      this.show({ frame: loaded ? loaded.value : this.state.frame, isPending: false, isStalled: this.failures >= STALLED_FAILURES })
+      if (loaded?.fresh) this.tag = loaded.fresh.tag
+      this.show({ frame: loaded?.fresh ? loaded.fresh.value : this.state.frame, cursor: loaded ? loaded.cursor : this.state.cursor, isPending: false, isStalled: this.failures >= STALLED_FAILURES })
       const interval = isFailed ? Math.max(this.intervalMs, CARD_INTERVAL_MS) : this.intervalMs
       await this.nap(interval - (this.deps.now() - startedAt))
     }
@@ -117,8 +121,9 @@ export class FrameLoop<T> {
   }
 
   private show(state: FrameState<T>): void {
-    const { frame, isPending, isStalled } = this.state
-    if (frame === state.frame && isPending === state.isPending && isStalled === state.isStalled) return
+    const { frame, cursor, isPending, isStalled } = this.state
+    const isSameCursor = cursor?.x === state.cursor?.x && cursor?.y === state.cursor?.y
+    if (frame === state.frame && isSameCursor && isPending === state.isPending && isStalled === state.isStalled) return
     this.state = state
     this.deps.onState(state)
     if (frame !== null && frame !== state.frame) this.deps.discard(frame)
@@ -137,14 +142,22 @@ export class FrameLoop<T> {
   }
 }
 
-async function loadFrame(tag: string | null): Promise<LoadedFrame<ScreenFrame> | null> {
+/** 서버의 `X-Screen-Cursor: 0.4312,0.2210` (전체 화면의 0~1 비율). 없거나 꼴이 틀리면 null */
+export function parseCursor(header: string | null): ScreenPoint | null {
+  const match = /^([01]\.\d+),([01]\.\d+)$/.exec(header ?? '')
+  return match && { x: Number(match[1]), y: Number(match[2]) }
+}
+
+async function loadFrame(tag: string | null): Promise<LoadedFrame<ScreenFrame>> {
   const { signal, clear } = timeoutSignal(FETCH_TIMEOUT_MS)
   let blob: Blob
   let nextTag: string | null
+  let cursor: ScreenPoint | null
   try {
     // If-None-Match 를 직접 주면 브라우저 캐시를 거치지 않고 304 가 그대로 온다
     const response = await fetch('/api/screen-control/frame', { signal, headers: tag ? { 'If-None-Match': tag } : {} })
-    if (response.status === 304) return null
+    cursor = parseCursor(response.headers.get('X-Screen-Cursor'))
+    if (response.status === 304) return { fresh: null, cursor }
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
     nextTag = response.headers.get('ETag')
     blob = await response.blob()
@@ -157,7 +170,7 @@ async function loadFrame(tag: string | null): Promise<LoadedFrame<ScreenFrame> |
     const image = new Image()
     image.src = url
     await image.decode()
-    return { value: { url, width: image.naturalWidth, height: image.naturalHeight }, tag: nextTag }
+    return { fresh: { value: { url, width: image.naturalWidth, height: image.naturalHeight }, tag: nextTag }, cursor }
   } catch (error) {
     URL.revokeObjectURL(url)
     throw error

@@ -55,6 +55,12 @@ export function toShotPoint(point: Point, shot: Size, screen: Size): Point | nul
   return { x: Math.floor(((point.x + 0.5) * shot.width) / screen.width), y: Math.floor(((point.y + 0.5) * shot.height) / screen.height) }
 }
 
+/** 실제 화면 픽셀 → 전체 화면의 0~1 비율 (그 픽셀의 가운데). 주 모니터 밖이면 null */
+export function toScreenRatio(point: Point, screen: Size): Point | null {
+  if (point.x < 0 || point.y < 0 || point.x >= screen.width || point.y >= screen.height) return null
+  return { x: (point.x + 0.5) / screen.width, y: (point.y + 0.5) / screen.height }
+}
+
 /** 사람이 짚은 자리 `{ x, y }` (전체 화면의 0~1 비율). 꼴이 틀리면 null */
 export function parsePointed(value: unknown): Point | null {
   const { x, y } = (value ?? {}) as { x?: unknown; y?: unknown }
