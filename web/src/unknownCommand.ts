@@ -23,7 +23,8 @@ export function sentAsTextIds(messages: readonly ChatMessage[]): Set<string> {
       waiting.set(key, [...(waiting.get(key) ?? []), message.id])
       continue
     }
-    if (message.role !== 'user' || message.from) continue
+    // command = 그 뒤 진짜 명령으로 실행된 것 (글로 다시 보낸 것이 아니다)
+    if (message.role !== 'user' || message.from || message.command) continue
     const key = message.text.trim()
     const ids = waiting.get(key)
     if (!ids) continue

@@ -29,6 +29,10 @@ describe('unknown command', () => {
     expect(sentAsTextIds(messages)).toEqual(new Set(['u1', 'u2']))
   })
 
+  it('does not count the same command run later as a real command', () => {
+    expect(sentAsTextIds([unknown('u1', '/x'), user('m1', '/x', { command: { name: '/x', args: '' } })])).toEqual(new Set())
+  })
+
   it('does not count the same text sent before the unknown command', () => {
     expect(sentAsTextIds([user('m1', ' /x'), unknown('u1', '/x')])).toEqual(new Set())
   })

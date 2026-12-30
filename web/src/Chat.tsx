@@ -38,6 +38,7 @@ import { applyScheduled, scheduledBandText, scheduledNotice } from './scheduledM
 import { formatDateTime, type AskQuestion, type ChatMessage, type ScheduledMessage, type Shell, type ToolUse } from './types'
 import { isWorkOpen, type ChatStyle } from './appearance'
 import { appearance, subscribeTheme } from './theme'
+import { isSentCommand } from './slashCommand'
 import { asPlainText, sentAsTextIds, unknownCommandTitle } from './unknownCommand'
 import { hasShellCommand, shellOutputTitle } from './shellMode'
 import { useMediaQuery } from './useMediaQuery'
@@ -891,14 +892,18 @@ function messageKey(text: string): string {
   return text.replace(PASTE_TAG, '').replace(/\s+/g, '')
 }
 
-/** 새로 생긴 user 메시지와 글이 같은 임시 말풍선을 없앤다. 메시지 하나는 말풍선 하나에만, 앞에서부터 맞춘다. 전송 실패는 사용자가 닫을 때까지 둔다 */
+/** 새로 생긴 user 메시지와 글이 같은(슬래시 명령은 isSentCommand) 임시 말풍선을 없앤다. 메시지 하나는 말풍선 하나에만, 앞에서부터 맞춘다. 전송 실패는 사용자가 닫을 때까지 둔다 */
 function settlePendings(pendings: PendingMessage[], messages: ChatMessage[]): PendingMessage[] {
   const matchedIds = new Set<string>()
   const remaining = pendings.filter((pending) => {
     if (pending.isFailed) return true
     const key = messageKey(pending.text)
     const match = messages.find(
-      (message) => message.role === 'user' && !pending.knownIds.has(message.id) && !matchedIds.has(message.id) && messageKey(message.text) === key,
+      (message) =>
+        message.role === 'user' &&
+        !pending.knownIds.has(message.id) &&
+        !matchedIds.has(message.id) &&
+        (messageKey(message.text) === key || (message.command !== undefined && isSentCommand(pending.text, message.command))),
     )
     if (!match) return true
     matchedIds.add(match.id)

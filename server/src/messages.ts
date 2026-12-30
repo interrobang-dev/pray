@@ -54,6 +54,11 @@ export interface ChatMessage {
    * 종료 코드는 남지 않아 출력 없이 실패한 명령은 가리지 못한다
    */
   shell?: { command: string; output: string | null; isError?: true }
+  /**
+   * 사람이 친 슬래시 명령의 기록 (role user, text 는 `/명령 인자` 한 줄). name 은 기록된 이름 그대로(플러그인 스킬은 `/플러그인:스킬` 로 풀려 있다).
+   * 화면이 보낸 글(`/스킬 인자`)과 짝을 맞출 때 쓴다
+   */
+  command?: { name: string; args: string }
 }
 
 /** instructions.jsonl 한 줄. 서버가 팀원 터미널에 지시를 보낼 때 남긴다 */
@@ -132,6 +137,33 @@ function shellOutputOf(content: string): { output: string; isError: boolean } | 
       .trimEnd(),
   )
   return { output: [stdout, stderr].filter(Boolean).join('\n'), isError: stderr !== '' }
+}
+
+/**
+ * 사람이 친 슬래시 명령 줄(`<command-name>`·`<command-message>`·`<command-args>`. 스킬은 message 가, 내장 명령은 name 이 먼저다)의 이름·인자.
+ * 이름이 `/` 로 시작하지 않으면 사람이 친 명령이 아니라 null (그대로 system 글)
+ */
+function slashCommandOf(content: string): { name: string; args: string } | null {
+  if (!content.startsWith('<command-')) return null
+  const name = /<command-name>(\/[^<\s]+)<\/command-name>/.exec(content)?.[1]
+  if (name === undefined) return null
+  const args = /<command-args>([\s\S]*)<\/command-args>\s*$/.exec(content)?.[1] ?? ''
+  return { name, args: unwrapPastes(args).trim() }
+}
+
+/** 말풍선 글 `/명령 인자`. 플러그인과 스킬 이름이 같으면(`/impeccable:impeccable`) 사람이 치는 짧은 이름으로 줄인다 */
+function slashCommandText({ name, args }: { name: string; args: string }): string {
+  const shortName = name.replace(/^\/([^:]+):\1$/, '/$1')
+  return args ? `${shortName} ${args}` : shortName
+}
+
+/**
+ * 명령 기록 앞에 같은 글의 사람 줄이 이미 있는지 (그 사이 claude 응답 없음). `/compact` 는 친 글 그대로의 user 줄을 먼저 남기고
+ * 압축이 끝난 뒤 명령 기록을 또 남긴다 (실측 2.1.312) — 같은 말을 두 번 보이지 않게 기록 쪽을 뺀다
+ */
+function isAlreadyTyped(messages: readonly ChatMessage[], text: string): boolean {
+  const last = messages.filter((message) => message.role !== 'system').at(-1)
+  return last?.role === 'user' && !last.command && instructionKey(last.text) === instructionKey(text)
 }
 
 interface QueueItem {
@@ -510,6 +542,12 @@ export function buildMessages(lines: readonly (MessageLine | null)[]): ChatMessa
           openShell.output = result.output
           if (result.isError) openShell.isError = true
           openShell = undefined
+          continue
+        }
+        const slashCommand = slashCommandOf(line.content)
+        if (slashCommand) {
+          const text = slashCommandText(slashCommand)
+          if (!isAlreadyTyped(messages, text)) messages.push({ id: uuid, role: 'user', timestamp, text, toolUses: [], command: slashCommand })
           continue
         }
       }

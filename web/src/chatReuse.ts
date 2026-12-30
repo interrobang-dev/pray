@@ -27,6 +27,8 @@ export function isSameMessage(a: ChatMessage, b: ChatMessage): boolean {
     a.isUpdate === b.isUpdate &&
     a.shell?.output === b.shell?.output &&
     a.shell?.isError === b.shell?.isError &&
+    a.command?.name === b.command?.name &&
+    a.command?.args === b.command?.args &&
     a.from?.sessionId === b.from?.sessionId &&
     a.from?.name === b.from?.name &&
     a.toolUses.length === b.toolUses.length &&

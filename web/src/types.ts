@@ -262,6 +262,8 @@ export interface ChatMessage {
   isUpdate?: true
   /** 셸 모드(`!명령`)로 실행한 명령과 출력 (role user, text 는 `!` + 명령). isError 는 실패. 옛 서버 응답에는 없다 */
   shell?: { command: string; output: string | null; isError?: true }
+  /** 사람이 친 슬래시 명령 (role user, text 는 `/명령 인자`). name 은 기록된 이름(플러그인 스킬은 `/플러그인:스킬`). 옛 서버 응답에는 없다 */
+  command?: { name: string; args: string }
 }
 
 /** 세션 작업 폴더(scratchpad)의 파일 하나 (`GET /api/sessions/:id/files`) */

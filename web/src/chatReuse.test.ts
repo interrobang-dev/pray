@@ -23,6 +23,7 @@ describe('isSameMessage', () => {
     expect(isSameMessage(base, { ...base, text: '다른 글' })).toBe(false)
     expect(isSameMessage(base, { ...base, isQueued: true })).toBe(false)
     expect(isSameMessage({ ...base, shell: { command: 'ls', output: null } }, { ...base, shell: { command: 'ls', output: 'a' } })).toBe(false)
+    expect(isSameMessage({ ...base, command: { name: '/a:x', args: '' } }, { ...base, command: { name: '/b:x', args: '' } })).toBe(false)
     expect(isSameMessage(base, { ...base, from: { sessionId: null, name: 'Lead' } })).toBe(false)
     expect(isSameMessage(base, { ...base, toolUses: [{ ...base.toolUses[0], result: '끝' }] })).toBe(false)
     expect(isSameMessage(base, { ...base, toolUses: [{ ...base.toolUses[0], input: { command: 'pwd' } }] })).toBe(false)

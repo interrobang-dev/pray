@@ -183,6 +183,60 @@ describe('parseMessages', () => {
     ])
   })
 
+  describe('typed slash commands', () => {
+    const command = (uuid: string, content: string, extra: object = {}) => line({ type: 'user', uuid, timestamp: 't1', message: { role: 'user', content }, ...extra })
+    const skill = (name: string, args: string) => `<command-message>${name.slice(1)}</command-message>\n<command-name>${name}</command-name>\n<command-args>${args}</command-args>`
+
+    it('shows a skill command as my message on one line and keeps the recorded name', () => {
+      const jsonl = [
+        command('u1', skill('/impeccable:impeccable', 'init')),
+        command('m1', 'Base directory for this skill', { isMeta: true }),
+        command('u2', skill('/tools:review', 'a <b>\nc')),
+      ].join('\n')
+      expect(parseMessages(jsonl)).toEqual([
+        { id: 'u1', role: 'user', timestamp: 't1', text: '/impeccable init', toolUses: [], command: { name: '/impeccable:impeccable', args: 'init' } },
+        { id: 'u2', role: 'user', timestamp: 't1', text: '/tools:review a <b>\nc', toolUses: [], command: { name: '/tools:review', args: 'a <b>\nc' } },
+      ])
+    })
+
+    it('reads a built-in command (name first, indented, no args) and leaves its output a system message', () => {
+      const jsonl = [
+        command('u1', '<command-name>/compact</command-name>\n            <command-message>compact</command-message>\n            <command-args></command-args>'),
+        command('u2', '<local-command-stdout>Compacted</local-command-stdout>'),
+      ].join('\n')
+      expect(parseMessages(jsonl)).toEqual([
+        { id: 'u1', role: 'user', timestamp: 't1', text: '/compact', toolUses: [], command: { name: '/compact', args: '' } },
+        { id: 'u2', role: 'system', timestamp: 't1', text: '<local-command-stdout>Compacted</local-command-stdout>', toolUses: [] },
+      ])
+    })
+
+    it('shows /compact once: the typed line comes first and the record follows the summary', () => {
+      const record = '<command-name>/compact</command-name>\n            <command-message>compact</command-message>\n            <command-args></command-args>'
+      const jsonl = [
+        command('u1', '/compact'),
+        command('s1', '요약', { isCompactSummary: true }),
+        command('u2', record),
+        line({ type: 'assistant', uuid: 'a1', timestamp: 't2', message: { id: 'a1', content: [{ type: 'text', text: '네' }] } }),
+        command('u3', record),
+        command('u4', record),
+      ].join('\n')
+      expect(parseMessages(jsonl).map((m) => m.id)).toEqual(['u1', 's1', 'a1', 'u3', 'u4'])
+    })
+
+    it('unwraps pasted chunks in the args', () => {
+      const [message] = parseMessages(command('u1', skill('/x', '\n\n<pasted_content id="ab12">\nlong\n</pasted_content id="ab12">\n\n')))
+      expect(message.text).toBe('/x long')
+    })
+
+    it('keeps a record whose name has no slash, and a person quoting the tags, as they were', () => {
+      const messages = parseMessages([command('u1', skill('pdf', '')), command('u2', 'what is <command-name>/x</command-name>?')].join('\n'))
+      expect(messages.map(({ role, command: value }) => [role, value])).toEqual([
+        ['system', undefined],
+        ['user', undefined],
+      ])
+    })
+  })
+
   it('marks the API error reply left when the login ran out, and only that one', () => {
     const errorReply = (uuid: string, error: string, text: string) =>
       line({ type: 'assistant', uuid, timestamp: 't1', error, isApiErrorMessage: true, message: { id: uuid, content: [{ type: 'text', text }] } })
