@@ -3,12 +3,12 @@ import { createInterface } from 'node:readline'
 import type { OpenTarget, Point, RawInput, Region, Size, StartApp } from './screenAction.js'
 
 /**
- * 화면 찍기·입력 넣기를 하는 Windows PowerShell 5.1 도우미 (조작 하나 동안만 떠 있다). 의존성 없이 user32 SendInput·GDI 를 쓰려고
+ * 화면 찍기·입력 넣기를 하는 Windows PowerShell 5.1 도우미 (조작 하나 동안만, 연속 화면용은 보는 동안만 떠 있다). 의존성 없이 user32 SendInput·GDI 를 쓰려고
  * Add-Type 으로 작은 C# 을 컴파일하고 그 안에서 stdin 한 줄 = 요청, stdout 한 줄 = 응답을 돈다. stdin 이 닫히면(서버가 죽어도) 끝난다.
  *
- * 요청 `<번호> pos` · `<번호> shot <가로> <세로> [<영역 x> <영역 y> <영역 가로> <영역 세로>]` · `<번호> probe` · `<번호> input <화면 가로> <화면 세로> <입력;입력;…>`(m,x,y · b,flags,data · k,vk,scan,flags)
+ * 요청 `<번호> pos` · `<번호> live <가로> <세로> <품질> <아는 해시 또는 ->` · `<번호> shot <가로> <세로> [<영역 x> <영역 y> <영역 가로> <영역 세로>]` · `<번호> probe` · `<번호> input <화면 가로> <화면 세로> <입력;입력;…>`(m,x,y · b,flags,data · k,vk,scan,flags)
  *   · `<번호> apps` · `<번호> open app|url <AppID 또는 주소 base64>`
- * 응답 `<번호> ok <커서 x> <커서 y> <화면 가로> <화면 세로> <창 제목 base64 또는 -> [<JPEG base64 · probe 의 해시 · 앱 목록 base64(이름·AppID 를 \0 으로 이음)>]` · `<번호> err <이유 base64>`
+ * 응답 `<번호> ok <커서 x> <커서 y> <화면 가로> <화면 세로> <창 제목 base64 또는 -> [<JPEG base64 · probe 의 해시 · live 의 `해시` 또는 `해시:JPEG base64`(아는 해시와 다를 때) · 앱 목록 base64(이름·AppID 를 \0 으로 이음)>]` · `<번호> err <이유 base64>`
  */
 
 export interface ScreenPosition {
@@ -32,6 +32,16 @@ export interface ScreenDriver {
   apps(): Promise<StartApp[]>
   /** 앱(목록의 AppID)이나 http(s) 주소를 연다. 창이 뜨기를 기다리지 않는다 */
   open(target: OpenTarget): Promise<ScreenPosition>
+  close(): void
+}
+
+/** 연속 화면(screenLive.ts)이 쓰는 쪽 */
+export interface LiveDriver {
+  position(): Promise<ScreenPosition>
+  /** 주 모니터를 그 크기로 줄인 그림의 해시와 JPEG(base64). 해시가 knownTag 와 같으면 data 는 null */
+  live(size: Size, quality: number, knownTag: string | null): Promise<ScreenPosition & { tag: string; data: string | null }>
+  /** 도우미가 죽어 더 쓸 수 없는지 */
+  isGone(): boolean
   close(): void
 }
 
@@ -116,27 +126,39 @@ public static class PrayScreen {
     catch { small.Dispose(); throw; }
   }
 
-  static string Probe(int width, int height) {
-    using (Bitmap small = Grab(0, 0, width, height, 320, 180, InterpolationMode.HighQualityBilinear)) {
-      BitmapData bits = small.LockBits(new Rectangle(0, 0, 320, 180), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
-      byte[] bytes = new byte[bits.Stride * 180];
-      Marshal.Copy(bits.Scan0, bytes, 0, bytes.Length);
-      small.UnlockBits(bits);
-      ulong hash = 14695981039346656037UL;
-      foreach (byte value in bytes) hash = unchecked((hash ^ value) * 1099511628211UL);
-      return hash.ToString("x16");
-    }
+  static string Hash(Bitmap image) {
+    BitmapData bits = image.LockBits(new Rectangle(0, 0, image.Width, image.Height), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+    byte[] bytes = new byte[bits.Stride * image.Height];
+    Marshal.Copy(bits.Scan0, bytes, 0, bytes.Length);
+    image.UnlockBits(bits);
+    ulong hash = 14695981039346656037UL;
+    foreach (byte value in bytes) hash = unchecked((hash ^ value) * 1099511628211UL);
+    return hash.ToString("x16");
   }
 
-  static string Shot(int x, int y, int width, int height, int shotWidth, int shotHeight) {
-    using (Bitmap small = Grab(x, y, width, height, shotWidth, shotHeight, InterpolationMode.HighQualityBicubic))
+  static string Probe(int width, int height) {
+    using (Bitmap small = Grab(0, 0, width, height, 320, 180, InterpolationMode.HighQualityBilinear)) return Hash(small);
+  }
+
+  static string Jpeg(Bitmap image, long quality) {
     using (MemoryStream stream = new MemoryStream()) {
       ImageCodecInfo jpeg = null;
       foreach (ImageCodecInfo codec in ImageCodecInfo.GetImageEncoders()) if (codec.MimeType == "image/jpeg") jpeg = codec;
       EncoderParameters options = new EncoderParameters(1);
-      options.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 85L);
-      small.Save(stream, jpeg, options);
+      options.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, quality);
+      image.Save(stream, jpeg, options);
       return Convert.ToBase64String(stream.ToArray());
+    }
+  }
+
+  static string Shot(int x, int y, int width, int height, int shotWidth, int shotHeight) {
+    using (Bitmap small = Grab(x, y, width, height, shotWidth, shotHeight, InterpolationMode.HighQualityBicubic)) return Jpeg(small, 85L);
+  }
+
+  static string Live(int width, int height, int shotWidth, int shotHeight, int quality, string known) {
+    using (Bitmap small = Grab(0, 0, width, height, shotWidth, shotHeight, InterpolationMode.HighQualityBilinear)) {
+      string hash = Hash(small);
+      return hash == known ? hash : hash + ":" + Jpeg(small, quality);
     }
   }
 
@@ -209,6 +231,10 @@ public static class PrayScreen {
     if (p[1] == "probe") {
       string hash = Probe(width, height);
       return Position(width, height) + " " + hash;
+    }
+    if (p[1] == "live") {
+      string live = Live(width, height, Int(p[2]), Int(p[3]), Int(p[4]), p[5]);
+      return Position(width, height) + " " + live;
     }
     if (p[1] == "input") {
       if (Int(p[2]) != width || Int(p[3]) != height) throw new Exception("screen size changed");
@@ -286,7 +312,7 @@ export function parseReply(line: string): HelperReply | null {
 }
 
 /** 도우미를 띄운다. 요청은 보낸 차례대로 하나씩 처리된다 */
-export function openScreenHelper(spawn: typeof nodeSpawn = nodeSpawn): ScreenDriver {
+export function openScreenHelper(spawn: typeof nodeSpawn = nodeSpawn): ScreenDriver & LiveDriver {
   const waiting = new Map<number, { resolve: (reply: { position: ScreenPosition; data: string | null }) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }>()
   let nextId = 1
   let gone: string | null = null
@@ -343,6 +369,13 @@ export function openScreenHelper(spawn: typeof nodeSpawn = nodeSpawn): ScreenDri
       if (!data) throw new ScreenRequestError('화면 해시가 비었다')
       return { ...position, digest: data }
     },
+    live: async (size, quality, knownTag) => {
+      const { position, data } = await request(`live ${size.width} ${size.height} ${quality} ${knownTag ?? '-'}`)
+      const [tag, jpeg] = (data ?? '').split(':')
+      if (!tag || (!jpeg && tag !== knownTag)) throw new ScreenRequestError('그림이 비었다')
+      return { ...position, tag, data: jpeg ?? null }
+    },
+    isGone: () => gone !== null,
     input: async (inputs, screen) => (await request(`input ${screen.width} ${screen.height} ${encodeInputs(inputs)}`)).position,
     apps: async () => parseApps((await request('apps')).data ?? '-'),
     open: async (target) => {

@@ -8277,9 +8277,11 @@ li.group.drop-after::after {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
-/* 비서가 보는 화면 그림 (다른 기기에만). 비율이 다른 그림(확대해 본 것)이 와도 Stop 이 움직이지 않게 자리는 늘 같다 */
+/* 이 PC 의 지금 화면 (다른 기기에만). 화면 비율이 달라도 Stop 이 움직이지 않게 자리는 늘 같다 */
 .screen-control-frame {
-  display: block;
+  display: grid;
+  place-items: center;
+  container-type: size;
   box-sizing: border-box;
   width: 100%;
   aspect-ratio: 16 / 9;
@@ -8290,23 +8292,75 @@ li.group.drop-after::after {
   background: var(--code-bg);
   cursor: zoom-in;
 }
-.screen-control-frame img {
+.screen-control-frame.pending {
+  color: var(--muted);
+  cursor: default;
+}
+/* 그림과 핀: 담는 칸(container-type: size)에 비율대로 맞춘다 */
+.screen-shot {
+  position: relative;
+  flex-shrink: 0;
+  width: min(100cqw, 100cqh * var(--shot-ratio));
+  aspect-ratio: var(--shot-ratio);
+}
+.screen-shot img {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: contain;
+}
+/* 짚은 자리: 가운데가 비어 무엇을 짚었는지 보인다. 어떤 화면 위에서도 보이게 밝고 어두운 테두리를 겹치고, 확대해도 크기가 같다 */
+.screen-pin {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  margin: -13px 0 0 -13px;
+  box-sizing: border-box;
+  border: 3px solid var(--accent);
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 2px var(--scene-text),
+    0 0 0 3px var(--scene-bg),
+    inset 0 0 0 1px var(--scene-text);
+  transform: scale(calc(1 / var(--zoom-scale, 1)));
+  pointer-events: none;
+}
+.screen-control-frame .screen-pin {
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
 }
 /* 크게 보기 (Modal + .image-viewer + ZoomStage): 아래 줄에 지금 하는 일과 Stop */
 .screen-viewer-stage {
   border-radius: var(--radius-lg);
   background: var(--code-bg);
 }
+.screen-viewer-stage:not([data-zoomed]) {
+  cursor: crosshair;
+}
 .screen-viewer-stage .ws-zoom-content {
   padding: 0;
+  container-type: size;
 }
-.screen-viewer-stage .ws-zoom-content > img {
-  width: auto;
-  height: auto;
+/* 크게 보기 안의 Live 통화 카드: 단계와 버튼을 한 줄로, 자막은 아래에 */
+.screen-viewer .live-call {
+  flex-flow: row wrap;
+  align-items: center;
+  margin: 0;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.screen-viewer .live-call-head {
+  flex: 999;
+  min-width: 180px;
+}
+/* 좁아서 버튼이 다음 줄로 가면 그 줄을 채워 끊기 버튼이 작은 카드처럼 오른쪽 끝에 있다 */
+.screen-viewer .live-call-actions {
+  flex-grow: 1;
+}
+.screen-viewer .live-call-captions,
+.screen-viewer .live-call-instruct,
+.screen-viewer .live-call-note {
+  order: 1;
+  flex-basis: 100%;
 }
 .screen-viewer-foot {
   display: flex;
@@ -8321,8 +8375,14 @@ li.group.drop-after::after {
   -webkit-box-orient: vertical;
   overflow-wrap: anywhere;
 }
-.screen-viewer-foot .screen-control-stop {
+.screen-viewer-foot button {
   flex-shrink: 0;
+}
+.screen-viewer-clear {
+  margin-left: auto;
+}
+.screen-viewer-clear + .screen-control-stop {
+  margin-left: 0;
 }
 /* 아래 4px: 글자가 4px 아래에서 올라오며 나타나는 동안 스크롤바가 생기지 않게 */
 .screen-control-body {
@@ -11181,7 +11241,7 @@ button.machine-row:hover:not(:disabled) {
   .screen-control-frame + .screen-control-body {
     max-height: 16dvh;
   }
-  .screen-viewer-foot .screen-control-stop {
+  .screen-viewer-foot button {
     height: 44px;
   }
   .sc-fx {

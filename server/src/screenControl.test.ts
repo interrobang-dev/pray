@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { OpenTarget, Point, RawInput, Region, Size } from './screenAction.js'
-import { OPEN_CHANGED_MS, OPEN_MAX_MS, ScreenControl, SCREEN_IDLE_MS, SCREEN_MODE_IDLE_MS, SETTLE_MAX_MS, SETTLE_MIN_MS, type ScreenControlState, type ScreenRefusal } from './screenControl.js'
+import { OPEN_CHANGED_MS, OPEN_MAX_MS, POINT_TTL_MS, ScreenControl, SCREEN_IDLE_MS, SCREEN_MODE_IDLE_MS, SETTLE_MAX_MS, SETTLE_MIN_MS, type ScreenControlState, type ScreenRefusal } from './screenControl.js'
 import { ScreenHelperGoneError, ScreenRequestError, type ScreenDriver } from './screenHelper.js'
 import type { ScreenLogEntry } from './screenLog.js'
 
@@ -90,64 +90,71 @@ function setup() {
 const refusal = async (work: Promise<unknown>): Promise<ScreenRefusal> => work.then(() => Promise.reject(new Error('거절되지 않음')), (error) => error as ScreenRefusal)
 const click = { action: 'click', x: 100, y: 100, note: '누르기' }
 
-describe('다른 기기에 보일 그림 (frame)', () => {
-  it('비서가 받은 그림 그대로 최근 한 장이고, 받을 때마다 번호가 바뀌어 알린다', async () => {
+describe('짚은 자리 (point)', () => {
+  const screen = { width: 2560, height: 1440 }
+  const middle = { x: 0.5, y: 0.5 }
+
+  it('카드가 떠 있을 때만 놓이고, 하나뿐이고, 지울 수 있다', () => {
     const { control, states } = setup()
-    expect(control.frame()).toBeNull()
-    control.start('메모장 열기')
-    expect(control.state().frameId).toBeNull()
-    const { image } = await control.look()
-    expect(control.frame()?.toString('base64')).toBe(image.data)
-    expect(states.at(-1)?.frameId).toBe(control.state().frameId)
-    const ids = [control.state().frameId]
-    await control.act(click)
-    ids.push(control.state().frameId)
-    await control.look({ x: 0, y: 0, width: 100, height: 100 })
-    ids.push(control.state().frameId)
-    expect(ids).not.toContain(null)
-    expect(new Set(ids).size).toBe(3)
-  })
-
-  it('상태에는 그림을 싣지 않고, 못 찍으면 앞 그림이 남는다', async () => {
-    const { control, world, states } = setup()
-    control.start('메모장 열기')
-    await control.look()
-    const { frameId } = control.state()
-    world.failShot = new ScreenRequestError('막힘')
-    await control.act(click)
-    expect(control.state().frameId).toBe(frameId)
-    expect(control.frame()).not.toBeNull()
-    expect(JSON.stringify(states)).not.toContain('QUJD')
-  })
-
-  it('끝내거나 멈추면 지운다. 모드가 남아도, 꺼져도', async () => {
-    const { control } = setup()
-    const expectGone = () => {
-      expect(control.frame()).toBeNull()
-      expect(control.state().frameId).toBeNull()
-    }
+    expect(control.setPoint(middle)).toBe(false)
+    expect(states).toEqual([])
     control.turnOnMode()
-    control.start('첫 일')
-    await control.look()
-    await control.finish('했다')
-    expect(control.state().isMode).toBe(true)
-    expectGone()
-    control.start('둘째 일')
-    expectGone()
-    await control.look()
-    control.stop('user')
-    expect(control.state().isMode).toBe(false)
-    expectGone()
+    expect(control.setPoint(middle)).toBe(true)
+    control.setPoint({ x: 0, y: 1 })
+    expect(states.at(-1)?.point).toMatchObject({ x: 0, y: 1 })
+    control.setPoint(null)
+    expect(states.at(-1)?.point).toBeNull()
   })
 
-  it('찍는 사이 멈추면 그 그림을 두지 않는다', async () => {
+  it('비서에게는 전체 그림 픽셀로 한 번만 간다', () => {
     const { control, world } = setup()
-    control.start('메모장 열기')
-    world.onShot = () => control.stop('user')
-    expect((await refusal(control.look())).code).toBe('stopped')
-    expect(world.shots).toHaveLength(1)
-    expect(control.frame()).toBeNull()
-    expect(control.state().frameId).toBeNull()
+    control.turnOnMode()
+    expect(control.takePoint(screen)).toBeNull()
+    control.setPoint(middle)
+    expect(control.takePoint(screen)).toContain('전체 화면 그림(1456×819) 좌표로 (728, 409)')
+    expect(control.state().point).toBeNull()
+    expect(control.takePoint(screen)).toBeNull()
+    expect(world.log.at(-1)).toMatchObject({ id: control.state().modeId, action: 'point', at: { x: 728, y: 409 } })
+    control.setPoint({ x: 1, y: 1 })
+    expect(control.takePoint(screen)).toContain('(1455, 818)')
+  })
+
+  it('3분이 지나면 저절로 지운다', async () => {
+    const { control, world } = setup()
+    control.turnOnMode()
+    control.setPoint(middle)
+    world.now = POINT_TTL_MS - 1
+    await control.tick()
+    expect(control.state().point).not.toBeNull()
+    world.now = POINT_TTL_MS
+    expect(control.takePoint(screen)).toBeNull()
+    control.setPoint(middle)
+    world.now += POINT_TTL_MS
+    await control.tick()
+    expect(control.state().point).toBeNull()
+  })
+
+  it('모드 안에서 조작이 시작·끝나도 남고, 모드가 꺼지거나 카드가 내려가면 지운다', async () => {
+    const { control, world } = setup()
+    control.turnOnMode()
+    control.setPoint(middle)
+    control.start('첫 일')
+    expect(control.state().point).toMatchObject(middle)
+    await control.finish('했다')
+    expect(control.state().point).toMatchObject(middle)
+    control.stop('user')
+    expect(control.state().point).toBeNull()
+
+    control.start('모드 밖')
+    control.setPoint(middle)
+    await control.finish('했다')
+    expect(control.state().point).toBeNull()
+
+    control.turnOnMode()
+    control.setPoint(middle)
+    world.now += POINT_TTL_MS - 1
+    control.turnOffMode()
+    expect(control.state().point).toBeNull()
   })
 })
 

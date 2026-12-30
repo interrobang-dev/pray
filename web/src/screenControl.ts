@@ -35,8 +35,13 @@ export interface ScreenControlState {
   /** 사람이 비서에게 마지막으로 한 말과 비서가 마지막으로 한 말. 옛 서버는 보내지 않는다 (null). 모드·조작이 끝난 뒤 남은 값은 쓰지 않는다 */
   heard: ScreenControlNote | null
   said: ScreenControlNote | null
-  /** 비서가 마지막으로 받은 화면 그림의 번호 (그림은 /api/screen-control/frame). 없거나 옛 서버면 null */
-  frameId: string | null
+  /** 사람이 화면 그림에서 짚은 자리 (0~1 비율). 비서에게 말하거나 3분이 지나면 서버가 지운다. 없거나 옛 서버면 null */
+  point: ScreenPoint | null
+}
+
+export interface ScreenPoint {
+  x: number
+  y: number
 }
 
 function textOrNull(value: unknown): string | null {
@@ -46,6 +51,19 @@ function textOrNull(value: unknown): string | null {
 function noteOrNull(value: unknown): ScreenControlNote | null {
   const { at, text } = (value ?? {}) as Record<string, unknown>
   return typeof at === 'string' && typeof text === 'string' ? { at, text } : null
+}
+
+function pointOrNull(value: unknown): ScreenPoint | null {
+  const { x, y } = (value ?? {}) as Record<string, unknown>
+  return typeof x === 'number' && typeof y === 'number' ? { x, y } : null
+}
+
+/** 핀을 누른 것으로 보는 거리 (화면 px) */
+const PIN_RADIUS = 20
+
+/** 누른 자리가 핀 위인지 (shown = 지금 보이는 그림 크기 px) */
+export function isOnPin(tap: ScreenPoint, pin: ScreenPoint | null, shown: { width: number; height: number }): boolean {
+  return pin !== null && Math.hypot((tap.x - pin.x) * shown.width, (tap.y - pin.y) * shown.height) <= PIN_RADIUS
 }
 
 /** 서버 응답·SSE 값이 꼴에 맞을 때만 (아니면 null — 카드를 바꾸지 않는다) */
@@ -73,7 +91,7 @@ export function parseScreenControl(value: unknown): ScreenControlState | null {
     modeEndReason: MODE_END_REASONS.find((name) => name === raw.modeEndReason) ?? null,
     heard: noteOrNull(raw.heard),
     said: noteOrNull(raw.said),
-    frameId: textOrNull(raw.frameId),
+    point: pointOrNull(raw.point),
   }
 }
 

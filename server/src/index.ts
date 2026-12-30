@@ -142,7 +142,9 @@ import {
   type TeamSteps,
 } from './assistant.js'
 import { assistantExtraArgs } from './assistantPrompt.js'
+import { parsePointed } from './screenAction.js'
 import { abortableSleep, SCREEN_TICK_MS, ScreenControl, ScreenRefusal } from './screenControl.js'
+import { ScreenLive } from './screenLive.js'
 import { lastSaidOf } from './screenTalk.js'
 import { openScreenHelper } from './screenHelper.js'
 import { appendScreenLog } from './screenLog.js'
@@ -4614,10 +4616,13 @@ const screenControl = new ScreenControl({
   now: Date.now,
   sleep: abortableSleep,
   onChange: (state) => {
+    if (!screenControl.isCardUp) screenLive.close()
     for (const sub of subscribers) sendSse(sub, 'screen-control', state)
   },
   log: (id, at, entry) => appendScreenLog(join(dataDir(), 'logs', 'screen-control.log'), id, at, entry),
 })
+/** 다른 기기의 카드가 끌어가는 연속 화면 (screenLive.ts) */
+const screenLive = new ScreenLive({ openDriver: () => openScreenHelper(), now: Date.now, isUp: () => screenControl.isCardUp })
 /** 지금 조작을 시작했거나 모드가 묶인 비서 세션. 그 세션이 끝나거나 바뀌면(/clear·Hand over) 조작도 멈추고 모드도 끈다 */
 let screenControlSessionId: string | null = null
 /** 비서가 지시한 세션 지켜보기 (자동 보고, assistantReport.ts). 서버 메모리 */
@@ -4709,24 +4714,26 @@ function assistantDir(): string {
   return join(dataDir(), 'assistant')
 }
 
-/** 비서 세션의 UserPromptSubmit = 사람의 새 입력 (확인 2단계가 센다) */
-function noteAssistantPrompt(sessionId: string, prompt: unknown): void {
+/** 비서 세션의 UserPromptSubmit = 사람의 새 입력 (확인 2단계가 센다). 화면에서 짚어 둔 자리가 있으면 그 말과 함께 비서에게 줄 글을 준다 */
+function noteAssistantPrompt(sessionId: string, prompt: unknown): string | null {
   let assistantId: string | null
   try {
     assistantId = readAssistant()?.sessionId ?? null
   } catch (error) {
     // 훅 처리는 계속한다. 못 세면 확인이 통과하지 않을 뿐이다 (안전한 쪽)
     console.error(`비서 기록 읽기 실패 (훅): ${error}`)
-    return
+    return null
   }
-  if (!assistantId || sessionId !== assistantId) return
+  if (!assistantId || sessionId !== assistantId) return null
   if (assistantGateSessionId !== assistantId) {
     assistantGate.reset()
     assistantGateSessionId = assistantId
   }
-  if (!assistantGate.notePrompt(prompt)) return
+  if (!assistantGate.notePrompt(prompt)) return null
   screenControl.noteHumanPrompt()
-  if (sessionId === screenControlSessionId && typeof prompt === 'string') screenControl.hear(prompt)
+  if (sessionId !== screenControlSessionId || typeof prompt !== 'string') return null
+  screenControl.hear(prompt)
+  return screenLive.screen && screenControl.takePoint(screenLive.screen)
 }
 
 /**
@@ -5925,22 +5932,54 @@ app.post('/api/assistant/tools/screen/finish', (req, res) =>
   }),
 )
 
-/** 화면·트레이가 보는 PC 조작 상태. 그림은 번호(frameId)만 싣는다. 바뀔 때는 전역 SSE `screen-control` 로 같은 꼴이 간다 */
+/** 화면·트레이가 보는 PC 조작 상태. 바뀔 때는 전역 SSE `screen-control` 로 같은 꼴이 간다 */
 app.get('/api/screen-control', (_req, res) => {
   res.set('Cache-Control', 'no-store')
   res.json(screenControl.state())
 })
 
-/** 비서가 마지막으로 받은 화면 그림 (메모리의 한 장, JPEG). 상태의 frameId 가 바뀔 때 다른 기기의 카드가 받는다. 조작 중이 아니면 404 */
-app.get('/api/screen-control/frame', (_req, res) => {
+/** 지금 이 PC 화면 (JPEG). 다른 기기의 카드가 되풀이해 끌어간다. 받은 그림의 ETag 를 If-None-Match 로 보내면 화면이 그대로일 때 304. 카드가 떠 있지 않으면 404 */
+app.get('/api/screen-control/frame', async (req, res) => {
   res.set('Cache-Control', 'no-store')
-  const frame = screenControl.frame()
-  if (!frame) {
-    res.status(404).json({ message: 'No screen capture' })
+  try {
+    const frame = await screenLive.frame()
+    if (!frame) {
+      res.status(404).json({ message: 'No screen capture' })
+      return
+    }
+    const tag = `"${frame.tag}"`
+    res.set({ ETag: tag, 'X-Content-Type-Options': 'nosniff' })
+    if (req.get('If-None-Match') === tag) {
+      res.status(304).end()
+      return
+    }
+    res.set('Content-Type', 'image/jpeg')
+    res.send(frame.jpeg)
+  } catch {
+    // 잠금 화면 등. 되풀이해 오는 요청이라 로그를 남기지 않는다 (도우미가 죽은 것은 ScreenLive 가 남긴다)
+    res.status(503).json({ message: "Couldn't capture the screen" })
+  }
+})
+
+/** 화면 그림에서 한 곳 짚기 `{ x, y }`(전체 화면의 0~1 비율). 다음에 비서에게 하는 말과 함께 간다 (noteAssistantPrompt) */
+app.post('/api/screen-control/point', (req, res) => {
+  const point = parsePointed(req.body)
+  if (!point) {
+    res.status(400).json({ message: 'Expected { x, y } between 0 and 1' })
     return
   }
-  res.set({ 'Content-Type': 'image/jpeg', 'X-Content-Type-Options': 'nosniff' })
-  res.send(frame)
+  // 본 화면이 없으면 짚을 것도 없다 (좌표를 바꿀 화면 크기를 모른다)
+  if (!screenLive.screen || !screenControl.setPoint(point)) {
+    res.status(409).json({ message: "The screen isn't being shown" })
+    return
+  }
+  res.json({ state: screenControl.state() })
+})
+
+/** 짚은 자리 지우기. 없어도 200 */
+app.delete('/api/screen-control/point', (_req, res) => {
+  screenControl.setPoint(null)
+  res.json({ state: screenControl.state() })
 })
 
 /** 화면 버튼으로 모드 켜기. 누른 것이 승낙이라 확인이 없다. 어느 기기에서든 (로그인한 폰도) */
@@ -5985,14 +6024,15 @@ app.post('/api/hook', (req, res) => {
   // 질문 도구가 끝났거나(터미널에서 먼저 답한 경우 포함) 차례·세션이 끝나면 붙잡은 질문은 쓸모없다
   const event = payload.hook_event_name
   if (event === 'UserPromptSubmit') endRest(payload.session_id)
-  if (event === 'UserPromptSubmit') noteAssistantPrompt(payload.session_id, (payload as { prompt?: unknown }).prompt)
+  const context = event === 'UserPromptSubmit' ? noteAssistantPrompt(payload.session_id, (payload as { prompt?: unknown }).prompt) : null
   const reported = reportWatches.onHook(payload.session_id, event, typeof payload.tool_name === 'string' ? payload.tool_name : null, Date.now())
   if (reported === 'turn-end') void judgeReportTurnEnd(payload.session_id)
   else queueReport(payload.session_id, reported)
   if ((event === 'PostToolUse' && payload.tool_name === 'AskUserQuestion') || event === 'Stop' || event === 'SessionEnd') {
     releaseQuestion(payload.session_id)
   }
-  res.json({})
+  // additionalContext 는 사람의 말을 바꾸지 않고 비서에게만 간다 (차례 도중 대기열에 넣은 말에도 붙는다)
+  res.json(context ? { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: context } } : {})
   void broadcast()
 })
 
@@ -6273,7 +6313,10 @@ setInterval(() => {
 }, NOTICE_PING_MS)
 setInterval(() => void reconcileRestoredTasks(), 5000)
 setInterval(() => tasks.expireUnacknowledged(), 1000)
-setInterval(() => void screenControl.tick(), SCREEN_TICK_MS)
+setInterval(() => {
+  void screenControl.tick()
+  screenLive.tick()
+}, SCREEN_TICK_MS)
 
 // 예전 그룹 대기 메모(waitingNote)를 할 일로 한 번 옮긴다. 요청 처리 밖이라 hq.json 을 못 읽어도 죽지 않게 로그만 (다음 시작 때 다시 한다)
 try {

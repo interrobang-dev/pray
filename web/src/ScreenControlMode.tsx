@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { alertDialog } from './Dialog'
-import { modeTransition, parseScreenControl, type ModeTransition, type ScreenControlState } from './screenControl'
+import { modeTransition, parseScreenControl, type ModeTransition, type ScreenControlState, type ScreenPoint } from './screenControl'
 
 /** PC 조작 모드: 켜고 끄는 버튼과 전환 효과·테두리 빛. 규칙 → .claude/rules/screen-control.md "웹 화면" */
 
@@ -20,6 +20,22 @@ export async function postScreenControl(action: 'mode' | 'stop', onState: (state
   } catch {
     void alertDialog(`${prefix}: Network error`)
   }
+}
+
+/** 화면에서 한 곳 짚기 (null 이면 지우기). 받은 상태를 준다. 실패하면 알리고 null */
+export async function sendPoint(point: ScreenPoint | null): Promise<ScreenControlState | null> {
+  const init = point ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(point) } : { method: 'DELETE' }
+  let reason = 'Network error'
+  try {
+    const response = await fetch('/api/screen-control/point', init)
+    const body = (await response.json().catch(() => ({}))) as { state?: unknown; message?: string }
+    if (response.ok) return parseScreenControl(body.state)
+    reason = body.message ?? `HTTP ${response.status}`
+  } catch {
+    // 아래에서 알린다
+  }
+  void alertDialog(`${point ? "Couldn't point" : "Couldn't clear the point"}: ${reason}`)
+  return null
 }
 
 export interface ScreenControlMode {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { nextZoom } from './pageLayout'
 import { ZoomButtons } from './ZoomButtons'
-import { clampScale, clampView, FIT, pinch, snapScale, wheelFactor, zoomAt, type Point, type View } from './zoomPan'
+import { clampScale, clampView, contentRatio, FIT, pinch, snapScale, wheelFactor, zoomAt, type Point, type Size, type View } from './zoomPan'
 
 /** 더블클릭·두 번 탭의 배율·간격 */
 const DOUBLE_TAP_SCALE = 2
@@ -23,6 +23,7 @@ export function ZoomStage({
   className,
   isVideo = false,
   onZoomedTap,
+  onTap,
   footer,
   children,
 }: {
@@ -33,6 +34,8 @@ export function ZoomStage({
   isVideo?: boolean
   /** 확대한 동영상을 움직이지 않고 누름 */
   onZoomedTap?: () => void
+  /** 그림을 한 번 누름 (두 번 탭이 아닌 것이 정해진 뒤에). at = 그림 안의 0~1 비율, shown = 지금 보이는 그림 크기(px). 그림 밖은 부르지 않는다 */
+  onTap?: (at: Point, shown: Size) => void
   footer?: (isZoomed: boolean) => ReactNode
   children: (isZoomed: boolean) => ReactNode
 }) {
@@ -51,6 +54,11 @@ export function ZoomStage({
   const startRef = useRef<{ view: View; points: Point[] }>({ view: FIT, points: [] })
   const tapRef = useRef<{ point: Point; at: number; isTap: boolean } | null>(null)
   const lastTapRef = useRef<{ point: Point; at: number } | null>(null)
+  // 한 번 누른 것인지 두 번 탭인지 기다리는 중
+  const singleTapRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const onTapRef = useRef(onTap)
+  onTapRef.current = onTap
+  useEffect(() => () => clearTimeout(singleTapRef.current), [])
 
   const restartGesture = useCallback(() => {
     startRef.current = { view: viewRef.current, points: [...pointersRef.current.values()] }
@@ -64,6 +72,8 @@ export function ZoomStage({
     const view = clampView(next, { width: target.offsetWidth, height: target.offsetHeight }, { width: stage.clientWidth, height: stage.clientHeight })
     viewRef.current = view
     content.style.transform = view.scale === 1 ? '' : `translate(${view.x}px, ${view.y}px) scale(${view.scale})`
+    // 내용 위의 표시(핀)가 함께 커지지 않게 되돌릴 때 쓴다
+    content.style.setProperty('--zoom-scale', String(view.scale))
     setScale(view.scale)
     if (pointersRef.current.size === 0) setIsZoomed(view.scale > 1)
   }, [])
@@ -79,6 +89,7 @@ export function ZoomStage({
   useLayoutEffect(() => {
     pointersRef.current.clear()
     lastTapRef.current = null
+    clearTimeout(singleTapRef.current)
     apply(FIT)
   }, [resetKey, apply])
 
@@ -131,6 +142,8 @@ export function ZoomStage({
     if (event.isPrimary) pointersRef.current.clear()
     const point = pointOf(event)
     addPointer(event.pointerId, point, true)
+    // 두 손가락이면 핀치다 — 바로 앞의 탭도 핀치를 하려던 것으로 본다
+    if (pointersRef.current.size > 1) clearTimeout(singleTapRef.current)
     tapRef.current = { point, at: event.timeStamp, isTap: pointersRef.current.size === 1 }
   }
 
@@ -171,7 +184,20 @@ export function ZoomStage({
     const isDouble =
       last && event.timeStamp - last.at < DOUBLE_TAP_MS && Math.hypot(tap.point.x - last.point.x, tap.point.y - last.point.y) < DOUBLE_TAP_DISTANCE
     lastTapRef.current = isDouble ? null : { point: tap.point, at: event.timeStamp }
+    clearTimeout(singleTapRef.current)
     if (isDouble) zoomTo(tap.point, viewRef.current.scale > 1 ? 1 : DOUBLE_TAP_SCALE)
+    else if (onTapRef.current) waitSingleTap(tap.point)
+  }
+
+  /** 누른 자리는 지금 배율로 정해 두고, 두 번 탭이 될 시간이 지나면 알린다 */
+  const waitSingleTap = (point: Point) => {
+    const target = contentRef.current?.firstElementChild as HTMLElement | null | undefined
+    if (!target) return
+    const { scale } = viewRef.current
+    const at = contentRatio(point, viewRef.current, { width: target.offsetWidth, height: target.offsetHeight })
+    if (!at) return
+    const shown = { width: target.offsetWidth * scale, height: target.offsetHeight * scale }
+    singleTapRef.current = setTimeout(() => onTapRef.current?.(at, shown), DOUBLE_TAP_MS)
   }
 
   // 칸에 포커스가 있을 때만 (막대·다른 입력에는 걸리지 않는다)

@@ -55,6 +55,18 @@ export function toShotPoint(point: Point, shot: Size, screen: Size): Point | nul
   return { x: Math.floor(((point.x + 0.5) * shot.width) / screen.width), y: Math.floor(((point.y + 0.5) * shot.height) / screen.height) }
 }
 
+/** 사람이 짚은 자리 `{ x, y }` (전체 화면의 0~1 비율). 꼴이 틀리면 null */
+export function parsePointed(value: unknown): Point | null {
+  const { x, y } = (value ?? {}) as { x?: unknown; y?: unknown }
+  const isRatio = (n: unknown): n is number => typeof n === 'number' && n >= 0 && n <= 1
+  return isRatio(x) && isRatio(y) ? { x, y } : null
+}
+
+/** 짚은 비율 → 그 그림의 픽셀 */
+export function pointedPixel(point: Point, shot: Size): Point {
+  return { x: Math.min(shot.width - 1, Math.floor(point.x * shot.width)), y: Math.min(shot.height - 1, Math.floor(point.y * shot.height)) }
+}
+
 /** 영역. x·y 는 왼쪽 위 */
 export interface Region extends Point, Size {}
 

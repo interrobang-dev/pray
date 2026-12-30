@@ -66,6 +66,19 @@ describe('openScreenHelper', () => {
     expect(lines).toEqual(['1 apps', `2 open app ${base64(apps[1].id)}`, `3 open url ${base64(url)}`, `4 open app ${base64('a b\n9 open url x')}`])
     driver.close()
   })
+  it('연속 화면: 해시가 아는 것과 같으면 그림이 없고, 그림 없이 다른 해시면 실패다', async () => {
+    const answers = ['abc:QUJD', 'abc', 'def']
+    const { lines, spawn } = fakeSpawn((line) => `${line.split(' ')[0]} ok 1 2 1920 1080 - ${answers.shift()}`)
+    const driver = openScreenHelper(spawn)
+    const size = { width: 10, height: 5 }
+    expect(await driver.live(size, 60, null)).toMatchObject({ tag: 'abc', data: 'QUJD' })
+    expect(await driver.live(size, 60, 'abc')).toMatchObject({ tag: 'abc', data: null })
+    await expect(driver.live(size, 60, 'abc')).rejects.toThrow(ScreenRequestError)
+    expect(lines).toEqual(['1 live 10 5 60 -', '2 live 10 5 60 abc', '3 live 10 5 60 abc'])
+    expect(driver.isGone()).toBe(false)
+    driver.close()
+    expect(driver.isGone()).toBe(true)
+  })
   it('빈 앱 목록', () => {
     expect(parseApps('-')).toEqual([])
   })

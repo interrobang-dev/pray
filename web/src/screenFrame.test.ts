@@ -1,60 +1,124 @@
-import { describe, expect, it } from 'vitest'
-import { LatestLoader } from './screenFrame'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { FrameLoop, type FrameState, type LoadedFrame } from './screenFrame'
+
+beforeEach(() => void vi.useFakeTimers())
+afterEach(() => void vi.useRealTimers())
 
 function setup() {
-  const pending: { resolve: (value: string) => void; reject: (error: Error) => void }[] = []
-  const values: (string | null)[] = []
+  const requests: { tag: string | null; resolve: (value: LoadedFrame<string> | null) => void; reject: (error: Error) => void }[] = []
+  const states: FrameState<string>[] = []
   const discarded: string[] = []
-  const loader = new LatestLoader<string>(
-    () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
-    (value) => values.push(value),
-    (value) => discarded.push(value),
-  )
-  const flush = () => new Promise((resolve) => setTimeout(resolve))
-  return { loader, pending, values, discarded, flush }
+  const loop = new FrameLoop<string>({
+    load: (tag) => new Promise((resolve, reject) => requests.push({ tag, resolve, reject })),
+    onState: (state) => states.push(state),
+    discard: (value) => discarded.push(value),
+    now: () => Date.now(),
+  })
+  const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+  const answer = async (value: LoadedFrame<string> | null) => {
+    requests.at(-1)!.resolve(value)
+    await pass(0)
+  }
+  const fail = async () => {
+    requests.at(-1)!.reject(new Error('503'))
+    await pass(0)
+  }
+  return { loop, requests, states, discarded, pass, answer, fail }
 }
 
-describe('LatestLoader', () => {
-  it('받는 사이 여러 번 바뀌면 끝난 뒤 한 번만 더 받는다', async () => {
-    const { loader, pending, values, flush } = setup()
-    loader.want('1')
-    loader.want('1')
-    loader.want('2')
-    loader.want('3')
-    expect(pending).toHaveLength(1)
-    pending[0].resolve('a')
-    await flush()
-    expect(pending).toHaveLength(2)
-    pending[1].resolve('b')
-    await flush()
-    expect(pending).toHaveLength(2)
-    expect(values).toEqual(['a', 'b'])
+describe('FrameLoop', () => {
+  it('앞 요청이 끝나야 다음을 보내고, 간격은 시작에서 시작까지다', async () => {
+    const { loop, requests, pass, answer } = setup()
+    loop.setInterval(500)
+    loop.start()
+    await pass(3000)
+    expect(requests).toHaveLength(1)
+    await answer({ value: 'a', tag: '1' })
+    expect(requests).toHaveLength(2)
+    await pass(200)
+    await answer({ value: 'b', tag: '2' })
+    await pass(299)
+    expect(requests).toHaveLength(2)
+    await pass(1)
+    expect(requests).toHaveLength(3)
+    expect(requests.map(({ tag }) => tag)).toEqual([null, '1', '2'])
   })
 
-  it('비우면 바로 알리고, 받던 그림은 다음 조작이 시작됐어도 버린다', async () => {
-    const { loader, pending, values, discarded, flush } = setup()
-    loader.want('1')
-    loader.want(null)
-    expect(values).toEqual([null])
-    loader.want('2')
-    pending[0].resolve('old')
-    await flush()
-    expect(discarded).toEqual(['old'])
-    pending[1].resolve('new')
-    await flush()
-    expect(values).toEqual([null, 'new'])
+  it('그대로면 다시 그리지 않고, 바뀌면 앞 그림을 버린다', async () => {
+    const { loop, states, discarded, pass, answer } = setup()
+    loop.setInterval(500)
+    loop.start()
+    await answer({ value: 'a', tag: '1' })
+    await pass(500)
+    await answer(null)
+    expect(states).toEqual([{ frame: 'a', isPending: false, isStalled: false }])
+    await pass(500)
+    await answer({ value: 'b', tag: '2' })
+    expect(discarded).toEqual(['a'])
+    expect(states.at(-1)?.frame).toBe('b')
   })
 
-  it('못 받으면 앞 그림을 두고, 다음 번호에 다시 받는다', async () => {
-    const { loader, pending, values, flush } = setup()
-    loader.want('1')
-    pending[0].reject(new Error('404'))
-    await flush()
-    expect(pending).toHaveLength(1)
-    expect(values).toEqual([])
-    loader.want('2')
-    pending[1].resolve('b')
-    await flush()
-    expect(values).toEqual(['b'])
+  it('크게 보기로 빨라지면 기다리지 않고 바로 받는다', async () => {
+    const { loop, requests, pass, answer } = setup()
+    loop.start()
+    await answer({ value: 'a', tag: '1' })
+    await pass(1000)
+    expect(requests).toHaveLength(1)
+    loop.setInterval(500)
+    await pass(0)
+    expect(requests).toHaveLength(2)
+  })
+
+  it('안 보이는 동안 요청을 멈추고 그림은 둔다. 다시 보이면 바로 받는다', async () => {
+    const { loop, requests, states, pass, answer } = setup()
+    loop.start()
+    await answer({ value: 'a', tag: '1' })
+    loop.setPaused(true)
+    await pass(60_000)
+    expect(requests).toHaveLength(1)
+    expect(states.at(-1)?.frame).toBe('a')
+    loop.setPaused(false)
+    await pass(0)
+    expect(requests).toHaveLength(2)
+  })
+
+  it('못 받으면 앞 그림을 두고 느리게 다시 하고, 세 번 이어지면 멈췄다고 알린다', async () => {
+    const { loop, requests, states, pass, answer, fail } = setup()
+    loop.setInterval(500)
+    loop.start()
+    await answer({ value: 'a', tag: '1' })
+    await pass(500)
+    await fail()
+    await pass(2000)
+    expect(requests).toHaveLength(2)
+    await pass(500)
+    await fail()
+    expect(states.at(-1)?.isStalled).toBe(false)
+    await pass(2500)
+    await fail()
+    expect(states.at(-1)).toEqual({ frame: 'a', isPending: false, isStalled: true })
+    await pass(2500)
+    await answer(null)
+    expect(states.at(-1)?.isStalled).toBe(false)
+  })
+
+  it('끄면 비우고, 받던 그림은 다시 켰어도 버린 뒤 처음부터 받는다', async () => {
+    const { loop, requests, states, discarded, pass, answer } = setup()
+    loop.setInterval(500)
+    loop.start()
+    await answer({ value: 'a', tag: '1' })
+    await pass(500)
+    loop.stop()
+    expect(states.at(-1)).toEqual({ frame: null, isPending: true, isStalled: false })
+    loop.start()
+    expect(requests).toHaveLength(2)
+    await answer({ value: 'old', tag: '2' })
+    expect(discarded).toEqual(['a', 'old'])
+    expect(requests).toHaveLength(3)
+    expect(requests[2].tag).toBeNull()
+    loop.stop()
+    await answer(null)
+    await pass(60_000)
+    expect(requests).toHaveLength(3)
   })
 })

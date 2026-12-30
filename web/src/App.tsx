@@ -2468,7 +2468,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
       )}
       {hasTitleBar && <UpdateBand />}
       <div className="corner-cards">
-        <ScreenControlCard state={screenControl} onState={setScreenControl} isLocal={isLocal} name={assistantNameOf(assistantCharacter ?? 'amy')} faceUrl={assistantFaceUrl} isWaiting={modeFx?.isCardWaiting ?? false} />
+        <ScreenControlCard state={screenControl} onState={setScreenControl} isLocal={isLocal} name={assistantNameOf(assistantCharacter ?? 'amy')} faceUrl={assistantFaceUrl} call={<LiveCall live={assistantLive} faceUrl={assistantFaceUrl} name={assistantNameOf(assistantCharacter ?? 'amy')} controlMode={null} />} isWaiting={modeFx?.isCardWaiting ?? false} />
         <LiveCall live={assistantLive} faceUrl={assistantFaceUrl} name={assistantNameOf(assistantCharacter ?? 'amy')} controlMode={controlMode} />
       </div>
       {!isLocal && <ScreenControlFx state={screenControl} fx={modeFx} name={assistantNameOf(assistantCharacter ?? 'amy')} />}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatElapsed, letterSteps, modeTransition, parseScreenControl, revealScrollTop, screenControlCardKey, screenControlMotion, screenControlView, type ScreenControlState } from './screenControl'
+import { formatElapsed, isOnPin, letterSteps, modeTransition, parseScreenControl, revealScrollTop, screenControlCardKey, screenControlMotion, screenControlView, type ScreenControlState } from './screenControl'
 
 const START = '2026-12-28T01:00:00.000Z'
 const active: ScreenControlState = {
@@ -23,7 +23,7 @@ const active: ScreenControlState = {
   modeEndReason: null,
   heard: null,
   said: null,
-  frameId: null,
+  point: null,
 }
 /** 모드를 켠 직후: 작업이 아직 없다 */
 const modeIdle: ScreenControlState = { ...active, id: null, status: 'idle', phase: null, goal: null, startedAt: null, notes: [], isMode: true, modeId: 'm1', modeStartedAt: START }
@@ -52,16 +52,26 @@ describe('parseScreenControl', () => {
     expect(parseScreenControl({ ...active, ...talk })).toEqual({ ...active, ...talk })
     expect(parseScreenControl({ ...active, heard: '열어 줘', said: { text: '열었어요' } })).toEqual(active)
   })
-  it('그림 번호: 옛 서버(칸 없음)·틀린 꼴은 null', () => {
-    const { frameId, ...old } = active
+  it('짚은 자리: 옛 서버(칸 없음)·틀린 꼴은 null', () => {
+    const { point, ...old } = active
     expect(parseScreenControl(old)).toEqual(active)
-    expect(parseScreenControl({ ...active, frameId: 'a1-2' })?.frameId).toBe('a1-2')
-    expect(parseScreenControl({ ...active, frameId: 2 })?.frameId).toBeNull()
+    expect(parseScreenControl({ ...active, point: { x: 0, y: 0.5, at: START } })?.point).toEqual({ x: 0, y: 0.5 })
+    expect(parseScreenControl({ ...active, point: { x: '0', y: 0.5 } })?.point).toBeNull()
   })
   it('꼴이 틀린 메모·모르는 멈춘 이유는 버린다', () => {
     const parsed = parseScreenControl({ ...active, notes: [null, { at: START }, { at: START, text: 'a' }], stopReason: 'other' })
     expect(parsed?.notes).toEqual([{ at: START, text: 'a' }])
     expect(parsed?.stopReason).toBeNull()
+  })
+})
+
+describe('isOnPin', () => {
+  it('보이는 크기의 px 거리로 본다: 확대하면 가까운 자리도 따로 짚을 수 있다', () => {
+    const pin = { x: 0.5, y: 0.5 }
+    const tap = { x: 0.54, y: 0.5 }
+    expect(isOnPin(tap, pin, { width: 360, height: 203 })).toBe(true)
+    expect(isOnPin(tap, pin, { width: 1440, height: 812 })).toBe(false)
+    expect(isOnPin(tap, null, { width: 360, height: 203 })).toBe(false)
   })
 })
 

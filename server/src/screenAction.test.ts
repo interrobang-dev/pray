@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { inputStepsOf, isTakenOver, matchStartApp, MAX_APP_CANDIDATES, MAX_URL, parseKeys, resolveApps, parseLine, parseRegion, parseScreenAction, parseScreenActions, shotSizeOf, toScreenPoint, toScreenRegion, toShotPoint, type ScreenAction } from './screenAction.js'
+import { inputStepsOf, isTakenOver, matchStartApp, MAX_APP_CANDIDATES, MAX_URL, parseKeys, resolveApps, parseLine, parseRegion, parseScreenAction, parseScreenActions, shotSizeOf, toScreenPoint, toScreenRegion, toShotPoint, type ScreenAction, parsePointed, pointedPixel } from './screenAction.js'
 
 const screen = { width: 1920, height: 1080 }
 const shot = { width: 1456, height: 819 }
@@ -239,5 +239,16 @@ describe('inputStepsOf', () => {
       { type: 'key', vk: 0x11, scan: 0, flags: 2 },
     ])
     expect(steps({ action: 'wait', ms: 100 })).toEqual([])
+  })
+})
+
+describe('짚은 자리', () => {
+  it('0~1 숫자 둘만 받는다', () => {
+    expect(parsePointed({ x: 0, y: 1, extra: 'a' })).toEqual({ x: 0, y: 1 })
+    for (const value of [undefined, null, 'a', {}, { x: 0.5 }, { x: '0.5', y: 0.5 }, { x: NaN, y: 0 }, { x: -0.1, y: 0 }, { x: 0, y: 1.1 }]) expect(parsePointed(value)).toBeNull()
+  })
+  it('그림 끝을 넘지 않는 픽셀로 바꾼다', () => {
+    expect(pointedPixel({ x: 0, y: 0 }, { width: 1456, height: 819 })).toEqual({ x: 0, y: 0 })
+    expect(pointedPixel({ x: 1, y: 1 }, { width: 1456, height: 819 })).toEqual({ x: 1455, y: 818 })
   })
 })

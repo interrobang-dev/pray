@@ -52,6 +52,13 @@ export function pinch(start: View, from: readonly [Point, Point], to: readonly [
   return { ...zoomed, x: zoomed.x + mid.x - startMid.x, y: zoomed.y + mid.y - startMid.y }
 }
 
+/** 칸의 점(가운데 기준 px)이 내용의 어디인지 (왼쪽 위 0 ~ 오른쪽 아래 1). 내용 밖이면 null. `content` 는 배율 1 일 때 크기 */
+export function contentRatio(point: Point, view: View, content: Size): Point | null {
+  const x = (point.x - view.x) / (content.width * view.scale) + 0.5
+  const y = (point.y - view.y) / (content.height * view.scale) + 0.5
+  return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y } : null
+}
+
 /** 이동 범위 제한: 칸보다 작은 방향은 가운데, 큰 방향은 가장자리가 칸 안으로 들어오지 않게. `content` 는 배율 1 일 때 크기 */
 export function clampView(view: View, content: Size, stage: Size): View {
   const clamp = (offset: number, contentLength: number, stageLength: number) => {

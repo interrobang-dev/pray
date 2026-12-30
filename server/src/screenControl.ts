@@ -9,6 +9,7 @@ import {
   parseLine,
   parseRegion,
   parseScreenActions,
+  pointedPixel,
   RELEASE_INPUTS,
   resolveApps,
   shotSizeOf,
@@ -53,6 +54,8 @@ const ACTION_GAP_MS = 200
 export const OPEN_MAX_MS = 5000
 /** 활성 창은 그대로인데 화면만 바뀐 것은 이만큼 이어져야 창이 뜬 것으로 본다 (깜박이는 커서는 약 0.5초 안에 되돌아온다) */
 export const OPEN_CHANGED_MS = 600
+/** 사람이 짚은 자리(핀)는 이만큼 지나면 지운다 (오래된 핀이 엉뚱한 지시에 붙지 않게) */
+export const POINT_TTL_MS = 3 * 60_000
 /** 화면에 주는 단계 메모 (최근 것만) */
 const MAX_NOTES = 50
 
@@ -64,7 +67,7 @@ export type ScreenStopReason = 'user' | 'mouse' | 'timeout' | 'assistant' | 'err
 /** user = Stop·단축키, assistant = 비서가 끔·비서 세션이 끝나거나 바뀜, timeout = SCREEN_MODE_IDLE_MS, error = 도우미가 죽음 */
 export type ScreenModeEndReason = 'user' | 'assistant' | 'timeout' | 'error'
 
-/** 화면·트레이가 받는 상태 (그림은 frameId 만 싣고 그림 자체·창 제목은 싣지 않는다). message 는 화면 글자라 영어, goal·notes·summary 는 비서가 쓴 글 그대로, heard·said 는 보여 줄 글로 다듬은 것 (screenTalk.ts) */
+/** 화면·트레이가 받는 상태 (화면 그림·창 제목은 싣지 않는다). message 는 화면 글자라 영어, goal·notes·summary 는 비서가 쓴 글 그대로, heard·said 는 보여 줄 글로 다듬은 것 (screenTalk.ts) */
 export interface ScreenControlState {
   id: string | null
   status: 'idle' | 'active' | 'finished' | 'stopped'
@@ -88,8 +91,12 @@ export interface ScreenControlState {
   heard: ScreenTalk | null
   /** heard 뒤에 비서가 마지막으로 한 말 */
   said: ScreenTalk | null
-  /** 비서가 마지막으로 받은 그림(frame())의 번호. 그림이 바뀔 때마다 새것이고, 없거나 조작이 끝나면 null */
-  frameId: string | null
+  /** 사람이 다른 기기의 화면 그림에서 짚은 자리 (전체 화면의 0~1 비율). 비서에게 말하면 그 말과 함께 가고 비워진다 (takePoint) */
+  point: ScreenPoint | null
+}
+
+export interface ScreenPoint extends Point {
+  at: string
 }
 
 const STOP_MESSAGES: Record<ScreenStopReason, string> = {
@@ -146,6 +153,10 @@ export interface ScreenPartial {
   reason: string
 }
 
+/** 짚은 자리를 비서에게 알리는 글 (비서가 읽는다). 숫자만 넣는다. 지침 없이 떠 있는 비서도 알아듣게 쓴다 */
+export const pointedText = (at: Point, shot: Size) =>
+  `[Pray] 사람이 이 말을 하면서 이 PC 화면의 한 곳을 손가락으로 짚었다. 짚은 자리: assistant_screen_look 이 주는 전체 화면 그림(${shot.width}×${shot.height}) 좌표로 (${at.x}, ${at.y}). 사람이 "이거"·"여기" 라고 하면 이 자리에 있는 것이다. 손가락이라 조금 빗나갔거나 그 사이 화면이 바뀌었을 수 있으니, 바로 누르지 말고 먼저 화면을 보고 그 자리에 무엇이 있는지 확인해라. 무엇을 할지는 사람의 말을 따르고, 말과 상관없으면 짚은 자리는 무시해라.`
+
 const blockedText = (error: Error) => `화면을 찍거나 입력을 넣거나 열지 못했다 (${error.message}). 잠금 화면이나 관리자 확인 창이면 사람만 할 수 있으니 사람에게 알려라`
 
 export interface ScreenControlDeps {
@@ -201,7 +212,7 @@ const IDLE_STATE: ScreenControlState = {
   modeEndReason: null,
   heard: null,
   said: null,
-  frameId: null,
+  point: null,
 }
 
 /** 멈추면 바로 깨는 잠자기 */
@@ -226,19 +237,11 @@ export class ScreenControl {
   private isRunInMode = false
   /** 이 뒤에 한 비서의 말만 said 다: 모드를 켠 때·모드 밖 조작을 시작한 때·사람의 마지막 말 */
   private talkSinceMs = 0
-  /** 비서가 마지막으로 받은 그림 한 장 (JPEG). 조작이 끝나면 지운다. 디스크·로그에 쓰지 않는다 */
-  private lastFrame: Buffer | null = null
-  private frameCount = 0
 
   constructor(private readonly deps: ScreenControlDeps) {}
 
   state(): ScreenControlState {
     return this.current
-  }
-
-  /** 비서가 마지막으로 받은 그림 (확대해 본 것 포함). 조작 중이 아니거나 아직 찍지 않았으면 null */
-  frame(): Buffer | null {
-    return this.lastFrame
   }
 
   get isActive(): boolean {
@@ -299,6 +302,30 @@ export class ScreenControl {
     this.update({ ...this.current, said: text === null ? null : { at, text } })
   }
 
+  /** 사람이 화면에서 한 곳을 짚었다 (앞의 핀을 바꾼다). null 이면 지운다. 카드가 떠 있지 않으면 false */
+  setPoint(point: Point | null): boolean {
+    if (!this.isCardUp) return false
+    if (point || this.current.point) this.update({ ...this.current, point: point && { x: point.x, y: point.y, at: this.timeText() } })
+    return true
+  }
+
+  /** 사람이 비서에게 말했다: 짚은 자리를 비서에게 줄 글로 바꾸고 핀을 지운다. 핀이 없으면 null. screen = 짚은 화면의 실제 크기 */
+  takePoint(screen: Size): string | null {
+    this.expirePoint()
+    const { point } = this.current
+    if (!point) return null
+    this.setPoint(null)
+    const shot = shotSizeOf(screen)
+    const at = pointedPixel(point, shot)
+    this.log(this.run?.id ?? this.mode?.id ?? '', { action: 'point', at, result: 'ok' })
+    return pointedText(at, shot)
+  }
+
+  private expirePoint(): void {
+    const { point } = this.current
+    if (point && this.deps.now() - Date.parse(point.at) >= POINT_TTL_MS) this.setPoint(null)
+  }
+
   /** 사람이 확인한(또는 모드 중의) 지시 하나를 시작한다 */
   start(goal: string): ScreenControlState {
     const line = this.checkStart(goal)
@@ -307,8 +334,8 @@ export class ScreenControl {
     this.isRunInMode = this.mode !== null
     if (this.mode) this.mode.lastUsedAt = this.deps.now()
     const { isMode, modeId, modeStartedAt, modeEndedAt, modeEndReason } = this.current
-    // 모드 중이면 대화가 이어지는 중이다 (이 지시를 한 말이 heard)
-    const talk = this.mode ? { heard: this.current.heard, said: this.current.said } : {}
+    // 모드 중이면 대화가 이어지는 중이다 (이 지시를 한 말이 heard, 그 뒤에 짚은 자리가 point)
+    const talk = this.mode ? { heard: this.current.heard, said: this.current.said, point: this.current.point } : {}
     if (!this.mode) this.talkSinceMs = this.deps.now()
     this.update({ ...IDLE_STATE, ...talk, isMode, modeId, modeStartedAt, modeEndedAt, modeEndReason, id, status: 'active', phase: 'thinking', goal: line, startedAt: this.timeText() })
     return this.current
@@ -491,6 +518,7 @@ export class ScreenControl {
   /** SCREEN_TICK_MS 마다: 동작 사이에 사람이 마우스를 움직였는지, 너무 오래 조용한지 (조작이 없으면 모드가). 던지지 않는다 */
   async tick(): Promise<void> {
     const { run, mode } = this
+    this.expirePoint()
     if (!run && mode && this.deps.now() - mode.lastUsedAt > SCREEN_MODE_IDLE_MS) this.update({ ...this.current, ...this.closeMode('timeout') })
     if (!run || run.isBusy || run.isPolling) return
     if (this.deps.now() - run.lastUsedAt > SCREEN_IDLE_MS) {
@@ -600,7 +628,6 @@ export class ScreenControl {
     const taken = await run.driver.shot(size)
     entry.shotMs = this.deps.now() - startedAt
     run.shot = { size, screen: taken.screen }
-    this.keepFrame(run, taken.data)
     return {
       image: { data: taken.data, mimeType: 'image/jpeg', ...size },
       cursor: toShotPoint(taken.cursor, size, taken.screen),
@@ -622,7 +649,6 @@ export class ScreenControl {
     const taken = await run.driver.shot(size, area)
     entry.shotMs = this.deps.now() - startedAt
     this.assertSameScreen(run, taken.screen)
-    this.keepFrame(run, taken.data)
     return {
       image: { data: taken.data, mimeType: 'image/jpeg', ...size },
       cursor: toShotPoint(taken.cursor, full, taken.screen),
@@ -630,14 +656,6 @@ export class ScreenControl {
       region,
       note: `확대한 그림은 보기 전용이다. 이 그림의 좌표로 누르지 마라 — 동작 좌표(와 여기 cursor·region)는 마지막에 받은 전체 그림(${full.width}×${full.height}) 기준이다`,
     }
-  }
-
-  /** 번호는 바로 뒤의 단계 알림(logged)에 함께 실려 나간다. 찍는 사이 멈췄으면 두지 않는다 (끝난 조작의 그림이 되살아나지 않게) */
-  private keepFrame(run: Run, data: string): void {
-    if (this.run !== run) return
-    this.lastFrame = Buffer.from(data, 'base64')
-    this.frameCount += 1
-    this.current = { ...this.current, frameId: `${run.id}-${this.frameCount}` }
   }
 
   /** 보기·동작 하나를 하고 (실패해도) 로그 한 줄을 남긴다. 하는 동안 단계는 acting */
@@ -692,18 +710,18 @@ export class ScreenControl {
     const { run } = this
     if (!run) return
     this.run = null
-    this.lastFrame = null
     run.stopReason = patch.stopReason ?? null
     run.abort.abort()
     this.log(run.id, { action: 'end', result: run.stopReason ? `stopped ${run.stopReason}` : 'finished' })
     // 동작 중이면 그 동작이 단추를 떼고 나서 닫는다 (use)
     if (!run.isBusy) run.driver.close()
-    this.update({ ...this.current, ...patch, phase: null, frameId: null, endedAt: this.timeText() })
+    this.update({ ...this.current, ...patch, phase: null, endedAt: this.timeText() })
   }
 
   private update(state: ScreenControlState): void {
-    this.current = state
-    this.deps.onChange(state)
+    // 카드가 내려가면 짚은 자리도 없다
+    this.current = this.isCardUp || !state.point ? state : { ...state, point: null }
+    this.deps.onChange(this.current)
   }
 
   private timeText(): string {

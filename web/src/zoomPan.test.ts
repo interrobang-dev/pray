@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clampScale, clampView, FIT, pinch, snapScale, wheelFactor, zoomAt, type Point, type View } from './zoomPan'
+import { clampScale, clampView, FIT, pinch, snapScale, wheelFactor, zoomAt, type Point, type View, contentRatio } from './zoomPan'
 
 /** 화면 점 아래 있는 내용의 자리 (배율 1 기준) */
 const contentAt = (view: View, point: Point) => ({ x: (point.x - view.x) / view.scale, y: (point.y - view.y) / view.scale })
@@ -60,5 +60,19 @@ describe('scale', () => {
     expect(wheelFactor({ deltaY: 100, deltaMode: 0, ctrlKey: true })).toBeCloseTo(0.779, 2)
     expect(wheelFactor({ deltaY: -3, deltaMode: 1, ctrlKey: false })).toBeGreaterThan(1.2)
     expect(wheelFactor({ deltaY: 0, deltaMode: 0, ctrlKey: false })).toBe(1)
+  })
+})
+
+describe('contentRatio', () => {
+  const content = { width: 400, height: 200 }
+  it('맞춤에서 가운데·모서리·밖', () => {
+    expect(contentRatio({ x: 0, y: 0 }, FIT, content)).toEqual({ x: 0.5, y: 0.5 })
+    expect(contentRatio({ x: -200, y: 100 }, FIT, content)).toEqual({ x: 0, y: 1 })
+    expect(contentRatio({ x: 0, y: 101 }, FIT, content)).toBeNull()
+  })
+  it('확대·이동해도 같은 내용이면 같은 비율이다', () => {
+    const point = { x: 120, y: -30 }
+    const view = zoomAt(FIT, point, 4)
+    expect(contentRatio(point, view, content)).toEqual(contentRatio(point, FIT, content))
   })
 })
