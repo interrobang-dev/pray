@@ -64,7 +64,7 @@ export type ScreenStopReason = 'user' | 'mouse' | 'timeout' | 'assistant' | 'err
 /** user = Stop·단축키, assistant = 비서가 끔·비서 세션이 끝나거나 바뀜, timeout = SCREEN_MODE_IDLE_MS, error = 도우미가 죽음 */
 export type ScreenModeEndReason = 'user' | 'assistant' | 'timeout' | 'error'
 
-/** 화면·트레이가 받는 상태 (그림·창 제목은 싣지 않는다 — 폰에는 요약만). message 는 화면 글자라 영어, goal·notes·summary 는 비서가 쓴 글 그대로, heard·said 는 보여 줄 글로 다듬은 것 (screenTalk.ts) */
+/** 화면·트레이가 받는 상태 (그림은 frameId 만 싣고 그림 자체·창 제목은 싣지 않는다). message 는 화면 글자라 영어, goal·notes·summary 는 비서가 쓴 글 그대로, heard·said 는 보여 줄 글로 다듬은 것 (screenTalk.ts) */
 export interface ScreenControlState {
   id: string | null
   status: 'idle' | 'active' | 'finished' | 'stopped'
@@ -88,6 +88,8 @@ export interface ScreenControlState {
   heard: ScreenTalk | null
   /** heard 뒤에 비서가 마지막으로 한 말 */
   said: ScreenTalk | null
+  /** 비서가 마지막으로 받은 그림(frame())의 번호. 그림이 바뀔 때마다 새것이고, 없거나 조작이 끝나면 null */
+  frameId: string | null
 }
 
 const STOP_MESSAGES: Record<ScreenStopReason, string> = {
@@ -199,6 +201,7 @@ const IDLE_STATE: ScreenControlState = {
   modeEndReason: null,
   heard: null,
   said: null,
+  frameId: null,
 }
 
 /** 멈추면 바로 깨는 잠자기 */
@@ -223,11 +226,19 @@ export class ScreenControl {
   private isRunInMode = false
   /** 이 뒤에 한 비서의 말만 said 다: 모드를 켠 때·모드 밖 조작을 시작한 때·사람의 마지막 말 */
   private talkSinceMs = 0
+  /** 비서가 마지막으로 받은 그림 한 장 (JPEG). 조작이 끝나면 지운다. 디스크·로그에 쓰지 않는다 */
+  private lastFrame: Buffer | null = null
+  private frameCount = 0
 
   constructor(private readonly deps: ScreenControlDeps) {}
 
   state(): ScreenControlState {
     return this.current
+  }
+
+  /** 비서가 마지막으로 받은 그림 (확대해 본 것 포함). 조작 중이 아니거나 아직 찍지 않았으면 null */
+  frame(): Buffer | null {
+    return this.lastFrame
   }
 
   get isActive(): boolean {
@@ -589,6 +600,7 @@ export class ScreenControl {
     const taken = await run.driver.shot(size)
     entry.shotMs = this.deps.now() - startedAt
     run.shot = { size, screen: taken.screen }
+    this.keepFrame(run, taken.data)
     return {
       image: { data: taken.data, mimeType: 'image/jpeg', ...size },
       cursor: toShotPoint(taken.cursor, size, taken.screen),
@@ -610,6 +622,7 @@ export class ScreenControl {
     const taken = await run.driver.shot(size, area)
     entry.shotMs = this.deps.now() - startedAt
     this.assertSameScreen(run, taken.screen)
+    this.keepFrame(run, taken.data)
     return {
       image: { data: taken.data, mimeType: 'image/jpeg', ...size },
       cursor: toShotPoint(taken.cursor, full, taken.screen),
@@ -617,6 +630,14 @@ export class ScreenControl {
       region,
       note: `확대한 그림은 보기 전용이다. 이 그림의 좌표로 누르지 마라 — 동작 좌표(와 여기 cursor·region)는 마지막에 받은 전체 그림(${full.width}×${full.height}) 기준이다`,
     }
+  }
+
+  /** 번호는 바로 뒤의 단계 알림(logged)에 함께 실려 나간다. 찍는 사이 멈췄으면 두지 않는다 (끝난 조작의 그림이 되살아나지 않게) */
+  private keepFrame(run: Run, data: string): void {
+    if (this.run !== run) return
+    this.lastFrame = Buffer.from(data, 'base64')
+    this.frameCount += 1
+    this.current = { ...this.current, frameId: `${run.id}-${this.frameCount}` }
   }
 
   /** 보기·동작 하나를 하고 (실패해도) 로그 한 줄을 남긴다. 하는 동안 단계는 acting */
@@ -671,12 +692,13 @@ export class ScreenControl {
     const { run } = this
     if (!run) return
     this.run = null
+    this.lastFrame = null
     run.stopReason = patch.stopReason ?? null
     run.abort.abort()
     this.log(run.id, { action: 'end', result: run.stopReason ? `stopped ${run.stopReason}` : 'finished' })
     // 동작 중이면 그 동작이 단추를 떼고 나서 닫는다 (use)
     if (!run.isBusy) run.driver.close()
-    this.update({ ...this.current, ...patch, phase: null, endedAt: this.timeText() })
+    this.update({ ...this.current, ...patch, phase: null, frameId: null, endedAt: this.timeText() })
   }
 
   private update(state: ScreenControlState): void {

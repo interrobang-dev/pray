@@ -5925,10 +5925,22 @@ app.post('/api/assistant/tools/screen/finish', (req, res) =>
   }),
 )
 
-/** 화면·트레이가 보는 PC 조작 상태. 그림은 없다 (폰에는 요약만). 바뀔 때는 전역 SSE `screen-control` 로 같은 꼴이 간다 */
+/** 화면·트레이가 보는 PC 조작 상태. 그림은 번호(frameId)만 싣는다. 바뀔 때는 전역 SSE `screen-control` 로 같은 꼴이 간다 */
 app.get('/api/screen-control', (_req, res) => {
   res.set('Cache-Control', 'no-store')
   res.json(screenControl.state())
+})
+
+/** 비서가 마지막으로 받은 화면 그림 (메모리의 한 장, JPEG). 상태의 frameId 가 바뀔 때 다른 기기의 카드가 받는다. 조작 중이 아니면 404 */
+app.get('/api/screen-control/frame', (_req, res) => {
+  res.set('Cache-Control', 'no-store')
+  const frame = screenControl.frame()
+  if (!frame) {
+    res.status(404).json({ message: 'No screen capture' })
+    return
+  }
+  res.set({ 'Content-Type': 'image/jpeg', 'X-Content-Type-Options': 'nosniff' })
+  res.send(frame)
 })
 
 /** 화면 버튼으로 모드 켜기. 누른 것이 승낙이라 확인이 없다. 어느 기기에서든 (로그인한 폰도) */

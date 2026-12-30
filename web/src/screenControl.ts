@@ -35,6 +35,8 @@ export interface ScreenControlState {
   /** 사람이 비서에게 마지막으로 한 말과 비서가 마지막으로 한 말. 옛 서버는 보내지 않는다 (null). 모드·조작이 끝난 뒤 남은 값은 쓰지 않는다 */
   heard: ScreenControlNote | null
   said: ScreenControlNote | null
+  /** 비서가 마지막으로 받은 화면 그림의 번호 (그림은 /api/screen-control/frame). 없거나 옛 서버면 null */
+  frameId: string | null
 }
 
 function textOrNull(value: unknown): string | null {
@@ -71,6 +73,7 @@ export function parseScreenControl(value: unknown): ScreenControlState | null {
     modeEndReason: MODE_END_REASONS.find((name) => name === raw.modeEndReason) ?? null,
     heard: noteOrNull(raw.heard),
     said: noteOrNull(raw.said),
+    frameId: textOrNull(raw.frameId),
   }
 }
 

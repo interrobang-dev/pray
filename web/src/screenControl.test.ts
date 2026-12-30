@@ -23,6 +23,7 @@ const active: ScreenControlState = {
   modeEndReason: null,
   heard: null,
   said: null,
+  frameId: null,
 }
 /** 모드를 켠 직후: 작업이 아직 없다 */
 const modeIdle: ScreenControlState = { ...active, id: null, status: 'idle', phase: null, goal: null, startedAt: null, notes: [], isMode: true, modeId: 'm1', modeStartedAt: START }
@@ -50,6 +51,12 @@ describe('parseScreenControl', () => {
     const talk = { heard: { at: START, text: '열어 줘' }, said: { at: START, text: '열었어요' } }
     expect(parseScreenControl({ ...active, ...talk })).toEqual({ ...active, ...talk })
     expect(parseScreenControl({ ...active, heard: '열어 줘', said: { text: '열었어요' } })).toEqual(active)
+  })
+  it('그림 번호: 옛 서버(칸 없음)·틀린 꼴은 null', () => {
+    const { frameId, ...old } = active
+    expect(parseScreenControl(old)).toEqual(active)
+    expect(parseScreenControl({ ...active, frameId: 'a1-2' })?.frameId).toBe('a1-2')
+    expect(parseScreenControl({ ...active, frameId: 2 })?.frameId).toBeNull()
   })
   it('꼴이 틀린 메모·모르는 멈춘 이유는 버린다', () => {
     const parsed = parseScreenControl({ ...active, notes: [null, { at: START }, { at: START, text: 'a' }], stopReason: 'other' })

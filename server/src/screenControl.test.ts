@@ -19,6 +19,7 @@ function setup() {
     digest: () => 'same',
     probes: 0,
     shots: [] as { size: Size; region?: Region }[],
+    onShot: () => {},
     log: [] as (ScreenLogEntry & { id: string })[],
     failLog: false,
     failShot: null as Error | null,
@@ -43,6 +44,7 @@ function setup() {
     shot: async (size, region) => {
       if (world.failShot) throw world.failShot
       world.shots.push({ size, region })
+      world.onShot()
       return { ...position(), data: 'QUJD' }
     },
     input: async (inputs) => {
@@ -87,6 +89,67 @@ function setup() {
 
 const refusal = async (work: Promise<unknown>): Promise<ScreenRefusal> => work.then(() => Promise.reject(new Error('거절되지 않음')), (error) => error as ScreenRefusal)
 const click = { action: 'click', x: 100, y: 100, note: '누르기' }
+
+describe('다른 기기에 보일 그림 (frame)', () => {
+  it('비서가 받은 그림 그대로 최근 한 장이고, 받을 때마다 번호가 바뀌어 알린다', async () => {
+    const { control, states } = setup()
+    expect(control.frame()).toBeNull()
+    control.start('메모장 열기')
+    expect(control.state().frameId).toBeNull()
+    const { image } = await control.look()
+    expect(control.frame()?.toString('base64')).toBe(image.data)
+    expect(states.at(-1)?.frameId).toBe(control.state().frameId)
+    const ids = [control.state().frameId]
+    await control.act(click)
+    ids.push(control.state().frameId)
+    await control.look({ x: 0, y: 0, width: 100, height: 100 })
+    ids.push(control.state().frameId)
+    expect(ids).not.toContain(null)
+    expect(new Set(ids).size).toBe(3)
+  })
+
+  it('상태에는 그림을 싣지 않고, 못 찍으면 앞 그림이 남는다', async () => {
+    const { control, world, states } = setup()
+    control.start('메모장 열기')
+    await control.look()
+    const { frameId } = control.state()
+    world.failShot = new ScreenRequestError('막힘')
+    await control.act(click)
+    expect(control.state().frameId).toBe(frameId)
+    expect(control.frame()).not.toBeNull()
+    expect(JSON.stringify(states)).not.toContain('QUJD')
+  })
+
+  it('끝내거나 멈추면 지운다. 모드가 남아도, 꺼져도', async () => {
+    const { control } = setup()
+    const expectGone = () => {
+      expect(control.frame()).toBeNull()
+      expect(control.state().frameId).toBeNull()
+    }
+    control.turnOnMode()
+    control.start('첫 일')
+    await control.look()
+    await control.finish('했다')
+    expect(control.state().isMode).toBe(true)
+    expectGone()
+    control.start('둘째 일')
+    expectGone()
+    await control.look()
+    control.stop('user')
+    expect(control.state().isMode).toBe(false)
+    expectGone()
+  })
+
+  it('찍는 사이 멈추면 그 그림을 두지 않는다', async () => {
+    const { control, world } = setup()
+    control.start('메모장 열기')
+    world.onShot = () => control.stop('user')
+    expect((await refusal(control.look())).code).toBe('stopped')
+    expect(world.shots).toHaveLength(1)
+    expect(control.frame()).toBeNull()
+    expect(control.state().frameId).toBeNull()
+  })
+})
 
 describe('카드의 대화 (heard·said)', () => {
   const at = (ms: number) => new Date(ms).toISOString()

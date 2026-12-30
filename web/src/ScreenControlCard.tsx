@@ -1,7 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { createPortal } from 'react-dom'
+import { Modal } from './Modal'
 import { formatElapsed, letterSteps, revealScrollTop, screenControlCardKey, screenControlMotion, screenControlView, type ScreenControlState, type ScreenControlView } from './screenControl'
 import { postScreenControl } from './ScreenControlMode'
+import { useScreenFrame, type ScreenFrame } from './screenFrame'
 import { formatAgo } from './types'
+import { IMAGE_ZOOM_STEPS } from './zoomPan'
+import { ZoomStage } from './ZoomStage'
 
 /** 이 화면(브라우저)에서 닫은 마지막 조작 ID */
 const DISMISSED_KEY = 'pray.screenControlDismissed'
@@ -125,6 +130,44 @@ function Say({ text, isReply = false, isError = false, spreadMs, isAppearing, on
   )
 }
 
+interface FrameProps {
+  frame: ScreenFrame
+  /** 크게 보기의 제목 (카드의 제목과 같은 말) */
+  title: string
+  /** 지금 하는 일 */
+  note: string
+  isStopping: boolean
+  onStop: () => void
+}
+
+/** 비서가 보는 화면 그림. 누르면 크게 보기 (새 그림으로 이어서 바뀌고, 그림이 없어지면 함께 닫힌다) */
+function Frame({ frame, title, note, isStopping, onStop }: FrameProps) {
+  const [isOpen, setIsOpen] = useState(false)
+  return (
+    <>
+      <button type="button" className="screen-control-frame" onClick={() => setIsOpen(true)} title="View screen" aria-label="View screen">
+        <img src={frame.url} alt="" />
+      </button>
+      {isOpen &&
+        createPortal(
+          <Modal title={title} onClose={() => setIsOpen(false)} className="image-viewer screen-viewer">
+            {/* 그림이 바뀌어도 확대·자리는 그대로 두고, 크기가 다른 그림(비서가 확대해 본 것)이면 맞춤으로 */}
+            <ZoomStage steps={IMAGE_ZOOM_STEPS} resetKey={`${frame.width}x${frame.height}`} className="screen-viewer-stage">
+              {() => <img src={frame.url} width={frame.width} height={frame.height} alt="Screen of the controlled PC" draggable={false} />}
+            </ZoomStage>
+            <div className="screen-viewer-foot">
+              <span className="screen-viewer-note">{note}</span>
+              <button type="button" className="screen-control-stop" onClick={onStop} disabled={isStopping}>
+                {isStopping ? 'Stopping…' : 'Stop'}
+              </button>
+            </div>
+          </Modal>,
+          document.body,
+        )}
+    </>
+  )
+}
+
 interface CardProps {
   state: ScreenControlState
   onState: (state: ScreenControlState) => void
@@ -137,10 +180,12 @@ interface CardProps {
   isWaiting: boolean
 }
 
-/** PC 조작 카드: 내 말 → 지금 하는 일 → 비서의 대답과 Stop, 끝난 뒤 결과. 그림은 없다. 규칙 → .claude/rules/screen-control.md "웹 화면" */
+/** PC 조작 카드: 내 말 → 지금 하는 일 → 비서의 대답과 Stop, 끝난 뒤 결과. 다른 기기에는 비서가 보는 화면 그림도. 규칙 → .claude/rules/screen-control.md "웹 화면" */
 export function ScreenControlCard({ state, ...rest }: Omit<CardProps, 'state'> & { state: ScreenControlState | null }) {
   const [dismissedId, setDismissedId] = useState(readDismissed)
   const view = screenControlView(state, dismissedId)
+  // 이 PC 화면에는 보이지 않는다: 제 화면을 찍은 그림이고, 다음 그림에 다시 찍힌다
+  const frame = useScreenFrame(rest.isLocal ? null : (state?.frameId ?? null))
   if (!state || !view) return null
   function dismiss(id: string | null) {
     if (!id) return
@@ -152,10 +197,10 @@ export function ScreenControlCard({ state, ...rest }: Omit<CardProps, 'state'> &
     }
   }
   // key: 다음 조작(모드에서는 다음 모드)이 시작되면 새 카드로
-  return <Card key={screenControlCardKey(state)} state={state} view={view} {...rest} onDismiss={() => dismiss(view.id)} />
+  return <Card key={screenControlCardKey(state)} state={state} view={view} frame={frame} {...rest} onDismiss={() => dismiss(view.id)} />
 }
 
-function Card({ state, view, onState, isLocal, name, faceUrl, isWaiting, onDismiss }: CardProps & { view: ScreenControlView; onDismiss: () => void }) {
+function Card({ state, view, frame, onState, isLocal, name, faceUrl, isWaiting, onDismiss }: CardProps & { view: ScreenControlView; frame: ScreenFrame | null; onDismiss: () => void }) {
   /** Details 를 펼친 조작 (모드에서는 카드가 이어져 다음 조작은 접힌 채 시작한다) */
   const [openId, setOpenId] = useState<string | null>(null)
   const [isStopping, setIsStopping] = useState(false)
@@ -245,6 +290,7 @@ function Card({ state, view, onState, isLocal, name, faceUrl, isWaiting, onDismi
             </button>
           )}
         </div>
+        {isActive && frame && <Frame frame={frame} title={`${name} · ${view.title}`} note={headline} isStopping={isStopping} onStop={() => void stop()} />}
         <div ref={bodyRef} className="screen-control-body">
           {view.heard && (
             <div className="screen-control-heard">

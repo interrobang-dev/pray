@@ -9,6 +9,7 @@ paths:
   - "server/src/assistantPrompt.ts"
   - "mcp/src/assistantServer.ts"
   - "web/src/screenControl*.ts"
+  - "web/src/screenFrame*.ts"
   - "web/src/ScreenControlCard.tsx"
   - "web/src/ScreenControlMode.tsx"
 ---
@@ -17,7 +18,7 @@ paths:
 
 사람이 말·글로 시키면 비서 세션(→ assistant.md)이 이 PC 화면을 그림으로 보면서 마우스·키보드를 대신 조작한다. 두뇌는 비서 claude 이고 다른 모델·외부 API 를 쓰지 않는다. 이 영역을 고치면 이 파일의 그 줄을 고쳐 쓴다.
 
-사용자가 정한 것: 범위는 이 PC 전체(어떤 앱이든). 폰에서 시켜도 된다 — 폰에는 화면을 보내지 않고 지금 하는 일 요약만. 사람 확인은 지시 하나를 시작할 때 한 번, 조작 중에는 확인 없이, 사람이 언제든 멈춘다. **PC 조작 모드**를 켜 두면 켠 것이 승낙이라 지시마다 확인하지 않는다 (되돌리기 어려운 동작 앞에서 묻는 것은 그대로). 켜는 길은 둘 — 말·글(비서 도구, 확인 한 번)과 화면 버튼(확인 없음). 마우스를 움직이면 하던 조작만 멈추고 모드는 남고, Stop·트레이 단축키·"모드 종료" 라는 말은 모드까지 끈다.
+사용자가 정한 것: 범위는 이 PC 전체(어떤 앱이든). 폰에서 시켜도 된다 — 다른 기기에는 지금 하는 일 요약과 비서가 보는 화면 그림을 보인다 (끄는 설정은 없다). 사람 확인은 지시 하나를 시작할 때 한 번, 조작 중에는 확인 없이, 사람이 언제든 멈춘다. **PC 조작 모드**를 켜 두면 켠 것이 승낙이라 지시마다 확인하지 않는다 (되돌리기 어려운 동작 앞에서 묻는 것은 그대로). 켜는 길은 둘 — 말·글(비서 도구, 확인 한 번)과 화면 버튼(확인 없음). 마우스를 움직이면 하던 조작만 멈추고 모드는 남고, Stop·트레이 단축키·"모드 종료" 라는 말은 모드까지 끈다.
 
 사람에게 보이는 곳은 웹 카드(아래 "웹 화면")와 트레이 표시(`desktop/src`)다.
 
@@ -53,21 +54,23 @@ paths:
 
 화면·트레이용 (인증은 다른 `/api` 와 같다 — 로그인한 폰도 된다):
 - `GET /api/screen-control` → 상태 (no-store)
+- `GET /api/screen-control/frame` → 비서가 마지막으로 받은 그림 한 장(`image/jpeg`, no-store). 없으면(조작 중이 아님·아직 안 찍음) 404. 이 PC 요청에도 준다 (화면이 안 쓸 뿐)
 - `POST /api/screen-control/mode` (본문 없음) → `{ isOn: true, state }`. 이미 켜져 있으면 그대로 200. 409: "The assistant isn't running"(호스트 목록에 비서가 없음)·"This PC is locked"·"PC control is already running"(모드 아닌 조작이 진행 중)
 - `POST /api/screen-control/stop` (본문 없음) → `{ isStopped, state }`. 하던 조작을 멈추고 모드도 끈다. 둘 다 없으면 `isStopped: false` 로 200
 - 전역 SSE `/api/events` 의 `screen-control` = 상태 전체. 붙을 때 한 번, 바뀔 때마다
 
-상태 `ScreenControlState`: `{ id, status: idle·active·finished·stopped, phase: thinking·acting·null, goal, startedAt, endedAt, notes: [{ at, text }](최근 50개), summary, stopReason: user·mouse·timeout·assistant·error·null, message, isMode, modeId, modeStartedAt, modeEndedAt, modeEndReason: user·assistant·timeout·error·null, heard: { at, text }·null, said: { at, text }·null }`. `heard`·`said` 는 아래 핵심 개념 "카드의 대화". 모드 칸은 조작 칸과 따로다: 켜면 조작 칸은 비워져 `idle` 이고, 모드 안의 조작은 같은 조작 칸을 쓴다(마우스로 멈춤 = `stopped`·`mouse` 인데 `isMode: true`). `modeId` 는 켤 때마다 새것이고 끈 뒤에도 다음에 켤 때까지 남는다. 조작과 모드가 함께 끝나면 한 번에 알린다. `phase` 는 진행 중에만 있다: acting = `look`·`act` 하나를 처리하는 동안(가라앉기·찍기 포함), thinking = 그 사이. 옛 서버 응답에는 없고 화면·트레이는 null 로 읽어 생각 중 효과 없이 그린다. `message` 는 멈춘 이유의 영어 화면 글자, `goal`·`notes`·`summary` 는 비서가 쓴 글 그대로. 끝난 뒤에도 다음 조작까지 마지막 상태가 남는다. **그림과 창 제목은 싣지 않는다** (폰에 화면을 보내지 않는다).
+상태 `ScreenControlState`: `{ id, status: idle·active·finished·stopped, phase: thinking·acting·null, goal, startedAt, endedAt, notes: [{ at, text }](최근 50개), summary, stopReason: user·mouse·timeout·assistant·error·null, message, isMode, modeId, modeStartedAt, modeEndedAt, modeEndReason: user·assistant·timeout·error·null, heard: { at, text }·null, said: { at, text }·null, frameId: string·null }`. `frameId` 는 아래 핵심 개념 "화면 그림", `heard`·`said` 는 아래 핵심 개념 "카드의 대화". 모드 칸은 조작 칸과 따로다: 켜면 조작 칸은 비워져 `idle` 이고, 모드 안의 조작은 같은 조작 칸을 쓴다(마우스로 멈춤 = `stopped`·`mouse` 인데 `isMode: true`). `modeId` 는 켤 때마다 새것이고 끈 뒤에도 다음에 켤 때까지 남는다. 조작과 모드가 함께 끝나면 한 번에 알린다. `phase` 는 진행 중에만 있다: acting = `look`·`act` 하나를 처리하는 동안(가라앉기·찍기 포함), thinking = 그 사이. 옛 서버 응답에는 없고 화면·트레이는 null 로 읽어 생각 중 효과 없이 그린다. `message` 는 멈춘 이유의 영어 화면 글자, `goal`·`notes`·`summary` 는 비서가 쓴 글 그대로. 끝난 뒤에도 다음 조작까지 마지막 상태가 남는다. **그림 자체와 창 제목은 싣지 않는다** (그림은 위 `frame` 으로 따로 받는다).
 
 ## 웹 화면
 
-앱 전체에 뜨는 카드 하나 (PC·폰, 어느 세션을 보든). `web/src/screenControl.ts` — 순수 (`screenControl.test.ts`): `parseScreenControl`(꼴이 틀리면 null = 카드를 바꾸지 않음)·`screenControlView(state, dismissedId)`(보일지·무엇을 보일지)·카드를 이어 쓸 단위 `screenControlCardKey`·전환 판정 `modeTransition`·움직임 판정 `screenControlMotion(state, isLocal)`·글자 나누기 `letterSteps`(300자를 넘으면 글자 대신 낱말이 하나씩 — 움직이는 요소 수를 줄인다)·새 글이 보이는 스크롤 자리 `revealScrollTop`·`formatElapsed`("0:42"·"1:02:03"). `web/src/ScreenControlCard.tsx` — 카드·Stop·닫기. `web/src/ScreenControlMode.tsx` — 모드 버튼·전환 효과·테두리 빛·요청 `postScreenControl`. 상태는 App.tsx 가 든다: 처음 GET(SSE 가 먼저 왔으면 버린다), 그 뒤 전역 SSE. 옛 서버(경로 없음)면 카드가 없다.
+앱 전체에 뜨는 카드 하나 (PC·폰, 어느 세션을 보든). `web/src/screenControl.ts` — 순수 (`screenControl.test.ts`): `parseScreenControl`(꼴이 틀리면 null = 카드를 바꾸지 않음)·`screenControlView(state, dismissedId)`(보일지·무엇을 보일지)·카드를 이어 쓸 단위 `screenControlCardKey`·전환 판정 `modeTransition`·움직임 판정 `screenControlMotion(state, isLocal)`·글자 나누기 `letterSteps`(300자를 넘으면 글자 대신 낱말이 하나씩 — 움직이는 요소 수를 줄인다)·새 글이 보이는 스크롤 자리 `revealScrollTop`·`formatElapsed`("0:42"·"1:02:03"). `web/src/ScreenControlCard.tsx` — 카드·Stop·닫기. `web/src/ScreenControlMode.tsx` — 모드 버튼·전환 효과·테두리 빛·요청 `postScreenControl`. `web/src/screenFrame.ts` — 화면 그림 받기 `useScreenFrame`·한 번에 하나씩 마지막 것만 받는 `LatestLoader`(`screenFrame.test.ts`). 상태는 App.tsx 가 든다: 처음 GET(SSE 가 먼저 왔으면 버린다), 그 뒤 전역 SSE. 옛 서버(경로 없음)면 카드가 없다.
 
 - **모양**: 비서 얼굴(설정에서 고른 인물, 못 읽으면 로고)이 든 방울과 말풍선이 물처럼 이어진 한 덩어리. `.sc-liquid` 안 도형들을 SVG 필터 `#screen-control-liquid`(번짐 → 문턱, 테두리는 같은 번짐을 더 낮은 문턱으로 자른 것)로 녹인다. **필터 svg 는 카드 안에 있어야 한다** (`flood-color` 가 카드의 지역 변수 `--sc-ring` 을 읽는다). 얼굴 방울은 모서리 곡선이 끝난 곧은 변 위에 둔다 (겹치면 곡선이 흐트러진다). 빛 색은 `--accent` 에서 색조만 돌린 지역 변수라 `DEFAULT_VARS` 대상이 아니다. 그림자는 덩어리 밑 같은 자리 도형 `.sc-shadow` 의 `--shadow-pop` (box-shadow 값이라 drop-shadow 필터로 못 쓴다)
 - **움직임**: 처음 뜰 때 방울 → 말풍선 → 글(`.appear`, 1.8초 뒤 뗀다), 문구가 바뀌면 앞 문구가 사라지고 글자 차례로 나타나며 얼굴이 눌렸다 돌아온다, thinking 이면 작은 방울·구름 빛(`--sc-amp` 0~1), 끝나면 모두 멈춤. 계속 도는 것은 모두 `--sc-loop`(running·paused)를 따른다. `prefers-reduced-motion` 이면 없음
 - **이 PC 화면(`isLocal`)은 계속 도는 움직임을 thinking 에만 돌리고 acting 이면 0.12초 안에 가라앉힌다**: Pray 창이 화면에 보이면 카드의 움직임 때문에 `settle` 이 화면이 안 멈춘 것으로 보아 동작마다 3초를 다 기다린다. 새 움직임을 더하면 `--sc-loop` 에 묶는다. 글자 나타나기도 이 PC 는 짧다(`LETTER_SPREAD_MS`). 다른 기기는 진행 중 내내 일렁인다
 - **대화** (모드 대기·진행 중에만. 끝남·멈춤 카드는 남은 `heard`·`said` 를 쓰지 않는다): 위에서부터 내 말(`heard`, "You", 작고 흐리게) → 하는 일(goal·메모·펼친 앞의 메모) → 비서의 대답(`said`, 본문 크기, 글자 나타나기). 줄 수로 자르지 않고 가운데가 스크롤한다. 새 글이 오면 그 글이 보이게 바로(부드럽게 X — 이 PC 의 움직임) 옮기고, 보이는 높이보다 긴 글은 시작에 맞춘다. 칸이 없는 옛 서버는 null 로 읽어 대화 없이 그린다
 - **진행 중**: 이름 + "Controlling this PC · 0:42" + goal(흐리게, 두 줄) + 마지막 메모(크게, 없으면 "Starting…") + [Details]·[Stop]. Stop 은 확인 없이 바로 POST 하고 실패하면 `alertDialog` "Couldn't stop: …". 닫을 수 없다
+- **화면 그림** (진행 중, 이 PC 가 아닌 화면만): 머리와 글 사이, 스크롤하는 가운데 밖. 자리는 늘 16:9(폰은 높이 22dvh 까지, 글은 16dvh 로 줄인다 — Live 카드와 패널 자리를 남기려고)이고 그림은 contain — 비율이 다른 확대 그림이 와도 Stop 이 움직이지 않는다. 누르면 크게 보기 = `Modal` `.image-viewer.screen-viewer` + `ZoomStage`(핀치·두 번 탭·끌기·휠 → file-preview.md) + 아래 줄에 지금 하는 일과 [Stop](화면을 다 덮어도 멈출 수 있게). 새 그림이 와도 확대·자리는 그대로이고 그림 크기가 다르면 맞춤으로. 조작이 끝나면 크게 보기도 닫힌다
 - **끝남** "PC control finished · 걸린 시간 · 5m ago" + summary + 얼굴 옆 체크, **멈춤** "PC control stopped · …" + `message`(error 만 `--error`) + "Last step" 마지막 메모 (체크 없음). × 로 닫을 때까지 남고, 닫은 `id` 는 localStorage `pray.screenControlDismissed` 에 두어 **그 브라우저에서만** 다시 안 뜬다 (다른 기기에서는 따로 닫는다)
 - [Details] 는 goal 전부와 앞의 메모(최근 것부터, 시작부터 지난 시간)를 편다. 앞의 메모가 있거나 goal 이 40자를 넘을 때만 있다. 가운데(goal·메모·결과)만 스크롤해(데스크톱 40vh, 폰 30dvh) Stop 은 늘 보인다
 - **Stop 은 아래 줄, × 는 위 줄**: Stop 을 누르려는 순간 조작이 끝나 카드가 바뀌어도 × 가 눌려 결과를 못 보고 닫히지 않게 떨어뜨렸다
@@ -86,6 +89,7 @@ paths:
   - `heard` 는 확인 2단계가 사람 입력으로 센 `UserPromptSubmit`. 새 `heard` 가 오면 `said` 를 비운다. 모드를 켜거나 모드 밖 조작을 시작하면 둘 다 비우고, 모드 안에서 조작을 시작할 때는 남긴다 (그 지시가 `heard` 다)
   - `said` 는 훅이 아니라 **jsonl 감시**(`TranscriptWatcher`, 줄이 멎고 300ms 뒤)로 읽는다: 차례 도중 도구를 부르기 전의 말(원문 없이 요약만 남은 `isUpdate` 포함)도 나오는 대로 실리고, Stop 훅보다 늦게 적히는 답 줄도 놓치지 않는다. 기준 시각(`talkSince` = 비운 때나 마지막 `heard`)보다 앞 줄은 버려 앞 차례 답이 되살아나지 않는다. 보고(`<pray-report>`)에 대한 답도 비서의 말이라 싣는다. 비서가 일하는 중에 말하면 `heard` 는 바로 바뀌고, 그 뒤 하던 차례에서 나온 말이 `said` 에 올 수 있다
   - 글 내용은 조작 로그·콘솔에 남기지 않는다. `said` 는 같은 글이면 다시 알리지 않는다
+- **화면 그림 (`frameId`·`frame()`)**: 비서에게 준 바로 그 JPEG(확대해 본 것 포함) 최근 한 장을 서버 메모리에만 둔다. 다른 기기용으로 새로 찍거나 다시 줄이지 않는다 (2560×1440 실제 화면 한 번이 1456×819 에 약 126KB). 번호는 그림마다 새것이고 그림을 준 뒤의 단계 알림에 함께 실린다. **조작이 끝나면(끝남·멈춤, 모드가 남아도) 바로 지운다** — 결과는 요약으로 충분하고, 남기면 하는 일이 없는 때의 화면이 계속 열려 있다. 찍는 사이 멈췄으면 두지 않는다. 디스크·로그에 쓰지 않는다. 이 PC 화면(`isLocal`)은 받지도 않는다: 다음 그림에 다시 찍힌다. 화면은 받던 것을 마저 받고 마지막 번호만 다시 받으며(느린 회선에서 끊기만 하다 아무것도 못 보이지 않게) 못 받으면 앞 그림을 둔다
 - **그림 크기**: Claude 는 긴 변 1568px 뿐 아니라 28px 조각 1,568개도 넘지 않게 그림을 다시 줄이고, 그러면 비서가 말하는 좌표가 우리가 아는 그림과 어긋난다 (platform.claude.com "Coordinates and bounding boxes"). 그래서 둘 다 맞는 가장 큰 크기로 미리 줄인다 — 16:9 화면은 1568×882 가 아니라 1456×819. JPEG 품질 85
 - **좌표**: 비서는 마지막에 받은 그림의 픽셀로 말하고 서버가 실제 픽셀로 바꾼다. 도우미 스레드를 per-monitor DPI 인식으로 두어 배율과 상관없이 실제 픽셀이다. 주 모니터만 (커서가 다른 모니터면 `cursor: null`). 그림을 본 뒤 해상도가 바뀌면 `screen-changed` 로 다시 보게 한다
 - **동작 묶음(`actions`)**: 왕복 횟수가 곧 속도라 결과가 뻔한 동작을 한 번에 받고 그림은 마지막에 한 번 준다. 검증은 모두 먼저 해 하나라도 꼴이 틀리면 아무것도 하지 않고 400. 넣는 도중 막히거나(`ScreenRequestError`) 해상도가 바뀌면 거기서 멈추고 `partial` 과 지금 화면을 준다 (막힌 동작의 긴 글은 일부가 들어갔을 수 있다). 한 동작 꼴은 409 로 거절한다. 동작 사이는 200ms(`ACTION_GAP_MS`) 두고 멈춤·넘겨받기를 본다. 멈췄으면 찍지 않고 409 `stopped` 글 끝에 몇 개까지 했는지 붙인다
@@ -130,6 +134,7 @@ paths:
 - 웹 카드는 Vite dev + 가짜 상태(나머지는 실제 서버 GET) headless 로만 봤다: thinking·acting·끝남·멈춤·error·Details·옛 서버(phase 없음)·닫기를 데스크톱(이 PC)·폰 390(다른 기기) × 라이트·다크로, 이 PC 화면이 acting 뒤 도는 애니메이션 0개인 것까지. 카드가 보이는 실제 조작에서 `settle` 이 빨리 끝나는지(조작 로그 `settleMs`), 실제 서버의 조작, Live 카드와 함께, 긴 goal·결과, 트레이 창·안드로이드 앱, `prefers-reduced-motion`, 다른 팔레트는 이 모양으로 보지 못했다
 - 웹 카드의 대화(내 말·대답)는 Vite dev + 가짜 상태 headless 로만 봤다: 데스크톱(이 PC 라이트·다른 기기 다크)·폰 390(다른 기기 라이트·다크)에서 내 말만·대답·2,000자·앞 지시의 결과 숨김·조작 중·도중 말·옛 서버·끝남·멈춤, 스크롤 자리. 실제 서버의 `heard`·`said`, 실제 폰에서 긴 대답이 나타날 때 끊기는지, 대답이 자주 바뀔 때의 느낌은 보지 못했다
 - 웹의 모드(버튼 두 자리·대기 카드·작업 중·전환 효과·테두리 빛·이 PC 화면·옛 서버·켜기 거절·reduced-motion)는 Vite dev + 가짜 상태 headless 데스크톱·폰 390 으로만 봤다. 효과는 멈춰 세운 장면으로만 봐 실제 속도의 느낌·폰에서 끊기는지는 모른다. Live 카드는 가짜 통화로 마운트해 봤다. 실제 서버의 모드 API·SSE, 트레이 창·안드로이드 앱, 다른 팔레트는 보지 못했다
+- 화면 그림은 단위 테스트와 시험 서버(임시 홈·가짜 pipe·포트 4899·가짜 도우미, `isLocal` 만 바꾼 프록시) headless 로만 봤다: 폰 390·360 다크·데스크톱 다크 카드, 크게 보기·확대 버튼·보는 중 교체·Stop, 가짜 마이크의 Live 카드와 함께, 이 PC 화면에 없음. 실제 폰·안드로이드 앱(핀치·두 번 탭·뒤로 가기), 라이트, 느린 회선, 같은 PC 를 Tailscale 주소로 연 화면(다른 기기로 보여 그림이 뜨고 다시 찍힌다)은 보지 못했다
 - **실제 입력을 한 번도 넣지 않았다** (사용자가 PC 를 쓰는 중이라): `SendInput` 의 클릭·끌기·스크롤·한글 입력·키 조합, 옮긴 자리의 정확함, 4px 떨림 폭, 넘겨받기의 실제 느낌, 왼손잡이 단추 바꿈, 관리자 창·UAC·잠금 화면에서의 응답. 구조체 크기(40바이트)와 C# 컴파일만 봤다
 - **실제로 앱·주소를 연 적이 없다** (사용자가 PC 를 쓰는 중이라): 창이 앞으로 오는지(뒤에서 뜨고 작업 표시줄만 깜박일 수 있다), 관리자 확인 창·느린 앱, 이미 떠 있는 앱, 기본 브라우저의 새 탭, 5초·0.6초가 알맞은지(조작 로그 `openMs`). 실제 도우미로는 `apps`(189개, 첫 번째 0.36초·다음 0.25초, 모두 제 이름으로 하나씩 맞음)와 http 아닌 주소의 거절만 봤고, `shell:AppsFolder\<AppID>` 189개는 셸이 해석하는 것까지만 봤다. 흐름은 단위 테스트와 시험 서버(포트 4899·가짜 도우미)로 봤다
 - 실제 도우미는 커서 읽기·찍기·확대·`probe` 만 봤다 (2560×1440 잠금 배경: 첫 답 0.3초·찍기 0.08~0.14초·확대 640×360 0.01초·`probe` 0.04초, 확대 자리가 전체 그림과 맞음). 움직이는 실제 화면에서 `settle` 이 언제 끝나는지, 400ms·3초·동작 사이 200ms 가 알맞은지는 보지 못했다 — 처음 써 볼 때 조작 로그의 `settleMs` 로 본다. 배율이 100% 가 아닌 화면·모니터 여러 대는 보지 못했다. 앱 창까지 찍히는지는 잠금을 푼 상태에서 다시 봐야 한다

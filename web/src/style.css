@@ -8277,6 +8277,53 @@ li.group.drop-after::after {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+/* 비서가 보는 화면 그림 (다른 기기에만). 비율이 다른 그림(확대해 본 것)이 와도 Stop 이 움직이지 않게 자리는 늘 같다 */
+.screen-control-frame {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--code-bg);
+  cursor: zoom-in;
+}
+.screen-control-frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+/* 크게 보기 (Modal + .image-viewer + ZoomStage): 아래 줄에 지금 하는 일과 Stop */
+.screen-viewer-stage {
+  border-radius: var(--radius-lg);
+  background: var(--code-bg);
+}
+.screen-viewer-stage .ws-zoom-content {
+  padding: 0;
+}
+.screen-viewer-stage .ws-zoom-content > img {
+  width: auto;
+  height: auto;
+}
+.screen-viewer-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.screen-viewer-note {
+  min-width: 0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+.screen-viewer-foot .screen-control-stop {
+  flex-shrink: 0;
+}
 /* 아래 4px: 글자가 4px 아래에서 올라오며 나타나는 동안 스크롤바가 생기지 않게 */
 .screen-control-body {
   max-height: 40vh;
@@ -11126,6 +11173,16 @@ button.machine-row:hover:not(:disabled) {
   }
   .screen-control-body {
     max-height: 30dvh;
+  }
+  /* 그림이 있으면 그림·글을 함께 줄여 Live 통화 카드와 패널 자리를 남긴다 */
+  .screen-control-frame {
+    max-height: 22dvh;
+  }
+  .screen-control-frame + .screen-control-body {
+    max-height: 16dvh;
+  }
+  .screen-viewer-foot .screen-control-stop {
+    height: 44px;
   }
   .sc-fx {
     --sc-fs: 7.2cqw;
