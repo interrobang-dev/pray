@@ -75,19 +75,23 @@ paths:
 
 ## 전체보기 (폰의 Full screen)
 
-폰에서 PC 화면을 가득 보면서 말로 시키는 화면. `web/src/screenFull.ts` — 열고 닫기 `useScreenFull`과 순수 판정(`screenFull.test.ts`), `web/src/ScreenFullView.tsx` — 화면(`Modal` `.screen-full`). 그림·커서·핀은 PC 화면 크게 보기와 같은 조각이다(`ScreenStage`·`usePoint`·`screenHint` → screen-control.md "크게 보기"·"짚기"). 서버에 전용 API 는 없다.
+폰에서 PC 화면을 가득 보면서 시키는 화면. **Live 와 PC 조작 모드는 따로 켜고 끈다**(사람이 정한 것): Live 가 꺼져 있으면 글로, 켜져 있으면 말로 시킨다. `web/src/screenFull.ts` — 열고 닫기 `useScreenFull`과 순수 판정(`screenFull.test.ts`), `web/src/ScreenFullView.tsx` — 화면(`Modal` `.screen-full`). 그림·커서·핀은 PC 화면 크게 보기와 같은 조각이다(`ScreenStage`·`usePoint`·`screenHint` → screen-control.md "크게 보기"·"짚기"). 서버에 전용 API 는 없다.
 
 - **버튼**: 펼친 카드에만. 통화 중이면 통화 버튼 줄의 모드 버튼 옆 네 모서리 아이콘, 아니면 [Details] 줄의 글자 "Full screen". 데스크톱·이 PC 화면(제 화면이 비친다)·모드를 모르는 옛 서버에는 없다
-- **열기**: 모드도 조작도 없으면 모드를 켜고(거절이면 서버 문구를 `alertDialog` 로 보이고 열지 않으며 Live 도 켜지 않는다), Live 가 꺼져 있으면 켠다. 모드 밖의 조작 중이면 모드를 켜지 않고 연다 — 화면이 이미 오고 서버도 그때는 거절한다(그 조작이 끝나면 닫힌다). 소리용 AudioContext 는 모드 요청을 기다리기 전, 누른 순간에 연다
+- **열기**: 모드도 조작도 없으면 모드를 켜고(거절이면 서버 문구를 `alertDialog` 로 보이고 열지 않는다). Live 는 켜지 않는다. 모드 밖의 조작 중이면 모드를 켜지 않고 연다 — 화면이 이미 오고 서버도 그때는 거절한다(그 조작이 끝나면 닫힌다)
+- **글로 시키기** (Live 가 꺼져 있을 때, `TypeBar`): 그림을 덮지 않고 그 아래 한 줄(그래서 눌러도 핀이 놓이지 않는다), 세 줄까지 자란다. Enter(조합 중·Shift 는 빼고)나 ➤ 로 `live.sendText` → Live 의 말과 같은 `submitToAssistant`(`submitInput` 줄). 대화 탭과 달리 폰에서도 Enter 가 보내기다. 비서가 승인·질문을 기다리거나 근무 중이 아니면 보내지 않고 까닭을 알림 줄에 보인다(`typedTargetOf`). 일하는 중이면 Claude Code 대기열로 간다. 보내면 키보드를 내리고, 못 보낸 글은 입력칸에 돌려놓는다. 쓰던 글은 Live 를 켰다 꺼도 남는다. 자막 대신 PC 조작 상태의 `heard`·`said` 를 보이고(`typedTalk`), 소리로 듣지 않으므로 대답은 다섯 줄까지 — 더 긴 대답은 카드에서 본다
+- **키보드**: 앱은 화면 높이가 줄고, 높이를 줄이지 않고 덮는 브라우저는 `visualViewport` 로 남은 자리에 맞춘다(`areaAboveKeyboard`). 남은 높이가 260px 이하면(`@container screen-full`) 팝업은 알림·오류만 남기고 입력칸은 두 줄까지
+- **Live 버튼**: 버튼 띠의 헤더와 같은 `LiveButton`(`live.toggle`). 켜면 입력칸이 사라지고 음소거가 나온다. Live 를 쓸 수 없는 기기에는 없다
 - **닫기**: ×·Esc·뒤로 가기가 모두 `history.back()` → popstate 한 길이다. 답을 읽는 중의 첫 Esc 는 읽기만 멈춘다. **전체보기가 켠 모드(같은 `modeId`)가 아직 켜져 있을 때만 끈다**(`shouldEndMode`. 끄면 하던 조작도 멈춘다). Live 는 그대로 둔다. 모드·조작이 끝나면(Stop·시간 초과·카드의 Interrupt) 보일 화면이 없어 함께 닫힌다. **전체보기의 Interrupt 는 모드를 남겨(`keepMode`) 닫히지 않는다** — 화면을 계속 보며 새로 시킨다. 끊기 요청이 끝나면 같은 자리에 Stop 이 나오므로 1초(`STOP_LOCK_MS`) 동안 흐리게 잠근다 — 한 번 더 눌러 모드가 꺼지며 닫히지 않게 (모드 밖의 조작 중에 열었거나 `keepMode` 를 모르는 옛 서버면 닫힌다). 연 채 새로고침하거나 앱을 끝내면 모드가 남는다(서버의 30분 제한이 끈다)
 - **폰을 가로로 돌리면 768px 을 넘는다**: 그래서 스타일은 768 블록이 아니라 기본 자리에 있고, 열려 있는 동안 App 의 `isNarrow` 를 true 로 잡아 둔다 — 안 그러면 뒤에서 사무실을 띄우고 패널 기록을 되돌려 뒤로 가기가 어긋난다. 패널 기록 맞추기도 닫힐 때까지 쉰다
-- **모양**: 바탕은 테마와 관계없이 `--scene-bg`. 팝업은 왼쪽 아래(단계·파형, 내 말·답 마지막 한 줄씩 `latestCaptions`, 알림, 안내)이고 `pointer-events: none` 이라 가린 곳도 짚을 수 있다. 버튼 44px 은 가로에서 16:9 그림 오른쪽에 남는 띠에 들어간다 — × 는 위, 음소거·Interrupt/Stop 은 아래(잘못 누르지 않게). 확대 막대는 숨기고 핀치·두 번 탭만
+- **모양**: 바탕은 테마와 관계없이 `--scene-bg`. 팝업은 왼쪽 아래(통화 중이면 단계·파형과 내 말·답 마지막 한 줄씩 `latestCaptions`, 알림, 안내)이고 `pointer-events: none` 이라 가린 곳도 짚을 수 있다. 버튼 44px 은 가로에서 16:9 그림 오른쪽에 남는 띠에 들어간다 — × 는 위, Live·음소거·Interrupt/Stop 은 아래(잘못 누르지 않게). 확대 막대는 숨기고 핀치·두 번 탭만
 - `screen.orientation.lock('landscape')` 는 되면 쓰고 거절·미지원이면 그대로 둔다. 전체 화면(`requestFullscreen`)은 쓰지 않는다 — `ZoomStage` 가 그때 손짓을 받지 않는다
 - 열려 있는 동안 카드는 접힌 것으로 두어 그림을 두 번 받지 않고, 전환 효과·테두리 빛도 그리지 않는다
 
 ## 확인하지 못한 것
 
 - 전체보기의 Interrupt(모드 남기기)는 시험 서버(임시 홈·가짜 pipe·가짜 도우미)와 headless 390×844, Live 가 꺼진 채로만 봤다. 통화 중에 끊고 바로 새로 말하는 것은 보지 못했다
+- 전체보기의 글 입력칸은 가짜 서버 + headless(390×844·844×390·844×180, 라이트·다크)로만 봤다: 보내기 한 번, 조합 중 Enter, 승인 대기·실패, 핀, Live 켜고 끄기, 키보드가 덮는 브라우저는 `visualViewport` 값을 덮어서. 실제 폰의 화면 키보드(한글 조합 뒤 Enter 포함)·iOS Safari 의 자리는 보지 못했다
 - 전체보기는 가짜 Live 훅·가짜 서버를 준 scratchpad 빌드로 headless 에서만 봤다 (390×844 → 844×390 은 iframe 크기를 바꿔 돌린 것처럼). 보지 못한 것: 실제 폰·안드로이드 앱의 회전과 뒤로 가기, 가로 고정이 되는 브라우저, 핀치, 실제 통화·실제 PC 화면, 연 채 비서가 다른 세션을 여는 경우
 - 합친 카드는 가짜 Live 훅·가짜 PC 조작 상태를 준 scratchpad 빌드로 headless 데스크톱 1400·폰 390·360(라이트·다크, 접힘·펼침·크게 보기)에서만 봤다. 끊기는 시험 서버(임시 홈·가짜 pipe·가짜 화면 도우미)로 서버 흐름만 봤다: 차례 + PC 조작, 대기하던 말 둘, 승인 대기 409, 확인 대기, 연출 중, 끊은 뒤 첫 말의 문맥. **보지 못한 것**: 실제 claude 비서·실제 통화·실제 폰에서의 끊기(누른 뒤 듣기까지, 스피커 꼬리가 첫말로 들어오는지, 대기하던 말 여러 개에 Esc 를 되풀이할 때, 비서가 문맥대로 이어 하지 않는지), 통화 중 PC 조작이 시작되고 끝나는 순간의 움직임, 켜기 효과가 합친 카드로 모이는 모습, 다른 팔레트
 - 단위 테스트(서버 9·화면 11)와 시험 서버(임시 홈·가짜 pipe·4831·whisper 18183, 빌드는 scratchpad 를 `PRAY_APP_WEB_DIST` 로)로만 확인했다: 가짜 호스트(비서·Andrew, 비서 `\r` 1초 뒤 jsonl 답, Andrew `\r` 에 UserPromptSubmit 훅), headless Chrome 가짜 마이크 wav + 가짜 `speechSynthesis` 로 Live 켜기 → Listening → Hearing you → Sent → working → Speaking → 음소거 → 비서 도구로 prepare·승낙 훅·confirm → 0.6초 안 Andrew 패널(대화 탭)이 열림 → 0.9초부터 한 글자씩 → Sending → 약 4.6초 뒤 `outcome: sent` · 카드 "Instruction sent to Andrew" · Andrew 대화에 지시 말풍선, 끊기 → 카드 사라짐. 데스크톱 라이트·다크, 폰 390. 폰에서 아래에 뜨는 자리와 접기·펼치기는 가짜 상태를 준 scratchpad 빌드로 headless 390·360(키보드 높이 400, 화면 높이를 줄였다 늘리기 포함)에서만 봤다. 다섯 번 돌려 Andrew 입력은 회마다 한 번. 콘솔 오류 없음.

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { callStageOf, latestCaptions, type WaveMode } from './callStage'
+import { callStageOf, latestCaptions, type CaptionLine, type WaveMode } from './callStage'
 import { showDoneAt, showStageAt, type ShowStage } from './liveShow'
 import { ScreenControlModeButton, type ScreenControlMode } from './ScreenControlMode'
 import type { AssistantLive } from './useAssistantLive'
@@ -156,6 +156,27 @@ export function CallNote({ live }: { live: AssistantLive }) {
   )
 }
 
+/** 자막 줄. partial = 아직 말하는 중인 내 말 */
+export function CaptionList({ lines, partial = null, name, isInstructing = false }: { lines: readonly CaptionLine[]; partial?: string | null; name: string; isInstructing?: boolean }) {
+  if (lines.length === 0 && !partial) return null
+  return (
+    <ol className={`live-call-captions${isInstructing ? ' instructing' : ''}`} aria-label="Captions">
+      {lines.map((line) => (
+        <li key={line.id} className={line.who}>
+          <span className="live-call-speaker">{line.who === 'you' ? 'You' : name}</span>
+          <span className="live-call-caption-text">{line.text}</span>
+        </li>
+      ))}
+      {partial && (
+        <li className="you partial">
+          <span className="live-call-speaker">You</span>
+          <span className="live-call-caption-text">{partial}</span>
+        </li>
+      )}
+    </ol>
+  )
+}
+
 /** 지시하는 중인 글과 자막. hasTalk = 같은 말을 PC 조작 구역이 보이고 있어 말하는 중인 자막만 보인다. isBrief = 내 말·답을 한 줄씩만 (전체보기) */
 export function CallCaptions({ live, view, name, hasTalk = false, isBrief = false }: { live: AssistantLive; view: CallView; name: string; hasTalk?: boolean; isBrief?: boolean }) {
   const { show, partial } = view
@@ -170,22 +191,7 @@ export function CallCaptions({ live, view, name, hasTalk = false, isBrief = fals
           <span className="live-call-instruct-text">{show.text}</span>
         </div>
       )}
-      {(lines.length > 0 || partial) && (
-        <ol className={`live-call-captions${show ? ' instructing' : ''}`} aria-label="Captions">
-          {lines.map((line) => (
-            <li key={line.id} className={line.who}>
-              <span className="live-call-speaker">{line.who === 'you' ? 'You' : name}</span>
-              <span className="live-call-caption-text">{line.text}</span>
-            </li>
-          ))}
-          {partial && (
-            <li className="you partial">
-              <span className="live-call-speaker">You</span>
-              <span className="live-call-caption-text">{partial}</span>
-            </li>
-          )}
-        </ol>
-      )}
+      <CaptionList lines={lines} partial={partial} name={name} isInstructing={show !== null} />
     </>
   )
 }

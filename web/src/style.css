@@ -8435,12 +8435,45 @@ li.group.drop-after::after {
   position: relative;
   width: 100vw;
   max-width: none;
-  height: calc(100dvh - var(--titlebar-height, 0px));
+  /* 키보드가 화면을 덮는 브라우저에서는 남은 자리에 맞춘다 (screenFull.ts 의 useAreaAboveKeyboard) */
+  height: var(--screen-full-height, calc(100dvh - var(--titlebar-height, 0px)));
+  align-self: flex-start;
+  margin-top: var(--screen-full-top, 0px);
+  container: screen-full / size;
   padding: 0;
   gap: 0;
   overflow: hidden;
   border-radius: 0;
   background: var(--scene-bg);
+}
+.screen-full-main {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* 글 입력칸 (Live 가 꺼져 있을 때): 그림을 덮지 않고 그 아래 한 줄. 오른쪽은 버튼 띠 자리. 모양은 곁가지 질문 입력칸(.btw-input) */
+.screen-full-input {
+  flex-shrink: 0;
+  margin: 8px 68px 12px 12px;
+}
+.screen-full-input textarea {
+  /* 접힌 긴 줄도 자란다 (모르는 브라우저는 rows 만큼, 그 뒤 스크롤) */
+  field-sizing: content;
+  max-height: calc(4.2em + 8px);
+  /* 16px 보다 작으면 아이폰이 누를 때 확대한다 */
+  font-size: 16px;
+}
+.screen-full-input textarea::placeholder {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.screen-full-input .btw-send {
+  width: 40px;
+  height: 36px;
+  font-size: 16px;
 }
 .screen-full :is(.modal-title, .ws-paged-bar) {
   display: none;
@@ -8495,6 +8528,10 @@ li.group.drop-after::after {
 .screen-full-talk .screen-viewer-note {
   color: var(--muted);
 }
+/* 글로 시킬 때는 대답을 소리로 듣지 않으므로 더 길게 보인다 */
+.screen-full-talk.typed .live-call-captions li.assistant .live-call-caption-text {
+  -webkit-line-clamp: 5;
+}
 /* 닫기는 위, 음소거·멈추기는 엄지가 닿는 아래 (잘못 누르지 않게 떨어뜨린다) */
 .screen-full-buttons {
   position: absolute;
@@ -8526,6 +8563,42 @@ li.group.drop-after::after {
 /* 이름은 aria-label */
 .screen-full-buttons .screen-control-stop > span {
   display: none;
+}
+.screen-full-buttons .live-button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  background: var(--surface-1);
+}
+.screen-full-buttons .live-button.on {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+.screen-full-buttons .live-button svg {
+  width: 20px;
+  height: 20px;
+}
+.screen-full-buttons .live-button.mic-on::after {
+  top: 6px;
+  right: 6px;
+}
+/* 가로에서 키보드가 뜨면: 남은 화면을 그림에 준다 — 팝업은 알림·오류만, 입력칸은 두 줄까지 */
+@container screen-full (max-height: 260px) {
+  .screen-full-talk.typed:not(:has(.live-call-note)),
+  .screen-full-talk.typed > :not(.live-call-note) {
+    display: none;
+  }
+  .screen-full-input {
+    margin-block: 4px;
+  }
+  .screen-full-input textarea {
+    max-height: calc(2.8em + 8px);
+  }
+  .screen-full-buttons {
+    top: 4px;
+    bottom: 4px;
+    gap: 4px;
+  }
 }
 /* 아래 4px: 글자가 4px 아래에서 올라오며 나타나는 동안 스크롤바가 생기지 않게 */
 .screen-control-body {

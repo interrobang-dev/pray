@@ -3,6 +3,7 @@ import { withCaption, type CaptionLine } from './callStage'
 import { parseLiveShow, parseShowEnd, showEndText, type LiveShow } from './liveShow'
 import {
   assistantStateOf,
+  AWAITING_ANSWER_TEXT,
   canBargeIn,
   canStopTurn,
   interruptFailureText,
@@ -18,6 +19,7 @@ import {
   serverClockOffset,
   silentReasonText,
   speakingTextOf,
+  typedTargetOf,
   unheardOf,
   WAKE_TIMEOUT_MS,
   type AssistantState,
@@ -439,6 +441,30 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
     }
   }, [isOn, turnOff])
 
+  /** 비서 입력으로 보낸다 (말·글 같은 길). 못 보냈으면 알리고 false. 줄을 기다리는 사이 끊은 말은 버린 것이라 알리지 않는다 */
+  const submitToAssistant = useCallback(
+    async (id: string, text: string): Promise<boolean> => {
+      // 줄을 기다리는 사이 비서가 바뀌거나 퇴근했으면 보내지 않는다
+      const count = interruptCount.current
+      const isStillTarget = () => count === interruptCount.current && assistantStateOf(sessionsRef.current, id) !== 'missing' && assistantStateOf(sessionsRef.current, id) !== 'break' && !isAwaitingAnswer(sessionsRef.current, id)
+      const failure = await submitInput(id, text, isStillTarget)
+      if (!failure || count !== interruptCount.current) return true
+      setDetail({ kind: 'error', text: `Couldn't send · ${failure}` })
+      return false
+    },
+    [setDetail],
+  )
+
+  /** 글로 시키기 (Live 가 꺼진 전체보기의 입력칸). 못 보냈으면 알림 줄에 까닭을 보이고 false */
+  const sendText = useCallback(
+    async (text: string): Promise<boolean> => {
+      const { id, blocked } = typedTargetOf(sessionsRef.current)
+      setDetail(blocked ? { kind: 'error', text: blocked } : null)
+      return id !== null && submitToAssistant(id, text)
+    },
+    [setDetail, submitToAssistant],
+  )
+
   const onUtterance = useCallback(
     (text: string) => {
       const id = assistantId
@@ -453,7 +479,7 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
         return
       }
       if (isAwaitingAnswer(sessionsRef.current, id)) {
-        setDetail({ kind: 'error', text: 'Not sent · The assistant is waiting for your answer on screen' })
+        setDetail({ kind: 'error', text: AWAITING_ANSWER_TEXT })
         return
       }
       const current = phaseRef.current
@@ -462,18 +488,13 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
       sentAtRef.current = sentAt
       dispatch({ type: 'sent', now: sentAt, isBusy: !isInterruptingRef.current && assistantStateOf(sessionsRef.current, id) === 'busy' })
       addCaption('you', text)
-      // 줄을 기다리는 사이 비서가 바뀌거나 퇴근했으면 보내지 않는다
-      const count = interruptCount.current
-      const isStillTarget = () => count === interruptCount.current && assistantStateOf(sessionsRef.current, id) !== 'missing' && assistantStateOf(sessionsRef.current, id) !== 'break' && !isAwaitingAnswer(sessionsRef.current, id)
-      void submitInput(id, text, isStillTarget).then((failure) => {
-        // 줄을 기다리는 사이 끊었으면 버린 말이다
-        if (!failure || count !== interruptCount.current) return
-        setDetail({ kind: 'error', text: `Couldn't send · ${failure}` })
+      void submitToAssistant(id, text).then((isSent) => {
+        if (isSent) return
         // 보내지 못했으면 기다리지 않고 바로 다시 듣는다 (sent → 한 번 답을 찾아본 뒤 듣기로 돌아가는 것보다 빠르게)
         dispatch({ type: 'tick', now: sentAt + 60_000 })
       })
     },
-    [assistantId, setDetail, addCaption],
+    [assistantId, setDetail, addCaption, submitToAssistant],
   )
   // 끼어들기: 읽는 중 사람이 말하기 시작하면(높은 문턱) 읽기를 멈추고 그 말을 끊지 않고 이어 받아써 보통처럼 보낸다
   const [listenKind] = useState(liveKind)
@@ -575,6 +596,7 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
     show,
     detail,
     toggle,
+    sendText,
     stopReading,
     /** 끊을 비서 차례가 있거나 끊는 중 (카드 Interrupt 를 보인다) */
     canStopTurn: isInterrupting || canStopTurn(sessions),

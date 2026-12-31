@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { primePcAudio } from './pcSpeech'
-import type { ScreenControlState } from './screenControl'
+import type { CaptionLine } from './callStage'
+import type { ScreenControlState, ScreenControlView } from './screenControl'
 import { postScreenControl } from './ScreenControlMode'
-import type { AssistantLive } from './useAssistantLive'
 
 /**
- * 폰에서 PC 화면 전체보기를 열고 닫기: 모드·Live 켜기, 뒤로 가기 기록, 제가 켠 모드 끄기. 화면은 ScreenFullView.tsx.
+ * 폰에서 PC 화면 전체보기를 열고 닫기: 모드 켜기(Live 는 켜지 않는다), 뒤로 가기 기록, 제가 켠 모드 끄기. 화면은 ScreenFullView.tsx.
  * 규칙 → .claude/rules/live-call.md "전체보기"
  */
 
@@ -26,25 +25,59 @@ export function shouldEndMode(state: ScreenControlState | null, openedModeId: st
   return openedModeId !== null && state?.isMode === true && state.modeId === openedModeId
 }
 
+/** Live 가 꺼져 있을 때 팝업에 보일 대화: PC 조작 상태의 내 말과 비서의 대답 */
+export function typedTalk(view: Pick<ScreenControlView, 'heard' | 'reply'> | null): CaptionLine[] {
+  const lines: CaptionLine[] = []
+  if (view?.heard) lines.push({ id: 0, who: 'you', text: view.heard })
+  if (view?.reply) lines.push({ id: 1, who: 'assistant', text: view.reply })
+  return lines
+}
+
+/** 이보다 많이 가려지면 화면 키보드다 (주소창이 숨고 나타나는 만큼은 아니다) */
+const KEYBOARD_MIN_PX = 120
+
+/**
+ * 키보드가 화면 높이를 줄이지 않고 덮는 브라우저(폰 Chrome·Safari)에서 남은 자리.
+ * 높이가 함께 줄거나(안드로이드 앱) 손가락으로 확대한 것이면 null — CSS 높이를 그대로 쓴다
+ */
+export function areaAboveKeyboard(viewport: { height: number; offsetTop: number; scale: number }, pageHeight: number): { height: number; top: number } | null {
+  if (Math.abs(viewport.scale - 1) > 0.01 || pageHeight - viewport.height < KEYBOARD_MIN_PX) return null
+  return { height: viewport.height, top: viewport.offsetTop }
+}
+
+export function useAreaAboveKeyboard() {
+  const [area, setArea] = useState<{ height: number; top: number } | null>(null)
+  useEffect(() => {
+    const viewport = window.visualViewport
+    if (!viewport) return
+    const measure = () => setArea(areaAboveKeyboard(viewport, window.innerHeight))
+    measure()
+    viewport.addEventListener('resize', measure)
+    viewport.addEventListener('scroll', measure)
+    return () => {
+      viewport.removeEventListener('resize', measure)
+      viewport.removeEventListener('scroll', measure)
+    }
+  }, [])
+  return area
+}
+
 interface Options {
   state: ScreenControlState | null
   onState: (state: ScreenControlState) => void
-  live: AssistantLive
 }
 
-export function useScreenFull({ state, onState, live }: Options) {
+export function useScreenFull({ state, onState }: Options) {
   const [isOpen, setIsOpen] = useState(false)
   const [isOpening, setIsOpening] = useState(false)
   const openedModeIdRef = useRef<string | null>(null)
   /** 닫으려고 기록을 되돌리는 중 (popstate 가 올 때까지) */
   const isClosingRef = useRef(false)
-  const latestRef = useRef({ state, onState, live })
-  latestRef.current = { state, onState, live }
+  const latestRef = useRef({ state, onState })
+  latestRef.current = { state, onState }
 
   async function open() {
     if (isOpen || isOpening) return
-    // 모드 요청을 기다리면 누른 순간이 지난다 (AudioContext 는 누른 순간에 열어야 한다 → useAssistantLive 의 toggle)
-    if (live.isVisible && !live.isOn) primePcAudio()
     openedModeIdRef.current = null
     // 모드 밖의 조작 중이면 화면이 이미 온다 (서버도 그때는 모드 켜기를 거절한다)
     if (!isScreenShared(state)) {
@@ -54,8 +87,6 @@ export function useScreenFull({ state, onState, live }: Options) {
       if (!next?.isMode) return
       openedModeIdRef.current = next.modeId
     }
-    const { live: current } = latestRef.current
-    if (current.isVisible && !current.isOn) void current.toggle()
     history.pushState(SCREEN_FULL_STATE, '')
     isClosingRef.current = false
     setIsOpen(true)

@@ -161,10 +161,19 @@ export function isMicPhase(phase: LivePhase): boolean {
   return (phase.kind === 'working' || phase.kind === 'fetching') && speakingTextOf(phase) === null
 }
 
+export const AWAITING_ANSWER_TEXT = 'Not sent · The assistant is waiting for your answer on screen'
+
 /** 비서가 승인·질문 답을 기다리는 중 — 이때 입력을 보내면 글과 Enter 가 그 창에 들어가 승인·답이 될 수 있어 말을 보내지 않는다 */
 export function isAwaitingAnswer(sessions: readonly Session[], assistantId: string | null): boolean {
   const session = sessions.find((s) => s.id === assistantId)
   return session !== undefined && (session.status === 'needs-approval' || Boolean(session.question))
+}
+
+/** 글로 시키는 말(전체보기 입력칸)을 받을 비서와, 지금 보낼 수 없으면 그 까닭 */
+export function typedTargetOf(sessions: readonly Session[]): { id: string; blocked: null } | { id: null; blocked: string } {
+  const assistant = sessions.find((s) => s.isAssistant && attendanceOf(s) !== 'off')
+  if (!assistant || attendanceOf(assistant) !== 'present') return { id: null, blocked: "Not sent · The assistant isn't running" }
+  return isAwaitingAnswer(sessions, assistant.id) ? { id: null, blocked: AWAITING_ANSWER_TEXT } : { id: assistant.id, blocked: null }
 }
 
 /**

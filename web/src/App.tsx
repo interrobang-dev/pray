@@ -440,7 +440,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   /** 앱 전체 Live (헤더 Live 버튼·통화 카드 → voice-live.md "앱 전체 Live"·live-call.md) */
   const assistantLive = useAssistantLive({ sessions: snapshot.sessions, ensureAssistant })
   /** 폰의 PC 화면 전체보기 (live-call.md "전체보기") */
-  const screenFull = useScreenFull({ state: screenControl, onState: setScreenControl, live: assistantLive })
+  const screenFull = useScreenFull({ state: screenControl, onState: setScreenControl })
   // 전체보기에서 폰을 가로로 돌리면 768px 을 넘지만 뒤 화면은 폰 배치 그대로 둔다 (사무실을 띄우거나 패널 기록을 되돌리지 않게)
   const isNarrow = useMediaQuery(NARROW_QUERY) || screenFull.isOpen
   /** 마우스가 없는 기기. 세션 줄 ⋯ 는 hover 로 나타나서 두지 않는다 */

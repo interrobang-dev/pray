@@ -5,6 +5,7 @@ import {
   canBargeIn,
   canStopTurn,
   interruptFailureText,
+  AWAITING_ANSWER_TEXT,
   isAwaitingAnswer,
   isMicPhase,
   assistantStateOf,
@@ -25,6 +26,7 @@ import {
   WAKE_TIMEOUT_MS,
   type LiveEvent,
   type LivePhase,
+  typedTargetOf,
 } from './assistantLive'
 import type { ChatMessage, Session } from './types'
 
@@ -488,6 +490,23 @@ describe('일하는 중 마이크', () => {
     expect(of({ status: 'needs-approval' })).toBe(true)
     expect(of({ question: { questions: [] } })).toBe(true)
     expect(isAwaitingAnswer([], 'a')).toBe(false)
+  })
+})
+
+describe('typedTargetOf (글로 시키기)', () => {
+  const assistant = { id: 'a', isAssistant: true, attendance: 'present', isAlive: true, status: 'working' } as unknown as Session
+  it('근무 중인 비서. 일하는 중이어도 보낸다 (대기열로 간다)', () => {
+    const other = { ...assistant, id: 'b', isAssistant: undefined }
+    const old = { ...assistant, id: 'old', attendance: 'off' as const }
+    expect(typedTargetOf([other, old, assistant])).toEqual({ id: 'a', blocked: null })
+  })
+  it('승인·질문 대기면 Live 와 같은 문구로 막는다', () => {
+    expect(typedTargetOf([{ ...assistant, status: 'needs-approval' }])).toEqual({ id: null, blocked: AWAITING_ANSWER_TEXT })
+    expect(typedTargetOf([{ ...assistant, question: {} } as unknown as Session])).toEqual({ id: null, blocked: AWAITING_ANSWER_TEXT })
+  })
+  it('비서가 없거나 퇴근·휴식이면 막는다', () => {
+    for (const sessions of [[], [{ ...assistant, attendance: 'off' as const }], [{ ...assistant, attendance: 'break' as const }]])
+      expect(typedTargetOf(sessions).blocked).toContain("isn't running")
   })
 })
 
