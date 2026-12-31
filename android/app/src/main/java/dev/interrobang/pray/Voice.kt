@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import android.media.audiofx.AcousticEchoCanceler
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -184,8 +183,8 @@ class VoiceRecorder(private val emit: (type: String, message: String?) -> Unit) 
 
 /**
  * Live 계속 듣기: 멈출 때까지 AudioRecord 를 읽어 100ms 조각마다 [emit]("pcm", base64) 한다 (말 감지·받아쓰기는 웹이 한다).
- * 마이크가 열리면 [onStarted](에코 제거가 실제로 켜졌는지), 그 밖의 이벤트 pcm·stopped·error 는 [emit] 으로 (부른 쪽이 메인 스레드로 옮긴다). 웹이 부른 stop 은 이벤트가 없다.
- * 답을 읽는 스피커 소리가 되돌아오지 않게 통화용 소스(VOICE_COMMUNICATION)에 AcousticEchoCanceler 를 붙인다
+ * 마이크가 열리면 [onStarted](에코 제거가 실제로 켜졌는지 — 지금은 늘 false), 그 밖의 이벤트 pcm·stopped·error 는 [emit] 으로 (부른 쪽이 메인 스레드로 옮긴다). 웹이 부른 stop 은 이벤트가 없다.
+ * 소스는 눌러서 말하기와 같은 VOICE_RECOGNITION(안 되면 MIC)이고 에코 제거는 쓰지 않는다 — VOICE_COMMUNICATION + AcousticEchoCanceler 는 통화 기준 소리가 없는 그냥 듣기에서 마이크를 무음에 가깝게 억눌러(삼성 S26) 말이 안 잡혔다. 그래서 답을 읽는 중에는 웹이 마이크를 닫는다(끼어들기 없음 → voice-live.md)
  */
 class VoiceLiveStreamer(
     private val onStarted: (echoCancellation: Boolean) -> Unit,
@@ -222,18 +221,15 @@ class VoiceLiveStreamer(
     @SuppressLint("MissingPermission")
     private fun run() {
         var record: AudioRecord? = null
-        var canceler: AcousticEchoCanceler? = null
         try {
             val minBuffer = AudioRecord.getMinBufferSize(Voice.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             if (minBuffer <= 0) return fail(null, "Recording is not supported")
             val bufferSize = maxOf(minBuffer, Voice.LIVE_CHUNK_SAMPLES * 2 * 4)
-            record = create(MediaRecorder.AudioSource.VOICE_COMMUNICATION, bufferSize)
-            if (record != null) canceler = enableEchoCanceler(record.audioSessionId)
-            else record = create(MediaRecorder.AudioSource.VOICE_RECOGNITION, bufferSize) ?: create(MediaRecorder.AudioSource.MIC, bufferSize)
+            record = create(MediaRecorder.AudioSource.VOICE_RECOGNITION, bufferSize) ?: create(MediaRecorder.AudioSource.MIC, bufferSize)
             if (record == null) return fail(null, "Can't open the microphone")
             record.startRecording()
             if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) return fail(record, "Can't start recording")
-            if (!shouldStop()) onStarted(canceler != null)
+            if (!shouldStop()) onStarted(false)
             val chunk = ShortArray(Voice.LIVE_CHUNK_SAMPLES)
             while (!shouldStop()) {
                 var filled = 0
@@ -250,19 +246,7 @@ class VoiceLiveStreamer(
             synchronized(lock) { thread = null }
         } catch (error: Exception) {
             fail(record, "Recording failed")
-        } finally {
-            canceler?.release()
         }
-    }
-
-    /** 에코 제거를 켠다. 기기가 지원하지 않거나 켜지지 않으면 null */
-    private fun enableEchoCanceler(sessionId: Int): AcousticEchoCanceler? = try {
-        AcousticEchoCanceler.create(sessionId)?.let { effect ->
-            effect.enabled = true
-            if (effect.enabled) effect else effect.release().let { null }
-        }
-    } catch (error: Exception) {
-        null
     }
 
     private fun create(source: Int, bufferSize: Int): AudioRecord? = try {
