@@ -4,6 +4,8 @@ import { parseLiveShow, parseShowEnd, showEndText, type LiveShow } from './liveS
 import {
   assistantStateOf,
   canBargeIn,
+  canStopTurn,
+  interruptFailureText,
   isAwaitingAnswer,
   isMicPhase,
   LIVE_OFF,
@@ -24,7 +26,7 @@ import {
 import { loadMessages, type HeldMessages } from './chatDelta'
 import { FETCH_TIMEOUT_MS, timeoutSignal } from './fetchTimeout'
 import { primePcAudio } from './pcSpeech'
-import { submitInput } from './sessionInput'
+import { enqueueInput, submitInput } from './sessionInput'
 import { speak, type SpeechJob } from './speech'
 import { speechSettings } from './speechSettings'
 import { speakableText } from './speechText'
@@ -116,6 +118,12 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
   /** 켜기 전 마이크 확인 중 (그 사이 다시 누르면 무시) */
   const isProbingMic = useRef(false)
 
+  /** 끊는 중 (카드 Interrupt). 그동안 비서가 아직 바쁘다는 알림으로 듣기를 떠나지 않는다 */
+  const [isInterrupting, setIsInterrupting] = useState(false)
+  const isInterruptingRef = useRef(false)
+  /** 끊은 횟수: 끊기 전에 줄에 선 말은 보내지 않는다 */
+  const interruptCount = useRef(0)
+
   const turnOff = useCallback(
     (note: string | null = null) => {
       dispatch({ type: 'stop' })
@@ -173,7 +181,7 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
       return
     }
     if (assistantState === 'missing' && phase.kind !== 'waking') turnOff('Live turned off · The assistant ended')
-    else dispatch({ type: 'assistant', state: assistantState, now: Date.now(), isHearing: isHearingRef.current, keepsUnread: isCarriedRef.current })
+    else if (!(isInterruptingRef.current && assistantState === 'busy')) dispatch({ type: 'assistant', state: assistantState, now: Date.now(), isHearing: isHearingRef.current, keepsUnread: isCarriedRef.current })
     // phase 는 넣지 않는다: 상태가 바뀔 때만 알린다
   }, [isOn, assistantId, target.id, assistantState, turnOff, setDetail]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -366,6 +374,35 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
     dispatch({ type: 'readEnd' })
   }, [])
 
+  /**
+   * 비서의 일을 끊는다 (카드 Interrupt): 읽기를 멈추고 바로 듣기로 간 뒤 서버가 PC 조작·차례·대기하던 말을 멈춘다. Live 가 꺼져 있어도 된다.
+   * 중지를 입력 줄에 세워, 치던 말의 Enter 뒤·끊은 다음 하는 말 앞에 간다
+   */
+  const interrupt = useCallback(async () => {
+    if (isInterruptingRef.current) return
+    isInterruptingRef.current = true
+    setIsInterrupting(true)
+    interruptCount.current += 1
+    // 멈춘 뒤 스피커 꼬리가 첫말로 받아써지면 보내지 않게 한다
+    bargeReplyRef.current = speakingTextOf(phaseRef.current)
+    isBargePending.current = false
+    speechRef.current?.stop()
+    speechRef.current = null
+    dispatch({ type: 'interrupt' })
+    let failure: string | null = "Couldn't interrupt · Network error"
+    await enqueueInput(async () => {
+      const response = await fetch('/api/assistant/interrupt', { method: 'POST' })
+      failure = interruptFailureText(response.ok, (await response.json().catch(() => ({}))) as { outcome?: unknown; message?: unknown; text?: unknown }, response.status)
+    }).catch(() => undefined)
+    isInterruptingRef.current = false
+    setIsInterrupting(false)
+    if (failure) {
+      setDetail({ kind: 'error', text: failure })
+      // 아직 일하는 중이면 그 단계로 돌아간다
+      if (assistantStateOf(sessionsRef.current, assistantId) === 'busy') dispatch({ type: 'assistant', state: 'busy', now: Date.now(), isHearing: isHearingRef.current })
+    } else if (phaseRef.current.kind !== 'off') setDetail({ kind: 'note', text: 'Interrupted · Say what to do next' })
+  }, [assistantId, setDetail])
+
   // Esc: 읽는 중에만 가로챈다 (대화 탭 중지·승인 Deny·모달 닫기로 가지 않게)
   const isReading = readingText !== null
   useEffect(() => {
@@ -418,12 +455,14 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
       if (current.kind === 'listening' && current.after) isCarriedRef.current = true
       const sentAt = Date.now()
       sentAtRef.current = sentAt
-      dispatch({ type: 'sent', now: sentAt, isBusy: assistantStateOf(sessionsRef.current, id) === 'busy' })
+      dispatch({ type: 'sent', now: sentAt, isBusy: !isInterruptingRef.current && assistantStateOf(sessionsRef.current, id) === 'busy' })
       addCaption('you', text)
       // 줄을 기다리는 사이 비서가 바뀌거나 퇴근했으면 보내지 않는다
-      const isStillTarget = () => assistantStateOf(sessionsRef.current, id) !== 'missing' && assistantStateOf(sessionsRef.current, id) !== 'break' && !isAwaitingAnswer(sessionsRef.current, id)
+      const count = interruptCount.current
+      const isStillTarget = () => count === interruptCount.current && assistantStateOf(sessionsRef.current, id) !== 'missing' && assistantStateOf(sessionsRef.current, id) !== 'break' && !isAwaitingAnswer(sessionsRef.current, id)
       void submitInput(id, text, isStillTarget).then((failure) => {
-        if (!failure) return
+        // 줄을 기다리는 사이 끊었으면 버린 말이다
+        if (!failure || count !== interruptCount.current) return
         setDetail({ kind: 'error', text: `Couldn't send · ${failure}` })
         // 보내지 못했으면 기다리지 않고 바로 다시 듣는다 (sent → 한 번 답을 찾아본 뒤 듣기로 돌아가는 것보다 빠르게)
         dispatch({ type: 'tick', now: sentAt + 60_000 })
@@ -532,6 +571,10 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
     detail,
     toggle,
     stopReading,
+    /** 끊을 비서 차례가 있거나 끊는 중 (카드 Interrupt 를 보인다) */
+    canStopTurn: isInterrupting || canStopTurn(sessions),
+    isInterrupting,
+    interrupt,
   }
 }
 

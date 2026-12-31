@@ -154,6 +154,12 @@ export function screenControlBrief(view: ScreenControlView): string {
   return view.message ?? view.main?.text ?? view.reply ?? view.heard ?? view.title
 }
 
+/** 접힌 카드의 한 줄: 조작 중이면 하는 일, 아니면 통화 단계, 통화가 없으면 조작 카드의 요약 */
+export function cardLine(view: ScreenControlView | null, callStage: string | null): string {
+  if (view && (view.kind === 'active' || callStage === null)) return screenControlBrief(view)
+  return callStage ?? ''
+}
+
 /**
  * 카드를 이어 쓸 단위 (React key): 모드에서 한 작업은 모드가 꺼진 뒤에도 같은 카드라 작업마다·끌 때 다시 솟지 않는다.
  * 모드 밖의 작업은 작업마다 새 카드다 (꺼진 모드의 modeId 가 남아 있어도)

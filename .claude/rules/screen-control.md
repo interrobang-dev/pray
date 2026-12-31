@@ -12,6 +12,7 @@ paths:
   - "web/src/screenControl*.ts"
   - "web/src/screenFrame*.ts"
   - "web/src/ScreenControlCard.tsx"
+  - "web/src/AssistantCard.tsx"
   - "web/src/ScreenControlMode.tsx"
 ---
 
@@ -66,26 +67,25 @@ paths:
 
 ## 웹 화면
 
-앱 전체에 뜨는 카드 하나 (PC·폰, 어느 세션을 보든). `web/src/screenControl.ts` — 순수 (`screenControl.test.ts`): `parseScreenControl`(꼴이 틀리면 null = 카드를 바꾸지 않음)·`screenControlView(state, dismissedId)`(보일지·무엇을 보일지)·카드를 이어 쓸 단위 `screenControlCardKey`·전환 판정 `modeTransition`·움직임 판정 `screenControlMotion(state, isLocal)`·글자 나누기 `letterSteps`(300자를 넘으면 글자 대신 낱말이 하나씩 — 움직이는 요소 수를 줄인다)·새 글이 보이는 스크롤 자리 `revealScrollTop`·`formatElapsed`("0:42"·"1:02:03"). `web/src/ScreenControlCard.tsx` — 카드·Stop·닫기. `web/src/ScreenControlMode.tsx` — 모드 버튼·전환 효과·테두리 빛·요청 `postScreenControl`. `web/src/screenFrame.ts` — 연속 화면 받기 `useScreenFrame`·되풀이 `FrameLoop`(`screenFrame.test.ts`). 상태는 App.tsx 가 든다: 처음 GET(SSE 가 먼저 왔으면 버린다), 그 뒤 전역 SSE. 옛 서버(경로 없음)면 카드가 없다.
+앱 전체에 뜨는 비서 카드(`AssistantCard.tsx`, PC·폰, 어느 세션을 보든)의 PC 조작 구역. 통화 구역·접기·Interrupt·카드 전체의 차례 → live-call.md. `web/src/screenControl.ts` — 순수 (`screenControl.test.ts`): `parseScreenControl`(꼴이 틀리면 null = 카드를 바꾸지 않음)·`screenControlView(state, dismissedId)`(보일지·무엇을 보일지)·카드를 이어 쓸 단위 `screenControlCardKey`·전환 판정 `modeTransition`·움직임 판정 `screenControlMotion(state, isLocal)`·글자 나누기 `letterSteps`(300자를 넘으면 글자 대신 낱말이 하나씩 — 움직이는 요소 수를 줄인다)·새 글이 보이는 스크롤 자리 `revealScrollTop`·`formatElapsed`("0:42"·"1:02:03"). `web/src/ScreenControlCard.tsx` — PC 조작 구역 `ControlSection`(그림·글·크게 보기)과 보일지·닫기·그림 받기 `useControlView`. 얼굴 방울·머리·Stop 은 `AssistantCard.tsx`. `web/src/ScreenControlMode.tsx` — 모드 버튼·전환 효과·테두리 빛·요청 `postScreenControl`. `web/src/screenFrame.ts` — 연속 화면 받기 `useScreenFrame`·되풀이 `FrameLoop`(`screenFrame.test.ts`). 상태는 App.tsx 가 든다: 처음 GET(SSE 가 먼저 왔으면 버린다), 그 뒤 전역 SSE. 옛 서버(경로 없음)면 카드가 없다.
 
 - **모양**: 비서 얼굴(설정에서 고른 인물, 못 읽으면 로고)이 든 방울과 말풍선이 물처럼 이어진 한 덩어리. `.sc-liquid` 안 도형들을 SVG 필터 `#screen-control-liquid`(번짐 → 문턱, 테두리는 같은 번짐을 더 낮은 문턱으로 자른 것)로 녹인다. **필터 svg 는 카드 안에 있어야 한다** (`flood-color` 가 카드의 지역 변수 `--sc-ring` 을 읽는다). 얼굴 방울은 모서리 곡선이 끝난 곧은 변 위에 둔다 (겹치면 곡선이 흐트러진다). 빛 색은 `--accent` 에서 색조만 돌린 지역 변수라 `DEFAULT_VARS` 대상이 아니다. 그림자는 덩어리 밑 같은 자리 도형 `.sc-shadow` 의 `--shadow-pop` (box-shadow 값이라 drop-shadow 필터로 못 쓴다)
 - **움직임**: 처음 뜰 때 방울 → 말풍선 → 글(`.appear`, 1.8초 뒤 뗀다), 문구가 바뀌면 앞 문구가 사라지고 글자 차례로 나타나며 얼굴이 눌렸다 돌아온다, thinking 이면 작은 방울·구름 빛(`--sc-amp` 0~1), 끝나면 모두 멈춤. 계속 도는 것은 모두 `--sc-loop`(running·paused)를 따른다. `prefers-reduced-motion` 이면 없음
 - **이 PC 화면(`isLocal`)은 계속 도는 움직임을 thinking 에만 돌리고 acting 이면 0.12초 안에 가라앉힌다**: Pray 창이 화면에 보이면 카드의 움직임 때문에 `settle` 이 화면이 안 멈춘 것으로 보아 동작마다 3초를 다 기다린다. 새 움직임을 더하면 `--sc-loop` 에 묶는다. 글자 나타나기도 이 PC 는 짧다(`LETTER_SPREAD_MS`). 다른 기기는 진행 중 내내 일렁인다
 - **대화** (모드 대기·진행 중에만. 끝남·멈춤 카드는 남은 `heard`·`said` 를 쓰지 않는다): 위에서부터 내 말(`heard`, "You", 작고 흐리게) → 하는 일(goal·메모·펼친 앞의 메모) → 비서의 대답(`said`, 본문 크기, 글자 나타나기). 줄 수로 자르지 않고 가운데가 스크롤한다. 새 글이 오면 그 글이 보이게 바로(부드럽게 X — 이 PC 의 움직임) 옮기고, 보이는 높이보다 긴 글은 시작에 맞춘다. 칸이 없는 옛 서버는 null 로 읽어 대화 없이 그린다
-- **진행 중**: 이름 + "Controlling this PC · 0:42" + goal(흐리게, 두 줄) + 마지막 메모(크게, 없으면 "Starting…") + [Details]·[Stop]. Stop 은 확인 없이 바로 POST 하고 실패하면 `alertDialog` "Couldn't stop: …". 닫을 수 없다
+- **진행 중**: 이름 + "Controlling this PC · 0:42" + goal(흐리게, 두 줄) + 마지막 메모(크게, 없으면 "Starting…") + [Details]·[Interrupt](비서가 일하는 중 — 조작과 차례를 함께 끊는다 → live-call.md "끊기") 또는 [Stop](그 밖. 조작과 모드만). Stop 은 확인 없이 바로 POST 하고 실패하면 `alertDialog` "Couldn't stop: …". 닫을 수 없다
 - **화면 그림** (모드 대기·진행 중, 이 PC 가 아닌 화면만): 머리와 글 사이, 스크롤하는 가운데 밖. 자리는 늘 16:9(폰은 높이 22dvh 까지, 글은 16dvh — 뒤 화면을 남기려고)이고 그림은 그 안에 비율대로 — 처음 받기 전("Loading screen…")에도 자리를 잡아 Stop 이 움직이지 않는다. 한 번도 못 받으면 자리째 없다. 앞 요청이 끝난 뒤에만 다음을 보내고 시작 간격은 작은 그림 2.5초·크게 보기 0.5초, 실패하면 앞 그림을 두고 느린 간격으로, 페이지가 hidden 이거나 폰에서 카드가 접혀 있으면 요청을 멈춘다
-- **크게 보기** (그림을 누르면): `Modal` `.image-viewer.screen-viewer` + `ZoomStage`(→ file-preview.md) + 통화 중이면 Live 카드(창이 원래 카드를 덮어서 — `call` 로 받는 두 번째 `LiveCall`, 모드 버튼은 없다) + 아래 줄에 안내·[Clear](핀이 있을 때)·[Stop]. 새 그림이 와도 확대·자리는 그대로이고 해상도가 바뀌면 맞춤으로. 카드가 내려가면 함께 닫힌다. 안내는 "Screen isn't updating"(세 번 연달아 실패) → 핀이 있으면 "Pointed here. Tell <이름> what to do" → 하는 일의 메모 → "Tap the screen to point at something"
+- **크게 보기** (그림을 누르면): `Modal` `.image-viewer.screen-viewer` + `ZoomStage`(→ file-preview.md) + 통화 중이면 통화 줄(창이 카드를 덮어서 — `call` 로 받는 `CallStrip`, 모드 버튼은 없다) + 아래 줄에 안내·[Clear](핀이 있을 때)·카드와 같은 [Interrupt]/[Stop]. 새 그림이 와도 확대·자리는 그대로이고 해상도가 바뀌면 맞춤으로. 카드가 내려가면 함께 닫힌다. 안내는 "Screen isn't updating"(세 번 연달아 실패) → 핀이 있으면 "Pointed here. Tell <이름> what to do" → 하는 일의 메모 → "Tap the screen to point at something"
 - **짚기**: 크게 보기에서 한 번 탭(데스크톱은 클릭)하면 핀 `.screen-pin`. 다른 곳 탭은 옮기기, 핀에서 20px 안(`isOnPin`)은 지우기. 두 번 탭 확대와 가르느라 350ms 뒤에 놓인다. 서버 답을 기다리지 않고 바로 그린다(`usePoint`). 작은 그림에도 보이지만 거기서는 놓지 못한다(누르면 크게 보기). 핀은 확대해도 같은 크기이고, 어떤 화면 위에서도 보이게 `--accent` 에 밝고 어두운 테두리(`--scene-text`·`--scene-bg`)를 겹쳤다
 - **마우스 커서** (`.screen-cursor`): 작은 그림과 크게 보기에 핀 위로 겹쳐 그린다. 실제 모양(I 빔 등)과 상관없이 늘 흰 화살표(어두운 테두리)이고, 화살표 끝 = 요소의 왼쪽 위라 거기를 기준으로 되돌려 확대해도 크기와 가리키는 곳이 같다. `pointer-events: none` 이라 커서 위를 탭해도 핀이 놓인다. 옛 서버면 없다
 - **끝남** "PC control finished · 걸린 시간 · 5m ago" + summary + 얼굴 옆 체크, **멈춤** "PC control stopped · …" + `message`(error 만 `--error`) + "Last step" 마지막 메모 (체크 없음). × 로 닫을 때까지 남고, 닫은 `id` 는 localStorage `pray.screenControlDismissed` 에 두어 **그 브라우저에서만** 다시 안 뜬다 (다른 기기에서는 따로 닫는다)
 - [Details] 는 goal 전부와 앞의 메모(최근 것부터, 시작부터 지난 시간)를 편다. 앞의 메모가 있거나 goal 이 40자를 넘을 때만 있다. 가운데(goal·메모·결과)만 스크롤해(데스크톱 40vh, 폰 30dvh) Stop 은 늘 보인다
 - **Stop 은 아래 줄, × 는 위 줄**: Stop 을 누르려는 순간 조작이 끝나 카드가 바뀌어도 × 가 눌려 결과를 못 보고 닫히지 않게 떨어뜨렸다
-- **모드 버튼** (title·aria-label "PC control mode", 켜짐 `aria-pressed`): 비서 대화 입력 상자의 마이크 옆(→ chat.md)과 Live 통화 카드(→ live-call.md). 확인 없이 켜고 다시 누르면 끈다(`stop`). 켜기 거절은 서버 문구 그대로 `alertDialog`. 옛 서버(`isMode` 칸 없음 → null)면 버튼이 없다
+- **모드 버튼** (title·aria-label "PC control mode", 켜짐 `aria-pressed`): 비서 대화 입력 상자의 마이크 옆(→ chat.md)과 비서 카드의 통화 버튼 줄(통화 중에만 → live-call.md). 확인 없이 켜고 다시 누르면 끈다(`stop`). 켜기 거절은 서버 문구 그대로 `alertDialog`. 옛 서버(`isMode` 칸 없음 → null)면 버튼이 없다
 - **모드 카드**: 모드가 켜져 있고 작업이 없으면 "<이름> has control of this PC" + "Ready. What should I do?"(`heard`·`said` 가 있으면 없다) + 직전 작업의 결과나 멈춘 이유(작게. `heard` 가 있으면 `endedAt` 이 `heard.at` 뒤일 때만 — 앞 지시의 결과가 새 말 아래 남지 않게) + [Stop], 닫을 수 없다. 작업 중은 모드 밖과 같다. 모드가 꺼지면 끝남·멈춤 카드로 돌아가고 작업이 없었으면 사라진다. 카드의 key 가 `modeId` 라 작업이 바뀌어도 다시 솟지 않는다
-- **전환 효과** (`useModeFx`·`ScreenControlFx`, `.sc-fx`): `isMode` 가 바뀌는 것을 **본 때만** 켜기 "I HAVE CONTROL" 2.1초·끄기 "YOU HAVE CONTROL" 1.5초 (열 때 이미 켜져 있으면 카드와 빛만). 조준 틀은 그때 잰 카드 자리(`--sc-lock`, 폰에서 접고 펴면 다시 잰다)로 모이고, 카드는 자리만 차지하고 숨어 있다가(`.waiting`) 1.75초에 뜬다. 모드 중에는 테두리 빛 `.sc-edge` 가 숨 쉰다. 둘 다 `pointer-events: none`, reduced-motion 이면 멈춘 띠·글자 1.2초와 숨 쉬지 않는 빛. 띠·글자 색은 테마와 무관한 `--scene-bg`·`--scene-text`. 길이를 고치면 `FX_MS`·`CARD_AT_MS` 와 style.css 를 같이 고친다
+- **전환 효과** (`useModeFx`·`ScreenControlFx`, `.sc-fx`): `isMode` 가 바뀌는 것을 **본 때만** 켜기 "I HAVE CONTROL" 2.1초·끄기 "YOU HAVE CONTROL" 1.5초 (열 때 이미 켜져 있으면 카드와 빛만). 조준 틀은 그때 잰 카드 자리(`--sc-lock`, 폰에서 접고 펴면 다시 잰다)로 모이고, 카드는 자리만 차지하고 숨어 있다가(`.waiting`. 통화 중이면 이미 뜬 카드의 PC 조작 구역만) 1.75초에 뜬다. 모드 중에는 테두리 빛 `.sc-edge` 가 숨 쉰다. 둘 다 `pointer-events: none`, reduced-motion 이면 멈춘 띠·글자 1.2초와 숨 쉬지 않는 빛. 띠·글자 색은 테마와 무관한 `--scene-bg`·`--scene-text`. 길이를 고치면 `FX_MS`·`CARD_AT_MS` 와 style.css 를 같이 고친다
 - **이 PC 화면(`isLocal`)에는 전환 효과·테두리 빛을 그리지 않는다**: 트레이가 모니터 전체에 그리고, Pray 창에서 계속 움직이면 `settle` 이 늘어난다
-- **자리** `.corner-cards`: Live 통화 카드(→ live-call.md)와 한 칸에 쌓아(이 카드가 위) 겹치지 않는다. 데스크톱은 왼쪽 아래, 폰은 입력 상자 바로 위에 겹쳐 뜬다 (`CornerCards.tsx`. 자리·접기·뒤 화면 스크롤 → live-call.md "카드 모양" 의 폰)
-- **폰의 접힌 카드** (기본): 이름 + 한 줄 요약(`screenControlBrief`: 멈춘 이유·"Done · 결과"·하는 일, 모드 대기는 비서의 대답 → 내 말) + ⌃ + Stop(끝난 카드는 ×) 한 줄. 얼굴 방울·화면 그림·글·Details 는 탭해서 펼치면 나오고 크게 보기는 거기서 연다. 펼친 카드의 위 여백 48px = 고개를 내민 얼굴과 솟는 작은 방울이고, 얼굴 옆을 누르면 뒤 화면이 받는다
+- **자리** `.corner-cards`: 데스크톱은 왼쪽 아래, 폰은 입력 상자 바로 위에 겹쳐 뜬다. 폰의 접힌 한 줄·펼치기·뒤 화면 스크롤 → live-call.md "카드 모양" 의 폰. 요약 한 줄은 `screenControlBrief`(멈춘 이유·"Done · 결과"·하는 일, 모드 대기는 비서의 대답 → 내 말). 펼친 카드의 위 여백 48px = 고개를 내민 얼굴과 솟는 작은 방울이고, 얼굴 옆을 누르면 뒤 화면이 받는다
 
 ## 핵심 개념
 

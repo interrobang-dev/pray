@@ -1,14 +1,12 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { callStageOf, type WaveMode } from './callStage'
-import { CornerToggle, tapToFold, type CornerFold } from './CornerCards'
 import { showDoneAt, showStageAt, type ShowStage } from './liveShow'
 import { ScreenControlModeButton, type ScreenControlMode } from './ScreenControlMode'
 import type { AssistantLive } from './useAssistantLive'
 import { captionTail } from './voiceLive'
 
 /**
- * 앱 전체 Live 의 헤더 버튼과 통화 카드. 규칙 → .claude/rules/live-call.md
- * 카드는 화면 위에 떠 있고(데스크톱 왼쪽 아래, 폰은 입력 상자 위에 한 줄로 → CornerCards.tsx) 뒤 화면은 그대로 보이고 눌린다
+ * 앱 전체 Live 의 헤더 버튼과, 비서 카드(AssistantCard.tsx)의 통화 구역을 이루는 조각들. 규칙 → .claude/rules/live-call.md
  */
 
 /** 헤더 Live 버튼 아이콘: 가운데가 높은 소리 막대 다섯 개 */
@@ -44,7 +42,7 @@ const BAR_SHAPE = [0.45, 0.7, 1, 0.8, 0.55, 0.9, 0.6]
  * 소리 파형: mic 는 마이크 레벨(levelRef)을 rAF 로 읽어 막대 높이를 직접 바꾼다 (React 로 다시 그리지 않는다).
  * speak 는 CSS 로 출렁이고(읽기 레벨은 얻지 못한다), rest 는 낮게 멈춘다
  */
-function Wave({ mode, levelRef }: { mode: WaveMode; levelRef: RefObject<number> }) {
+export function Wave({ mode, levelRef }: { mode: WaveMode; levelRef: RefObject<number> }) {
   const barsRef = useRef<HTMLSpanElement>(null)
   useEffect(() => {
     const bars = barsRef.current ? [...barsRef.current.children] as HTMLElement[] : []
@@ -125,43 +123,46 @@ function HangUpIcon() {
   )
 }
 
-/** 통화 카드. Live 가 꺼져 있고 남은 알림(꺼진 이유)도 없으면 그리지 않는다. fold 가 없으면(크게 보기 안) 접지 않는다 */
-export function LiveCall({ live, faceUrl, name, controlMode, fold }: { live: AssistantLive; faceUrl: string | null; name: string; controlMode: ScreenControlMode | null; fold?: CornerFold }) {
+/** 통화의 지금 모습 (카드와 PC 화면 크게 보기가 같이 쓴다) */
+export function useCallView(live: AssistantLive) {
   const showStage = useShowStage(live)
-  // 다음 통화는 접힌 채 시작한다
-  useEffect(() => {
-    if (!live.isOn) fold?.onExpand(false)
-  }, [live.isOn])
-  const { phase, detail, show } = live
-  if (!live.isOn) {
-    if (!detail) return null
-    return (
-      <section className="live-call ended" aria-label="Live call">
-        <div className={`live-call-note ${detail.kind}`} role={detail.kind === 'error' ? 'alert' : 'status'}>
-          {detail.text}
-        </div>
-      </section>
-    )
+  const { phase, show, listen } = live
+  const stage = callStageOf({ phase, listenState: listen.state, isMuted: live.isMuted, showStage, targetName: show?.targetName ?? null, canInterrupt: live.canInterrupt, canTalk: live.canTalk })
+  return {
+    stage,
+    show: showStage !== null && showStage !== 'done' ? show : null,
+    isHearing: stage.wave === 'mic' && phase.kind === 'listening' && listen.state === 'speaking',
+    partial: phase.kind === 'listening' && listen.caption ? captionTail(listen.caption) : null,
   }
-  const isShowing = showStage !== null && showStage !== 'done'
-  const stage = callStageOf({ phase, listenState: live.listen.state, isMuted: live.isMuted, showStage, targetName: show?.targetName ?? null, canInterrupt: live.canInterrupt, canTalk: live.canTalk })
-  const partial = phase.kind === 'listening' && live.listen.caption ? captionTail(live.listen.caption) : null
+}
+export type CallView = ReturnType<typeof useCallView>
+
+export function CallStage({ view }: { view: CallView }) {
   return (
-    <section className={`live-call${stage.isPaused ? ' paused' : ''}${isShowing ? ' instructing' : ''}${fold?.isExpanded ? ' expanded' : ''}`} aria-label="Live call with the assistant" onClick={fold && tapToFold(fold)}>
-      <div className="live-call-head">
-        <span className={`live-call-face${stage.wave === 'speak' ? ' speaking' : ''}${stage.wave === 'mic' && phase.kind === 'listening' && live.listen.state === 'speaking' ? ' hearing' : ''}`}>
-          {faceUrl ? <span className="live-call-head-art" style={{ backgroundImage: `url(${faceUrl})` }} /> : <img src="/logo.svg" alt="" />}
-        </span>
-        <div className="live-call-who">
-          <strong>{name}</strong>
-          <span className="live-call-stage" role="status" aria-live="polite">
-            {stage.label}
-          </span>
-        </div>
-        <Wave mode={stage.wave} levelRef={live.listen.levelRef} />
-        {fold && <CornerToggle isExpanded={fold.isExpanded} label="Call details" />}
-      </div>
-      {isShowing && show && (
+    <span className={`live-call-stage${view.stage.isPaused ? ' paused' : ''}${view.show ? ' instructing' : ''}`} role="status" aria-live="polite">
+      {view.stage.label}
+    </span>
+  )
+}
+
+/** 알림·오류 한 줄 (Live 가 꺼진 이유도) */
+export function CallNote({ live }: { live: AssistantLive }) {
+  const { detail } = live
+  if (!detail) return null
+  return (
+    <div className={`live-call-note ${detail.kind}`} role={detail.kind === 'error' ? 'alert' : live.isOn ? undefined : 'status'}>
+      {detail.text}
+    </div>
+  )
+}
+
+/** 지시하는 중인 글과 자막. hasTalk = 같은 말을 PC 조작 구역이 보이고 있어 말하는 중인 자막만 보인다 */
+export function CallCaptions({ live, view, name, hasTalk = false }: { live: AssistantLive; view: CallView; name: string; hasTalk?: boolean }) {
+  const { show, partial } = view
+  const lines = hasTalk ? [] : live.captions
+  return (
+    <>
+      {show && (
         <div className="live-call-instruct">
           <span className="live-call-instruct-who" aria-label={`${name} is instructing ${show.targetName}`}>
             {name} <span aria-hidden="true">→</span> <b>{show.targetName}</b> · Instructing
@@ -169,9 +170,9 @@ export function LiveCall({ live, faceUrl, name, controlMode, fold }: { live: Ass
           <span className="live-call-instruct-text">{show.text}</span>
         </div>
       )}
-      {(live.captions.length > 0 || partial) && (
-        <ol className="live-call-captions" aria-label="Captions">
-          {live.captions.map((line) => (
+      {(lines.length > 0 || partial) && (
+        <ol className={`live-call-captions${show ? ' instructing' : ''}`} aria-label="Captions">
+          {lines.map((line) => (
             <li key={line.id} className={line.who}>
               <span className="live-call-speaker">{line.who === 'you' ? 'You' : name}</span>
               <span className="live-call-caption-text">{line.text}</span>
@@ -185,42 +186,58 @@ export function LiveCall({ live, faceUrl, name, controlMode, fold }: { live: Ass
           )}
         </ol>
       )}
-      {detail && (
-        <div className={`live-call-note ${detail.kind}`} role={detail.kind === 'error' ? 'alert' : undefined}>
-          {detail.text}
-        </div>
+    </>
+  )
+}
+
+/** 통화 버튼 줄: 음소거 · 따라가기 · PC 조작 모드 · (읽는 중) Skip … 끊기 */
+export function CallActions({ live, controlMode }: { live: AssistantLive; controlMode: ScreenControlMode | null }) {
+  return (
+    <div className="live-call-actions">
+      <button
+        type="button"
+        className={`live-call-button mute${live.isMuted ? ' on' : ''}`}
+        onClick={live.toggleMute}
+        aria-pressed={live.isMuted}
+        aria-label="Mute microphone"
+        title={live.isMuted ? 'Unmute microphone' : 'Mute microphone'}
+      >
+        <MicIcon isOff={live.isMuted} />
+      </button>
+      <button
+        type="button"
+        className={`live-call-button${live.isFollowing ? ' on' : ''}`}
+        onClick={live.toggleFollow}
+        aria-pressed={live.isFollowing}
+        aria-label="Follow the assistant"
+        title={live.isFollowing ? 'Follow: on · Opens the session the assistant instructs' : 'Follow: off · Stay on this screen'}
+      >
+        <FollowIcon />
+      </button>
+      {controlMode && <ScreenControlModeButton mode={controlMode} className={`live-call-button${controlMode.isOn ? ' on' : ''}`} size={18} />}
+      {live.isReading && (
+        <button type="button" className="live-call-skip" onClick={live.stopReading} title="Stop reading (Esc)">
+          Skip
+        </button>
       )}
-      <div className="live-call-actions">
-        <button
-          type="button"
-          className={`live-call-button mute${live.isMuted ? ' on' : ''}`}
-          onClick={live.toggleMute}
-          aria-pressed={live.isMuted}
-          aria-label="Mute microphone"
-          title={live.isMuted ? 'Unmute microphone' : 'Mute microphone'}
-        >
-          <MicIcon isOff={live.isMuted} />
-        </button>
-        <button
-          type="button"
-          className={`live-call-button${live.isFollowing ? ' on' : ''}`}
-          onClick={live.toggleFollow}
-          aria-pressed={live.isFollowing}
-          aria-label="Follow the assistant"
-          title={live.isFollowing ? 'Follow: on · Opens the session the assistant instructs' : 'Follow: off · Stay on this screen'}
-        >
-          <FollowIcon />
-        </button>
-        {controlMode && <ScreenControlModeButton mode={controlMode} className={`live-call-button${controlMode.isOn ? ' on' : ''}`} size={18} />}
-        {live.isReading && (
-          <button type="button" className="live-call-skip" onClick={live.stopReading} title="Stop reading (Esc)">
-            Skip
-          </button>
-        )}
-        <button type="button" className="live-call-end" onClick={() => void live.toggle()} aria-label="End Live" title="End Live">
-          <HangUpIcon />
-        </button>
+      <button type="button" className="live-call-end" onClick={() => void live.toggle()} aria-label="End Live" title="End Live">
+        <HangUpIcon />
+      </button>
+    </div>
+  )
+}
+
+/** PC 화면 크게 보기 안의 통화 줄 (창이 카드를 덮는다). 이름은 창 제목에 있어 단계부터 보인다 */
+export function CallStrip({ live, view, name }: { live: AssistantLive; view: CallView; name: string }) {
+  return (
+    <section className="live-call" aria-label="Live call with the assistant">
+      <div className="live-call-head">
+        <CallStage view={view} />
+        <Wave mode={view.stage.wave} levelRef={live.listen.levelRef} />
       </div>
+      <CallCaptions live={live} view={view} name={name} />
+      <CallNote live={live} />
+      <CallActions live={live} controlMode={null} />
     </section>
   )
 }

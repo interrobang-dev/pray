@@ -90,9 +90,9 @@ import { handOverUnit } from './handOver'
 import { HomePanel } from './HomePanel'
 import { hasTitleBar } from './TitleBar'
 import { UpdateBand } from './UpdateBand'
-import { CornerCards, type CornerFold } from './CornerCards'
-import { LiveButton, LiveCall } from './LiveCall'
-import { ScreenControlCard } from './ScreenControlCard'
+import { AssistantCard } from './AssistantCard'
+import { CornerCards } from './CornerCards'
+import { LiveButton } from './LiveCall'
 import { ScreenControlFx, useModeFx, useScreenControlMode } from './ScreenControlMode'
 import { parseScreenControl, type ScreenControlState } from './screenControl'
 import { useAssistantLive } from './useAssistantLive'
@@ -430,16 +430,12 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   const listRef = useRef<HTMLUListElement>(null)
   const isNarrow = useMediaQuery(NARROW_QUERY)
   const isShort = useMediaQuery(SHORT_QUERY)
-  /** 폰에서 펼친 떠 있는 카드. 뒤 화면이 남게 한 번에 하나만 */
-  const [expandedCard, setExpandedCard] = useState<'control' | 'call' | null>(null)
+  /** 폰에서 비서 카드를 펼쳤는지 */
+  const [isCardExpanded, setIsCardExpanded] = useState(false)
   // 키보드가 열리면 대화가 남게 접는다
   useEffect(() => {
-    if (isShort) setExpandedCard(null)
+    if (isShort) setIsCardExpanded(false)
   }, [isShort])
-  const foldOf = (card: 'control' | 'call'): CornerFold => ({
-    isExpanded: expandedCard === card,
-    onExpand: (isExpanded) => setExpandedCard((prev) => (isExpanded ? card : prev === card ? null : prev)),
-  })
   /** 앱 전체 Live (헤더 Live 버튼·통화 카드 → voice-live.md "앱 전체 Live"·live-call.md) */
   const assistantLive = useAssistantLive({ sessions: snapshot.sessions, ensureAssistant })
   /** 마우스가 없는 기기. 세션 줄 ⋯ 는 hover 로 나타나서 두지 않는다 */
@@ -2482,10 +2478,20 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
       )}
       {hasTitleBar && <UpdateBand />}
       <CornerCards isNarrow={isNarrow}>
-        <ScreenControlCard state={screenControl} onState={setScreenControl} isLocal={isLocal} name={assistantNameOf(assistantCharacter ?? 'amy')} faceUrl={assistantFaceUrl} call={<LiveCall live={assistantLive} faceUrl={assistantFaceUrl} name={assistantNameOf(assistantCharacter ?? 'amy')} controlMode={null} />} isWaiting={modeFx?.isCardWaiting ?? false} isNarrow={isNarrow} fold={foldOf('control')} />
-        <LiveCall live={assistantLive} faceUrl={assistantFaceUrl} name={assistantNameOf(assistantCharacter ?? 'amy')} controlMode={controlMode} fold={foldOf('call')} />
+        <AssistantCard
+          live={assistantLive}
+          control={screenControl}
+          onControl={setScreenControl}
+          controlMode={controlMode}
+          isLocal={isLocal}
+          name={assistantNameOf(assistantCharacter ?? 'amy')}
+          faceUrl={assistantFaceUrl}
+          isWaiting={modeFx?.isCardWaiting ?? false}
+          isNarrow={isNarrow}
+          fold={{ isExpanded: isCardExpanded, onExpand: setIsCardExpanded }}
+        />
       </CornerCards>
-      {!isLocal && <ScreenControlFx state={screenControl} fx={modeFx} name={assistantNameOf(assistantCharacter ?? 'amy')} isCardExpanded={expandedCard === 'control'} />}
+      {!isLocal && <ScreenControlFx state={screenControl} fx={modeFx} name={assistantNameOf(assistantCharacter ?? 'amy')} isCardExpanded={isCardExpanded} />}
       <main
         ref={layoutRef}
         className={`layout${hasPanel ? ' with-panel' : ''}${isOfficeHiddenLayout ? ' office-hidden' : ''}${isPanelResizing ? ' panel-resizing' : ''}${isSidebarResizing ? ' sidebar-resizing' : ''}`}

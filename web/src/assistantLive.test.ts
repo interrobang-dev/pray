@@ -3,6 +3,8 @@ import {
   isReportLine,
   BARGE_FAILURE_LIMIT,
   canBargeIn,
+  canStopTurn,
+  interruptFailureText,
   isAwaitingAnswer,
   isMicPhase,
   assistantStateOf,
@@ -486,6 +488,31 @@ describe('일하는 중 마이크', () => {
     expect(of({ status: 'needs-approval' })).toBe(true)
     expect(of({ question: { questions: [] } })).toBe(true)
     expect(isAwaitingAnswer([], 'a')).toBe(false)
+  })
+})
+
+describe('끊기 (카드 Interrupt)', () => {
+  it('켜져 있으면 어느 단계든 바로 듣기, 깨우는 중·꺼짐은 그대로', () => {
+    expect(liveReducer({ kind: 'working' }, { type: 'interrupt' })).toEqual({ kind: 'listening' })
+    expect(liveReducer({ kind: 'sent', at: 1 }, { type: 'interrupt' })).toEqual({ kind: 'listening' })
+    expect(liveReducer({ kind: 'waking', since: 1 }, { type: 'interrupt' })).toEqual({ kind: 'waking', since: 1 })
+    expect(liveReducer(LIVE_OFF, { type: 'interrupt' })).toEqual(LIVE_OFF)
+  })
+  it('canStopTurn: 비서가 일하는 중일 때만 — 승인·질문 대기, 쉬는 중, 다른 세션은 아니다', () => {
+    const assistant = { id: 'a', isAssistant: true, attendance: 'present', isAlive: true, status: 'working' } as unknown as Session
+    expect(canStopTurn([assistant])).toBe(true)
+    expect(canStopTurn([{ ...assistant, status: 'needs-approval' }])).toBe(false)
+    expect(canStopTurn([{ ...assistant, question: {} } as unknown as Session])).toBe(false)
+    expect(canStopTurn([{ ...assistant, status: 'my-turn' }])).toBe(false)
+    expect(canStopTurn([{ ...assistant, attendance: 'break' }])).toBe(false)
+    expect(canStopTurn([{ ...assistant, isAssistant: undefined }])).toBe(false)
+  })
+  it('interruptFailureText: 멈췄으면 null, 거절·모름은 이유', () => {
+    expect(interruptFailureText(true, { outcome: 'stopped' }, 200)).toBeNull()
+    expect(interruptFailureText(true, { outcome: 'restored', text: '글' }, 200)).toBeNull()
+    expect(interruptFailureText(true, { outcome: 'restored' }, 200)).toContain('still in')
+    expect(interruptFailureText(true, { outcome: 'unknown' }, 200)).toContain('May still be working')
+    expect(interruptFailureText(false, { message: 'No' }, 409)).toBe("Couldn't interrupt · No")
   })
 })
 

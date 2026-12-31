@@ -209,6 +209,11 @@ export class ConfirmGate {
     return { confirmed: pending as Extract<PendingConfirm, { kind: K }> }
   }
 
+  /** 사람이 비서를 끊었다: 기다리던 확인을 버린다 — 끊은 뒤 한 말이 그 확인의 승낙으로 세어지지 않게 */
+  drop(): void {
+    this.pending = null
+  }
+
   /** 비서 세션이 바뀌면 (새로 만듦) 세던 것을 버린다 */
   reset(): void {
     this.promptCount = 0

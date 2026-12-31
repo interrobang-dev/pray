@@ -20,6 +20,7 @@ Express 서버의 API 경로 전부(작업 파일·첨부·세션 cwd 파일 읽
 다른 파일에 있는 항목:
 - 핵심 개념 "Claude 계정 전환" → accounts.md
 - 비서 API `/api/assistant*`·`isAssistant`·`assistantCharacter` → assistant.md
+- 비서 끊기 `POST /api/assistant/interrupt` → live-call.md "끊기"
 - PC 조작 `GET /api/screen-control`·`GET /api/screen-control/frame`·`POST`·`DELETE /api/screen-control/point`·`POST /api/screen-control/stop`·전역 SSE `screen-control` → screen-control.md
 - 음성 API `/api/voice*`·받아쓰기 힌트 `voiceContextOf`(비서면 근무 중 세션 이름·팀·역할 `onDutyWordsFor`)·`listLiveSessions` → voice.md (PC 목소리 `/api/voice/tts*` → voice-pc.md)
 - 핵심 개념 "worktree 파트" → team.md

@@ -57,6 +57,8 @@ export type LiveEvent =
   | { type: 'resume'; isBusy: boolean; now: number }
   /** 도중 말과 기다리던 답을 읽지 않는다 (음소거를 켬·차례가 중지됨). 최종 답을 이미 읽는 중이면 그대로 */
   | { type: 'hush' }
+  /** 사람이 비서의 일을 끊었다 (카드 Interrupt): 읽던 것·기다리던 답을 버리고 바로 듣는다 */
+  | { type: 'interrupt' }
   /** 시간 확인 (보낸 뒤 기다림·깨우기 시간 초과) */
   | { type: 'tick'; now: number }
 
@@ -143,6 +145,8 @@ export function liveReducer(phase: LivePhase, event: LiveEvent): LivePhase {
     case 'hush':
       if (phase.kind === 'fetching') return { kind: 'listening' }
       return phase.kind === 'working' && phase.said ? { kind: 'working' } : phase
+    case 'interrupt':
+      return phase.kind === 'waking' ? phase : { kind: 'listening' }
     case 'tick':
       // 보냈는데 비서 차례가 안 보임 (슬래시 명령·목록 갱신 사이에 끝난 짧은 차례) → 답을 한 번 찾아본다
       if (phase.kind === 'sent' && event.now - phase.at >= SENT_WAIT_MS) return { kind: 'fetching', since: event.now }
@@ -161,6 +165,23 @@ export function isMicPhase(phase: LivePhase): boolean {
 export function isAwaitingAnswer(sessions: readonly Session[], assistantId: string | null): boolean {
   const session = sessions.find((s) => s.id === assistantId)
   return session !== undefined && (session.status === 'needs-approval' || Boolean(session.question))
+}
+
+/**
+ * 카드의 Interrupt 로 끊을 수 있는 비서 차례가 있나. 승인·질문을 기다리는 중(Esc 가 거절이 된다)과 Hand over 인계 중은 아니다.
+ * Live 가 꺼져 있어도 쓴다 (PC 조작만 하는 중)
+ */
+export function canStopTurn(sessions: readonly Session[]): boolean {
+  const assistant = sessions.find((s) => s.isAssistant && attendanceOf(s) === 'present')
+  return assistant !== undefined && assistant.status === 'working' && !assistant.question && !assistant.handover
+}
+
+/** 끊기 응답 → 알림. null 이면 멈췄다 */
+export function interruptFailureText(isOk: boolean, body: { outcome?: unknown; message?: unknown; text?: unknown }, status: number): string | null {
+  if (!isOk) return `Couldn't interrupt · ${typeof body.message === 'string' ? body.message : `HTTP ${status}`}`
+  // 응답 전에 멈춰 돌아온 글을 서버가 입력칸에서 비우지 못했다 (다음 말이 그 글에 이어 붙는다)
+  if (body.outcome === 'restored' && typeof body.text !== 'string') return "Interrupted · Your last message is still in the assistant's input"
+  return body.outcome === 'stopped' || body.outcome === 'restored' ? null : "May still be working · Check the assistant's Terminal tab"
 }
 
 /**

@@ -141,6 +141,7 @@ import {
   type TeamPlan,
   type TeamSteps,
 } from './assistant.js'
+import { INTERRUPTED_NOTE, interruptUntilStopped } from './assistantInterrupt.js'
 import { assistantExtraArgs } from './assistantPrompt.js'
 import { parsePointed } from './screenAction.js'
 import { abortableSleep, SCREEN_TICK_MS, ScreenControl, ScreenRefusal } from './screenControl.js'
@@ -4610,6 +4611,15 @@ const ASSISTANT_FIRST_CHECK_DELAY_MS = 3_000
 const ASSISTANT_SEND_WAIT_MS = 25_000
 /** 비서 보내기 연출을 받는 화면들 (앱 전체 Live 의 따라가기) */
 const liveShows = new LiveShowHub()
+/** 사람이 비서를 끊은 횟수 (보내기 확인이 기다리는 사이 끊겼는지) */
+let assistantInterruptCount = 0
+/** 비서의 지금 보내기가 만든, 아직 보내지 않았을 수 있는 예약 메시지 ID. 끊으면 지운다 */
+const assistantSendNowIds = new Set<string>()
+/** 끊겨서 멈춘 비서 세션. 그 세션에 하는 다음 사람 말에 INTERRUPTED_NOTE 를 붙인다 */
+let interruptedAssistantId: string | null = null
+let interruptedAt = 0
+/** 끊은 뒤 사람의 새 말을 기다리며 자동 보고를 붙잡는 최대 시간 (보고가 먼저 들어가면 새 말이 그 뒤로 밀린다) */
+const REPORT_HOLD_MS = 60_000
 /** PC 조작 (screenControl.ts). 상태가 바뀔 때마다 전역 SSE `screen-control` 로 알린다 */
 const screenControl = new ScreenControl({
   openDriver: () => openScreenHelper(),
@@ -4677,6 +4687,7 @@ async function flushReports(): Promise<void> {
   try {
     const assistantId = readAssistant()?.sessionId ?? null
     if (!assistantId) return
+    if (interruptedAssistantId === assistantId && Date.now() - interruptedAt < REPORT_HOLD_MS) return
     const decision = sendDecision({ at: new Date().toISOString() }, { ...scheduledContextOf(assistantId), now: new Date(), lastDeferReason: null })
     if (decision.kind !== 'send') return
     items = reportOutbox.take().filter((item) => item.sessionId !== assistantId)
@@ -4730,10 +4741,13 @@ function noteAssistantPrompt(sessionId: string, prompt: unknown): string | null 
     assistantGateSessionId = assistantId
   }
   if (!assistantGate.notePrompt(prompt)) return null
+  const interrupted = interruptedAssistantId === sessionId ? INTERRUPTED_NOTE : null
+  interruptedAssistantId = null
   screenControl.noteHumanPrompt()
-  if (sessionId !== screenControlSessionId || typeof prompt !== 'string') return null
+  if (sessionId !== screenControlSessionId || typeof prompt !== 'string') return interrupted
   screenControl.hear(prompt)
-  return screenLive.screen && screenControl.takePoint(screenLive.screen)
+  const pointed = screenLive.screen && screenControl.takePoint(screenLive.screen)
+  return [interrupted, pointed].filter(Boolean).join('\n') || null
 }
 
 /**
@@ -5113,12 +5127,18 @@ app.post('/api/assistant/tools/sends/:confirmId/confirm', async (req, res) => {
     return
   }
   const assistantId = readAssistant()?.sessionId ?? null
+  const interruptCount = assistantInterruptCount
   if (send.isClockIn) {
     const clockIn = await clockInForSend(send.targetId)
     if (clockIn) {
       res.status(clockIn.status).json({ message: clockIn.message })
       return
     }
+  }
+  // 다시 출근을 기다리는 사이 사람이 끊었다
+  if (interruptCount !== assistantInterruptCount) {
+    res.json({ outcome: 'removed', note: '보내기 전에 사람이 끊었다' })
+    return
   }
   // 받는 세션 대화에 "비서가 보낸 지시" 말풍선으로 보이게 (팀장 지시와 같은 기록)
   recordInstruction(send.targetId, assistantId, send.text)
@@ -5135,6 +5155,7 @@ app.post('/api/assistant/tools/sends/:confirmId/confirm', async (req, res) => {
   console.log(`비서 보내기 확인 → ${send.targetId.slice(0, 8)} (지금${liveShows.followerCount > 0 ? `, Live 따라가는 화면 ${liveShows.followerCount}개` : ''})`)
   // 지금 보내기: Live 로 따라가는 화면이 있으면 연출(그 세션 열기·입력칸에 치기)을 먼저 알리고 그 시간만큼 뒤에 보낸다 (liveShow.ts)
   // 카드·입력칸에 보이는 이름은 역할 없이 (화면이 역할 칩을 따로 둔다)
+  let sendNowId: string | null = null
   const result = await sendNowWithShow(send.text, send.targetId, target?.name ?? target?.title ?? send.targetId.slice(0, 8), currentAssistantName(), {
     now: () => Date.now(),
     sleep,
@@ -5144,6 +5165,8 @@ app.post('/api/assistant/tools/sends/:confirmId/confirm', async (req, res) => {
       const message = addScheduledMessage(send.targetId, send.text, at, new Date())
       // 이 지시로 시작한 차례가 끝나거나 승인·질문을 기다리면 비서에게 알린다 (글을 쓸 때 지켜보기 시작)
       assistantSendIds.add(message.id)
+      assistantSendNowIds.add(message.id)
+      sendNowId = message.id
       broadcastOffice()
       return message.id
     },
@@ -5154,6 +5177,8 @@ app.post('/api/assistant/tools/sends/:confirmId/confirm', async (req, res) => {
     },
     statusOf: (id) => listScheduledMessages().find((m) => m.id === id) ?? null,
     resultWaitMs: ASSISTANT_SEND_WAIT_MS,
+  }).finally(() => {
+    if (sendNowId) assistantSendNowIds.delete(sendNowId)
   })
   if (result.outcome === 'removed') res.json({ ...result, note: '보내기 전에 사람이 지웠다' })
   else if (result.outcome === 'sent')
@@ -5992,6 +6017,37 @@ app.post('/api/screen-control/mode', (_req, res) => {
     return
   }
   res.json({ isOn: true, state: screenControl.state() })
+})
+
+/**
+ * 비서 끊기 (카드의 Interrupt). 확인을 기다리던 일을 버리고, 아직 보내지 않은 지금 보내기를 지우고, PC 조작을 멈추고(모드도 끈다), 하던 차례를 기존 중지로 멈춘다.
+ * 대기하던 말로 이어지면 그것도 멈춘다 (interruptUntilStopped). 응답은 중지 라우트와 같은 꼴 (승인·질문 대기는 409 — Esc 를 보내지 않는다)
+ */
+app.post('/api/assistant/interrupt', async (_req, res) => {
+  const sessionId = readAssistant()?.sessionId
+  if (!sessionId) {
+    res.status(404).json({ message: 'No assistant session' })
+    return
+  }
+  assistantInterruptCount += 1
+  assistantGate.drop()
+  for (const id of assistantSendNowIds) {
+    try {
+      removeScheduledMessage(id)
+    } catch (error) {
+      // 이미 치고 있거나 보낸 것은 되돌릴 수 없다
+      if (!(error instanceof ScheduledMessageSendingError) && !(error instanceof ScheduledMessageNotFoundError)) throw error
+    }
+  }
+  broadcastOffice()
+  const result = await interruptUntilStopped(() => invokeRoute(interruptRoute, sessionId, {}), sleep)
+  const { outcome } = result.body
+  if (outcome === 'stopped' || outcome === 'restored') {
+    interruptedAssistantId = sessionId
+    interruptedAt = Date.now()
+  }
+  console.log(`비서 끊기: ${result.status} ${outcome ?? result.body.message ?? ''}`)
+  res.status(result.status).json(result.body)
 })
 
 /** 멈추기. 하던 조작을 멈추고 모드도 끈다. 어느 기기에서든 (로그인한 폰도). 둘 다 없으면 isStopped false 로 200 */

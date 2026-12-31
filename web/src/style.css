@@ -7883,7 +7883,7 @@ li.group.drop-after::after {
   background: var(--panel);
   border-bottom-color: var(--line);
 }
-/* 떠 있는 카드 자리: PC 조작 카드(ScreenControlCard.tsx) 위, Live 통화 카드(LiveCall.tsx) 아래로 쌓아 서로 겹치지 않는다. 데스크톱은 왼쪽 아래(상태 표시줄 위)에 떠 있다 — 뒤 화면은 그대로 보이고 눌린다.
+/* 비서 카드(AssistantCard.tsx: 얼굴·이름 하나에 Live 통화·PC 조작 구역)가 뜨는 자리. 데스크톱은 왼쪽 아래(상태 표시줄 위)에 떠 있다 — 뒤 화면은 그대로 보이고 눌린다.
    오른쪽 아래가 아닌 것은 그 자리가 패널 입력 상자·보내기 버튼이라서다 (따라가기 연출도 거기서 보인다). 상태 표시줄 위 창(사용량·PC 메뉴·Shells, z 8)과 모달(10)이 카드를 덮는다 */
 .corner-cards {
   position: fixed;
@@ -7896,12 +7896,12 @@ li.group.drop-after::after {
   flex-direction: column;
   gap: 8px;
 }
-/* 폰에서만: 접기·펼치기 버튼과 접힌 PC 조작 카드의 한 줄 요약 (아래 768px 블록) */
+/* 폰에서만: 접기·펼치기 버튼과 접힌 카드의 한 줄 요약 (아래 768px 블록) */
 .corner-toggle,
 .screen-control-brief {
   display: none;
 }
-/* PC 조작 카드: 비서 얼굴이 든 방울과 말풍선이 물처럼 이어진 한 덩어리 (ScreenControlCard.tsx). 내 말·목표(흐리게) + 지금 하는 일(크게) + 비서의 대답 + Stop.
+/* 비서 카드: 비서 얼굴이 든 방울과 말풍선이 물처럼 이어진 한 덩어리 (AssistantCard.tsx). PC 조작 구역은 내 말·목표(흐리게) + 지금 하는 일(크게) + 비서의 대답 + Stop.
    덩어리는 .sc-liquid 안의 도형들을 SVG 필터(#screen-control-liquid: 번짐 → 문턱)로 녹여 붙인 것이고, 빛 색은 강조색에서 색조만 돌린다.
    --sc-amp 0~1 = 생각 중 세기, --sc-loop = 계속 도는 움직임을 돌릴지. 한 번만 도는 것(뜨기·끄덕임·글자)은 --sc-loop 와 상관없다 */
 @property --sc-angle {
@@ -7941,7 +7941,8 @@ li.group.drop-after::after {
   transition-duration: 0.12s;
 }
 /* 모드 켜기 효과가 도는 동안: 조준 틀이 모일 자리만 차지하고, 보일 때 뜨는 움직임을 처음부터 한다 */
-.screen-control.waiting {
+.screen-control.waiting,
+.screen-control-section.waiting {
   visibility: hidden;
 }
 .screen-control.waiting *,
@@ -8282,6 +8283,23 @@ li.group.drop-after::after {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+/* PC 조작 구역. 통화 중이면 통화 구역과 선으로 가르고 제목·시간 줄을 둔다 */
+.screen-control-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.screen-control.on-call .screen-control-section {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.screen-control-section-head {
+  display: flex;
+  align-items: center;
+}
+.screen-control-section-head .modal-close {
+  margin: -6px -4px -6px auto;
+}
 /* 이 PC 의 지금 화면 (다른 기기에만). 화면 비율이 달라도 Stop 이 움직이지 않게 자리는 늘 같다 */
 .screen-control-frame {
   display: grid;
@@ -8365,16 +8383,19 @@ li.group.drop-after::after {
   padding: 0;
   container-type: size;
 }
-/* 크게 보기 안의 Live 통화 카드: 단계와 버튼을 한 줄로, 자막은 아래에 */
+/* 크게 보기 안의 통화 줄: 단계와 버튼을 한 줄로, 자막은 아래에 */
 .screen-viewer .live-call {
   flex-flow: row wrap;
   align-items: center;
   margin: 0;
   box-shadow: 0 0 0 1px var(--line);
 }
-.screen-viewer .live-call-head {
+.live-call-head {
   flex: 999;
   min-width: 180px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 /* 좁아서 버튼이 다음 줄로 가면 그 줄을 채워 끊기 버튼이 작은 카드처럼 오른쪽 끝에 있다 */
 .screen-viewer .live-call-actions {
@@ -8527,6 +8548,9 @@ li.group.drop-after::after {
   gap: 8px;
 }
 .screen-control-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   margin-left: auto;
   padding: 6px 16px;
   font-size: calc(13px * var(--font-scale));
@@ -8541,6 +8565,12 @@ li.group.drop-after::after {
   background: var(--red-fill);
   transform: scale(1.04);
   filter: brightness(1.08);
+}
+/* 끊기와 통화 중의 Stop 은 통화 끊기(빨간 채움)와 헷갈리지 않게 옅은 빨강 */
+:is(.screen-control-stop.interrupt, .on-call .screen-control-stop),
+:is(.screen-control-stop.interrupt, .on-call .screen-control-stop):hover:not(:disabled) {
+  color: var(--error);
+  background: var(--red-soft);
 }
 .screen-control-stop:active:not(:disabled) {
   transform: scale(0.94, 0.9);
@@ -8924,7 +8954,7 @@ li.group.drop-after::after {
     display: none;
   }
 }
-/* 앱 전체 Live 통화 카드 (LiveCall.tsx). 자리는 위 .corner-cards */
+/* 앱 전체 Live: 꺼진 이유만 남은 작은 카드(.ended)와 PC 화면 크게 보기 안의 통화 줄. 비서 카드의 통화 구역은 이 아래 조각들을 쓴다 (LiveCall.tsx) */
 .live-call {
   box-sizing: border-box;
   display: flex;
@@ -8941,46 +8971,19 @@ li.group.drop-after::after {
   padding: 10px 14px;
   border-radius: 16px;
 }
-.live-call-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-/* Pray 얼굴: 강조색 면의 원 안 머리 그림. 말하는 동안 고리가 퍼지고, 내 말을 들으면 빨간 고리 */
-.live-call-face {
-  position: relative;
-  flex-shrink: 0;
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  background: var(--accent-soft);
-  display: grid;
-  place-items: center;
-}
-.live-call-face img {
-  width: 24px;
-  height: 24px;
-}
-.live-call-head-art {
-  width: 36px;
-  height: 36px;
-  background-size: contain;
-  background-repeat: no-repeat;
-  background-position: center;
-  image-rendering: pixelated;
-}
-.live-call-face::after {
+/* 비서 얼굴 둘레: 말하는 동안 고리가 퍼지고, 내 말을 들으면 빨간 고리 */
+.sc-face::after {
   content: '';
   position: absolute;
-  inset: -3px;
+  inset: 2px;
   border-radius: 50%;
   border: 2px solid transparent;
 }
-.live-call-face.speaking::after {
+.sc-face.speaking::after {
   border-color: var(--accent);
   animation: live-call-ring 1.4s ease-out infinite;
 }
-.live-call-face.hearing::after {
+.sc-face.hearing::after {
   border-color: var(--red);
 }
 @keyframes live-call-ring {
@@ -8993,27 +8996,19 @@ li.group.drop-after::after {
     opacity: 0;
   }
 }
-.live-call-who {
+.live-call-stage {
   flex: 1;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-.live-call-who strong {
-  font-size: calc(14px * var(--font-scale));
-}
-.live-call-stage {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--accent-text);
   font-weight: 600;
 }
-.live-call.paused .live-call-stage {
+.live-call-stage.paused {
   color: var(--muted);
 }
-.live-call.instructing .live-call-stage {
+.live-call-stage.instructing {
   color: var(--relay-text);
 }
 /* 소리 파형: 막대 일곱 개. mic 는 스크립트가 높이(scaleY)를 바꾸고, speak 는 CSS 로 출렁이고, rest 는 낮게 */
@@ -9233,7 +9228,7 @@ li.group.drop-after::after {
   box-shadow: 0 0 0 1.5px var(--panel);
 }
 @media (prefers-reduced-motion: reduce) {
-  .live-call-face.speaking::after,
+  .sc-face.speaking::after,
   .live-wave.speak > span,
   .live-typing-caret {
     animation: none;
@@ -11241,7 +11236,7 @@ button.machine-row:hover:not(:disabled) {
 /* 폰 폭: 한 열. 기본은 목록 전체 폭이고 세션을 고르면 패널이 화면 전체를 쓴다 (사무실은 App 이 마운트하지 않는다).
    App.tsx 의 NARROW_QUERY 와 같은 값. 이 블록 밖의 규칙은 데스크톱 화면이라 건드리지 않는다 */
 @media (max-width: 768px) {
-  /* PC 조작·Live 통화 카드: 화면 위에 겹쳐 뜬다 (자리를 차지하지 않는다). 칸은 머리·막대 아래부터 입력 상자(목록은 상태 표시줄) 위까지이고 카드는 그 아래 끝에 붙는다 — top·left·width·height 는 잰 값이 인라인 (CornerCards.tsx).
+  /* 비서 카드: 화면 위에 겹쳐 뜬다 (자리를 차지하지 않는다). 칸은 머리·막대 아래부터 입력 상자(목록은 상태 표시줄) 위까지이고 카드는 그 아래 끝에 붙는다 — top·left·width·height 는 잰 값이 인라인 (CornerCards.tsx).
      카드 밖을 누르면 뒤 화면이 받는다. z-index 4 = 패널 ⋯ 메뉴·검색 막대(5)보다 아래, 알림 카드와 같다. 버튼 44px */
   .corner-cards {
     bottom: auto;
@@ -11322,7 +11317,7 @@ button.machine-row:hover:not(:disabled) {
   .screen-control-body {
     max-height: 30dvh;
   }
-  /* 그림이 있으면 그림·글을 함께 줄여 Live 통화 카드와 패널 자리를 남긴다 */
+  /* 그림이 있으면 그림·글을 함께 줄여 통화 구역과 패널 자리를 남긴다 */
   .screen-control-frame {
     max-height: 22dvh;
   }
@@ -11346,19 +11341,11 @@ button.machine-row:hover:not(:disabled) {
     gap: 6px;
     border-radius: 18px;
   }
-  .live-call-face {
-    width: 40px;
-    height: 40px;
-  }
-  .live-call-head-art {
-    width: 32px;
-    height: 32px;
-  }
   .live-call-captions li:not(:nth-last-child(-n + 2)) {
     display: none;
   }
   /* 지시 중에는 지시 글이 자막 자리를 쓴다 (카드가 패널을 너무 밀지 않게) */
-  .live-call.instructing .live-call-captions {
+  .live-call-captions.instructing {
     display: none;
   }
   .live-call-button,
@@ -11375,41 +11362,25 @@ button.machine-row:hover:not(:disabled) {
   .live-call-skip {
     height: 40px;
   }
-  /* 접힌 카드 (기본): 이름·지금 상태와 꼭 필요한 버튼 한 줄. 얼굴·그림·자막은 탭해서 펼치면 나온다 */
-  .corner-cards > .live-call:not(.expanded, .ended) {
-    flex-flow: row wrap;
-    align-items: center;
-    padding: 4px 6px 4px 14px;
-  }
-  .corner-cards > .live-call:not(.expanded, .ended) .live-call-head {
-    flex: 1 1 80px;
-    min-width: 0;
-  }
-  .corner-cards > .live-call:not(.expanded) :is(.live-call-face, .live-wave, .live-call-captions, .live-call-instruct, .live-call-actions > :not(.mute, .live-call-end)) {
-    display: none;
-  }
-  .corner-cards > .live-call:not(.expanded, .ended) .live-call-note {
-    order: 1;
-    flex-basis: 100%;
-    padding-bottom: 4px;
-  }
+  /* 접힌 카드 (기본): 이름·지금 가장 중요한 한 줄과 꼭 필요한 버튼(Interrupt 또는 Stop · 음소거 · 통화 끊기). 얼굴·그림·자막은 탭해서 펼치면 나온다 */
   .corner-cards > .screen-control:not(.expanded) {
     margin: 4px 8px;
     border-radius: 18px;
     background: var(--panel);
     box-shadow: 0 0 0 1.5px var(--sc-ring), var(--shadow-pop);
   }
-  .corner-cards > .screen-control:not(.expanded) :is(.sc-liquid, .sc-shadow, .sc-face, .screen-control-time, .screen-control-frame, .screen-control-body, .screen-control-actions > :not(.screen-control-stop)) {
+  .corner-cards > .screen-control:not(.expanded) :is(.sc-liquid, .sc-shadow, .sc-face, .screen-control-time, .live-call-stage, .live-wave, .live-call-captions, .live-call-instruct, .screen-control-section, .screen-control-actions > :not(.screen-control-stop), .live-call-actions > :not(.mute, .live-call-end)) {
     display: none;
   }
   .corner-cards > .screen-control:not(.expanded) .screen-control-content {
-    flex-direction: row;
+    flex-flow: row wrap;
     align-items: center;
+    gap: 4px 8px;
     padding: 4px 6px 4px 14px;
     animation-delay: 0s;
   }
   .corner-cards > .screen-control:not(.expanded) .screen-control-head {
-    flex: 1;
+    flex: 1 1 80px;
     min-width: 0;
     align-items: center;
     padding-left: 0;
@@ -11419,6 +11390,23 @@ button.machine-row:hover:not(:disabled) {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .corner-cards > .screen-control:not(.expanded) .screen-control-actions.details-only {
+    display: none;
+  }
+  /* 통화 중에는 버튼이 셋이라 멈추는 버튼을 네모만 (이름은 aria-label) */
+  .corner-cards > .screen-control.on-call:not(.expanded) .screen-control-stop {
+    justify-content: center;
+    width: 44px;
+    padding: 0;
+  }
+  .corner-cards > .screen-control.on-call:not(.expanded) .screen-control-stop > span {
+    display: none;
+  }
+  .corner-cards > .screen-control:not(.expanded) .live-call-note {
+    order: 1;
+    flex-basis: 100%;
+    padding-bottom: 4px;
   }
   .corner-cards .screen-control-head .modal-close {
     position: static;

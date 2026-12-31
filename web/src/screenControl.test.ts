@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatElapsed, isOnPin, letterSteps, modeTransition, parseScreenControl, revealScrollTop, screenControlBrief, screenControlCardKey, screenControlMotion, screenControlView, type ScreenControlState } from './screenControl'
+import { cardLine, formatElapsed, isOnPin, letterSteps, modeTransition, parseScreenControl, revealScrollTop, screenControlBrief, screenControlCardKey, screenControlMotion, screenControlView, type ScreenControlState } from './screenControl'
 
 const START = '2026-12-28T01:00:00.000Z'
 const active: ScreenControlState = {
@@ -72,6 +72,19 @@ describe('isOnPin', () => {
     expect(isOnPin(tap, pin, { width: 360, height: 203 })).toBe(true)
     expect(isOnPin(tap, pin, { width: 1440, height: 812 })).toBe(false)
     expect(isOnPin(tap, null, { width: 360, height: 203 })).toBe(false)
+  })
+})
+
+describe('cardLine (접힌 카드의 한 줄)', () => {
+  const view = screenControlView(active, null)
+  const ready = screenControlView({ ...active, status: 'idle', isMode: true }, null)
+  it('조작 중이면 통화 중이어도 하는 일', () => {
+    expect(cardLine(view, 'Listening')).toBe(screenControlBrief(view!))
+  })
+  it('조작이 멈춰 있으면 통화 단계, 통화가 없으면 조작 요약', () => {
+    expect(cardLine(ready, 'Listening')).toBe('Listening')
+    expect(cardLine(ready, null)).toBe(screenControlBrief(ready!))
+    expect(cardLine(null, 'Muted')).toBe('Muted')
   })
 })
 

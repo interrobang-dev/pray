@@ -52,6 +52,14 @@ describe('ConfirmGate', () => {
     expect(gate.confirm('send', 'c1', 2)).toEqual({ rejection: 'unknown' })
   })
 
+  it('끊으면(drop) 뒤에 한 말이 승낙으로 세어지지 않는다', () => {
+    const gate = new ConfirmGate()
+    gate.prepare(SEND, 0)
+    gate.drop()
+    gate.notePrompt('네')
+    expect(gate.confirm('send', 'c1', 1)).toEqual({ rejection: 'unknown' })
+  })
+
   it('prepare 전의 입력은 세지 않는다', () => {
     const gate = new ConfirmGate()
     gate.notePrompt('리드한테 테스트 돌리라고 해')
