@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { chromePidsOfProfile } from './shotChrome.mjs'
 
 const CHROME = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
 
@@ -73,15 +74,20 @@ function freePort() {
 }
 
 // 정리: 띄운 Chrome PID 트리만 끄고 프로필 폴더를 지운다. 여러 번 불려도 한 번만 한다.
+// 관리자 권한이면 Chrome 이 일반 권한으로 자기를 다시 띄우고(--do-not-de-elevate) 처음 PID 는 바로 끝난다.
+// 그때는 이 실행의 임시 프로필을 쓰는 Chrome 을 찾아 끈다. 끝난 PID 는 다른 프로세스가 다시 쓸 수 있어 끄지 않는다.
 let chromePid = null
+let chromeExited = false
 let profileDir = null
 let cleaned = false
 function cleanup() {
   if (cleaned) return
   cleaned = true
   if (chromePid) {
-    if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(chromePid), '/T', '/F'], { stdio: 'ignore' })
-    else {
+    if (process.platform === 'win32') {
+      const pids = chromeExited ? chromePidsOfProfile(profileDir) : [chromePid]
+      if (pids.length) spawnSync('taskkill', [...pids.flatMap((pid) => ['/PID', String(pid)]), '/T', '/F'], { stdio: 'ignore' })
+    } else {
       try {
         process.kill(chromePid, 'SIGKILL')
       } catch {}
@@ -187,6 +193,9 @@ async function main() {
     { stdio: 'ignore', windowsHide: true },
   )
   chromePid = child.pid ?? null
+  child.on('exit', () => {
+    chromeExited = true
+  })
   child.on('error', (e) => {
     console.error(`error: Chrome failed to start: ${e.message}`)
     cleanup()

@@ -1,6 +1,8 @@
 ---
 paths:
   - "scripts/shot.mjs"
+  - "scripts/shotChrome.mjs"
+  - "host/src/shotChrome.test.mjs"
   - "server/src/rulesDocs.test.ts"
   - "server/src/*.test.ts"
   - "host/src/*.test.ts"
@@ -26,7 +28,7 @@ npm run shot -- <url> --out a.png --steps steps.json                         # [
 - 포트는 비어 있는 것을 알아서 잡아 여러 팀원이 동시에 써도 겹치지 않는다 (`--port` 로 고정 가능). 캡처 파일은 `Read` 로 열어 본다.
 - **기본으로 GET 이 아닌 `/api` 요청은 가짜 200 `{}` 로 막는다** — 실제 세션 터미널 탭을 열면 화면 폭으로 pty resize 가 POST 되고, 보내기·종료 버튼이 실제로 실행되기 때문이다. 쓰기까지 보려면 `--allow-writes`(실제 서버에 대고 쓰지 않는다. 시험 서버에 대고 쓴다).
 - 콘솔 오류·예외는 끝에 목록으로 나온다 (종료 코드는 0). 실패(잘못된 URL·eval 예외)는 종료 코드 1.
-- **정리는 스크립트가 한다**: 성공·실패·Ctrl+C·예외 어디서든 띄운 Chrome 의 PID 트리(`taskkill /PID <pid> /T /F`)만 끄고 임시 `--user-data-dir`(`%TEMP%\pray-shot-*`)를 지운다. 새 프로필은 하나에 수백 MB 라 안 지워서 `%TEMP%` 에 30GB 넘게·headless 프로세스 수백 개가 쌓인 적이 있고, `taskkill /IM chrome.exe`·`Stop-Process -Name chrome` 처럼 **이름으로 꺼서 사용자 Chrome 창까지 닫은 사고**가 있었다. 그래서 Chrome 을 직접 띄워야 할 때도 그 PID 만 끈다 (이름·`--user-data-dir` 경로가 든 명령줄 패턴 외로 끄지 않는다). 스크립트가 강제로 죽어(작업 관리자 등) 남은 `pray-shot-*` 는 그 폴더의 Chrome 이 없는 것을 확인하고 지운다.
+- **정리는 스크립트가 한다**: 성공·실패·Ctrl+C·예외 어디서든 띄운 Chrome 의 PID 트리(`taskkill /PID <pid> /T /F`)만 끄고 임시 `--user-data-dir`(`%TEMP%\pray-shot-*`)를 지운다. **관리자 권한이면 Chrome 이 일반 권한으로 자기를 다시 띄우고(`--do-not-de-elevate` 가 붙는다) 처음 PID 는 바로 끝난다** — 그 PID 로는 못 끄므로, 띄운 프로세스가 이미 끝났으면 `--user-data-dir` 값이 이 실행의 임시 프로필과 정확히 같은 chrome.exe 만 찾아 끈다 (`scripts/shotChrome.mjs`, 테스트는 `host/src/shotChrome.test.mjs`). Chrome 을 직접 띄울 때도 관리자 권한이면 `spawn` 의 PID 를 믿지 않는다. 새 프로필은 하나에 수백 MB 라 안 지워서 `%TEMP%` 에 30GB 넘게·headless 프로세스 수백 개가 쌓인 적이 있고, `taskkill /IM chrome.exe`·`Stop-Process -Name chrome` 처럼 **이름으로 꺼서 사용자 Chrome 창까지 닫은 사고**가 있었다. 그래서 Chrome 을 직접 띄워야 할 때도 그 PID 만 끈다 (이름·`--user-data-dir` 경로가 든 명령줄 패턴 외로 끄지 않는다). 스크립트가 강제로 죽어(작업 관리자 등) 남은 `pray-shot-*` 는 그 폴더의 Chrome 이 없는 것을 확인하고 지운다.
 - Vite dev 페이지는 SSE 때문에 `--virtual-time-budget` 방식이 멈추므로 쓰지 않는다 (shot 은 CDP 로 N초 뒤 캡처). dev 모드의 터미널 탭에서 나는 xterm `reading 'dimensions'` 예외는 StrictMode 이중 마운트 탓이고 빌드 결과에서는 안 난다. Vite 는 IPv6 `localhost:4711` 로 열린다.
 
 ## 시험 서버·시험 호스트
