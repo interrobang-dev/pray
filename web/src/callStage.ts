@@ -72,6 +72,11 @@ export function withCaption(lines: readonly CaptionLine[], line: CaptionLine): C
   return [...lines, line].slice(-CAPTION_LIMIT)
 }
 
+/** 전체보기 팝업의 자막: 내 말·비서 답마다 마지막 한 줄. 말하는 중이면(부분 자막이 따로 보인다) 앞에 한 내 말은 뺀다 */
+export function latestCaptions(lines: readonly CaptionLine[], isTalking: boolean): CaptionLine[] {
+  return lines.filter((line, index) => !(isTalking && line.who === 'you') && !lines.slice(index + 1).some((later) => later.who === line.who))
+}
+
 /** 마이크 조각 → 파형 레벨 0~1 (RMS 의 제곱근을 늘림 — 작은 말소리도 보이게) */
 export function micLevel(samples: Int16Array): number {
   if (samples.length === 0) return 0

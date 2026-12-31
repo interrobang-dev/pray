@@ -8429,6 +8429,104 @@ li.group.drop-after::after {
 .screen-viewer-clear + .screen-control-stop {
   margin-left: 0;
 }
+/* 폰의 PC 화면 전체보기 (ScreenFullView.tsx). 폰을 가로로 돌리면 768px 을 넘어 768 블록이 아니라 여기 둔다.
+   바탕은 전환 효과처럼 테마와 관계없이 어둡고(--scene-bg), 가로에서 16:9 그림 오른쪽에 남는 띠에 버튼이 들어간다 */
+.modal.screen-full {
+  position: relative;
+  width: 100vw;
+  max-width: none;
+  height: calc(100dvh - var(--titlebar-height, 0px));
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  border-radius: 0;
+  background: var(--scene-bg);
+}
+.screen-full :is(.modal-title, .ws-paged-bar) {
+  display: none;
+}
+.screen-full .screen-viewer-stage {
+  border-radius: 0;
+  background: none;
+}
+.screen-full-empty {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  color: var(--scene-text);
+}
+/* 통화 팝업: 아래 왼쪽. 누르는 것은 밑의 화면이 받는다 (가린 곳도 짚을 수 있게) */
+.screen-full-talk {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  box-sizing: border-box;
+  width: min(380px, 100% - 88px);
+  max-height: 50%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+  font-size: calc(12px * var(--font-scale));
+  color: var(--text);
+  /* 어두운 바탕이 비쳐도 흐린 글자가 읽히게 */
+  --muted: color-mix(in srgb, var(--text) 78%, var(--panel));
+  background: color-mix(in srgb, var(--panel) 90%, transparent);
+  border-radius: var(--radius-lg);
+  pointer-events: none;
+}
+.screen-full-talk:empty {
+  display: none;
+}
+.screen-full-talk > * {
+  flex-shrink: 0;
+}
+.screen-full-talk .live-call-head {
+  flex: none;
+}
+.screen-full-talk .live-wave {
+  height: 20px;
+}
+/* 지시 중에는 지시 글이 자막 자리를 쓴다 */
+.screen-full-talk .live-call-captions.instructing {
+  display: none;
+}
+.screen-full-talk .screen-viewer-note {
+  color: var(--muted);
+}
+/* 닫기는 위, 음소거·멈추기는 엄지가 닿는 아래 (잘못 누르지 않게 떨어뜨린다) */
+.screen-full-buttons {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  pointer-events: none;
+}
+.screen-full-buttons button {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  justify-content: center;
+  border-radius: 50%;
+  pointer-events: auto;
+}
+.screen-full-close {
+  font-size: calc(20px * var(--font-scale));
+  line-height: 1;
+}
+.screen-full-buttons .screen-full-close {
+  margin-bottom: auto;
+}
+/* 이름은 aria-label */
+.screen-full-buttons .screen-control-stop > span {
+  display: none;
+}
 /* 아래 4px: 글자가 4px 아래에서 올라오며 나타나는 동안 스크롤바가 생기지 않게 */
 .screen-control-body {
   max-height: 40vh;

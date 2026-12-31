@@ -95,6 +95,8 @@ import { CornerCards } from './CornerCards'
 import { LiveButton } from './LiveCall'
 import { ScreenControlFx, useModeFx, useScreenControlMode } from './ScreenControlMode'
 import { parseScreenControl, type ScreenControlState } from './screenControl'
+import { useScreenFull } from './screenFull'
+import { ScreenFullView } from './ScreenFullView'
 import { useAssistantLive } from './useAssistantLive'
 import { NeedsYouTab, NeedsYouView } from './NeedsYouButton'
 import { AllTodosTab, AllTodosView } from './AllTodosButton'
@@ -428,7 +430,6 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
    */
   const [reorderDrag, setReorderDrag] = useState<{ scope: ReorderScope; id: string; dropIndex: number | null } | null>(null)
   const listRef = useRef<HTMLUListElement>(null)
-  const isNarrow = useMediaQuery(NARROW_QUERY)
   const isShort = useMediaQuery(SHORT_QUERY)
   /** 폰에서 비서 카드를 펼쳤는지 */
   const [isCardExpanded, setIsCardExpanded] = useState(false)
@@ -438,6 +439,10 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   }, [isShort])
   /** 앱 전체 Live (헤더 Live 버튼·통화 카드 → voice-live.md "앱 전체 Live"·live-call.md) */
   const assistantLive = useAssistantLive({ sessions: snapshot.sessions, ensureAssistant })
+  /** 폰의 PC 화면 전체보기 (live-call.md "전체보기") */
+  const screenFull = useScreenFull({ state: screenControl, onState: setScreenControl, live: assistantLive })
+  // 전체보기에서 폰을 가로로 돌리면 768px 을 넘지만 뒤 화면은 폰 배치 그대로 둔다 (사무실을 띄우거나 패널 기록을 되돌리지 않게)
+  const isNarrow = useMediaQuery(NARROW_QUERY) || screenFull.isOpen
   /** 마우스가 없는 기기. 세션 줄 ⋯ 는 hover 로 나타나서 두지 않는다 */
   const isTouch = useMediaQuery(TOUCH_QUERY)
   /** 헤더 버튼으로 사무실을 숨겼는지 (localStorage). 폰 폭은 원래 사무실이 없어 이 값과 무관하다 */
@@ -1071,6 +1076,8 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
     if (isPanelState(history.state)) history.replaceState(null, '')
   }, [])
   useEffect(() => {
+    // 전체보기 기록이 맨 위에 있는 동안은 건드리지 않는다. 닫히면 다시 맞춘다
+    if (screenFull.isOpen) return
     const step = panelHistoryStep(isNarrow, hasPanelOpen, isPanelPushedRef.current)
     if (step === 'push') {
       history.pushState(PANEL_STATE, '')
@@ -1080,7 +1087,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
       isPanelPushedRef.current = false
       if (isPanelState(history.state)) history.back()
     }
-  }, [isNarrow, hasPanelOpen])
+  }, [isNarrow, hasPanelOpen, screenFull.isOpen])
   useEffect(() => {
     const onPop = (event: PopStateEvent) => {
       if (!shouldClosePanelOnPop(isPanelPushedRef.current, event.state)) return
@@ -2488,10 +2495,15 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
           faceUrl={assistantFaceUrl}
           isWaiting={modeFx?.isCardWaiting ?? false}
           isNarrow={isNarrow}
-          fold={{ isExpanded: isCardExpanded, onExpand: setIsCardExpanded }}
+          // 전체보기가 덮은 동안은 접어 둔다 (카드도 화면 그림을 받지 않게)
+          fold={{ isExpanded: isCardExpanded && !screenFull.isOpen, onExpand: setIsCardExpanded }}
+          fullScreen={isNarrow && !isLocal && controlMode ? screenFull : null}
         />
       </CornerCards>
-      {!isLocal && <ScreenControlFx state={screenControl} fx={modeFx} name={assistantNameOf(assistantCharacter ?? 'amy')} isCardExpanded={isCardExpanded} />}
+      {screenFull.isOpen && screenControl && (
+        <ScreenFullView live={assistantLive} control={screenControl} onControl={setScreenControl} name={assistantNameOf(assistantCharacter ?? 'amy')} onClose={screenFull.close} />
+      )}
+      {!isLocal && !screenFull.isOpen && <ScreenControlFx state={screenControl} fx={modeFx} name={assistantNameOf(assistantCharacter ?? 'amy')} isCardExpanded={isCardExpanded} />}
       <main
         ref={layoutRef}
         className={`layout${hasPanel ? ' with-panel' : ''}${isOfficeHiddenLayout ? ' office-hidden' : ''}${isPanelResizing ? ' panel-resizing' : ''}${isSidebarResizing ? ' sidebar-resizing' : ''}`}

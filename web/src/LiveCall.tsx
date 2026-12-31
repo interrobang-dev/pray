@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type RefObject } from 'react'
-import { callStageOf, type WaveMode } from './callStage'
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { callStageOf, latestCaptions, type WaveMode } from './callStage'
 import { showDoneAt, showStageAt, type ShowStage } from './liveShow'
 import { ScreenControlModeButton, type ScreenControlMode } from './ScreenControlMode'
 import type { AssistantLive } from './useAssistantLive'
@@ -156,10 +156,10 @@ export function CallNote({ live }: { live: AssistantLive }) {
   )
 }
 
-/** 지시하는 중인 글과 자막. hasTalk = 같은 말을 PC 조작 구역이 보이고 있어 말하는 중인 자막만 보인다 */
-export function CallCaptions({ live, view, name, hasTalk = false }: { live: AssistantLive; view: CallView; name: string; hasTalk?: boolean }) {
+/** 지시하는 중인 글과 자막. hasTalk = 같은 말을 PC 조작 구역이 보이고 있어 말하는 중인 자막만 보인다. isBrief = 내 말·답을 한 줄씩만 (전체보기) */
+export function CallCaptions({ live, view, name, hasTalk = false, isBrief = false }: { live: AssistantLive; view: CallView; name: string; hasTalk?: boolean; isBrief?: boolean }) {
   const { show, partial } = view
-  const lines = hasTalk ? [] : live.captions
+  const lines = hasTalk ? [] : isBrief ? latestCaptions(live.captions, partial !== null) : live.captions
   return (
     <>
       {show && (
@@ -190,20 +190,26 @@ export function CallCaptions({ live, view, name, hasTalk = false }: { live: Assi
   )
 }
 
-/** 통화 버튼 줄: 음소거 · 따라가기 · PC 조작 모드 · (읽는 중) Skip … 끊기 */
-export function CallActions({ live, controlMode }: { live: AssistantLive; controlMode: ScreenControlMode | null }) {
+export function MuteButton({ live }: { live: AssistantLive }) {
+  return (
+    <button
+      type="button"
+      className={`live-call-button mute${live.isMuted ? ' on' : ''}`}
+      onClick={live.toggleMute}
+      aria-pressed={live.isMuted}
+      aria-label="Mute microphone"
+      title={live.isMuted ? 'Unmute microphone' : 'Mute microphone'}
+    >
+      <MicIcon isOff={live.isMuted} />
+    </button>
+  )
+}
+
+/** 통화 버튼 줄: 음소거 · 따라가기 · PC 조작 모드 · (폰) 전체보기 · (읽는 중) Skip … 끊기 */
+export function CallActions({ live, controlMode, fullScreenButton }: { live: AssistantLive; controlMode: ScreenControlMode | null; fullScreenButton?: ReactNode }) {
   return (
     <div className="live-call-actions">
-      <button
-        type="button"
-        className={`live-call-button mute${live.isMuted ? ' on' : ''}`}
-        onClick={live.toggleMute}
-        aria-pressed={live.isMuted}
-        aria-label="Mute microphone"
-        title={live.isMuted ? 'Unmute microphone' : 'Mute microphone'}
-      >
-        <MicIcon isOff={live.isMuted} />
-      </button>
+      <MuteButton live={live} />
       <button
         type="button"
         className={`live-call-button${live.isFollowing ? ' on' : ''}`}
@@ -215,6 +221,7 @@ export function CallActions({ live, controlMode }: { live: AssistantLive; contro
         <FollowIcon />
       </button>
       {controlMode && <ScreenControlModeButton mode={controlMode} className={`live-call-button${controlMode.isOn ? ' on' : ''}`} size={18} />}
+      {fullScreenButton}
       {live.isReading && (
         <button type="button" className="live-call-skip" onClick={live.stopReading} title="Stop reading (Esc)">
           Skip

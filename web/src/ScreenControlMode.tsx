@@ -4,8 +4,8 @@ import { modeTransition, parseScreenControl, type ModeTransition, type ScreenCon
 
 /** PC 조작 모드: 켜고 끄는 버튼과 전환 효과·테두리 빛. 규칙 → .claude/rules/screen-control.md "웹 화면" */
 
-/** 상태를 바꾸는 요청. 받은 상태를 바로 넣고(SSE 보다 먼저 올 수 있다) 실패하면 알린다 */
-export async function postScreenControl(action: 'mode' | 'stop', onState: (state: ScreenControlState) => void) {
+/** 상태를 바꾸는 요청. 받은 상태를 바로 넣고(SSE 보다 먼저 올 수 있다) 돌려준다. 실패하면 알리고 null */
+export async function postScreenControl(action: 'mode' | 'stop', onState: (state: ScreenControlState) => void): Promise<ScreenControlState | null> {
   const prefix = action === 'stop' ? "Couldn't stop" : "Couldn't turn on PC control"
   try {
     const response = await fetch(`/api/screen-control/${action}`, { method: 'POST' })
@@ -13,12 +13,14 @@ export async function postScreenControl(action: 'mode' | 'stop', onState: (state
     if (!response.ok) {
       // 켜기 거절은 서버 문구가 한 문장이라 그대로 보인다
       void alertDialog(action === 'mode' && body.message ? body.message : `${prefix}: ${body.message ?? `HTTP ${response.status}`}`)
-      return
+      return null
     }
     const next = parseScreenControl(body.state)
     if (next) onState(next)
+    return next
   } catch {
     void alertDialog(`${prefix}: Network error`)
+    return null
   }
 }
 

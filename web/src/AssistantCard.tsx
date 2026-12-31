@@ -62,6 +62,40 @@ function StopIcon() {
   )
 }
 
+/** 전체보기 아이콘: 네 모서리 */
+function FullScreenIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15" />
+    </svg>
+  )
+}
+
+/** 비서가 일하는 중이면 모두 끊는 Interrupt, 아니고 PC 조작(모드)이 켜져 있으면 그것만 끝내는 Stop, 둘 다 아니면 없다 */
+export function StopButton({ live, isControlling, onControl }: { live: AssistantLive; isControlling: boolean; onControl: (state: ScreenControlState) => void }) {
+  const [isStopping, setIsStopping] = useState(false)
+  async function stop() {
+    setIsStopping(true)
+    await postScreenControl('stop', onControl)
+    setIsStopping(false)
+  }
+  if (live.canStopTurn) {
+    return (
+      <button type="button" className="screen-control-stop interrupt" onClick={() => void live.interrupt()} disabled={live.isInterrupting} title="Stop everything the assistant is doing" aria-label="Interrupt">
+        <StopIcon />
+        <span>{live.isInterrupting ? 'Interrupting…' : 'Interrupt'}</span>
+      </button>
+    )
+  }
+  if (!isControlling) return null
+  return (
+    <button type="button" className="screen-control-stop" onClick={() => void stop()} disabled={isStopping} title="Stop PC control" aria-label="Stop PC control">
+      <StopIcon />
+      <span>{isStopping ? 'Stopping…' : 'Stop'}</span>
+    </button>
+  )
+}
+
 interface AssistantCardProps {
   live: AssistantLive
   /** PC 조작 상태. 아직 모르거나 옛 서버면 null */
@@ -77,15 +111,16 @@ interface AssistantCardProps {
   isWaiting: boolean
   isNarrow: boolean
   fold: CornerFold
+  /** 폰의 전체보기 열기 (ScreenFullView.tsx). 열 수 없는 화면이면 null */
+  fullScreen: { isOpening: boolean; open: () => void } | null
 }
 
-export function AssistantCard({ live, control, onControl, controlMode, isLocal, name, faceUrl, isWaiting, isNarrow, fold }: AssistantCardProps) {
+export function AssistantCard({ live, control, onControl, controlMode, isLocal, name, faceUrl, isWaiting, isNarrow, fold, fullScreen }: AssistantCardProps) {
   // 폰에서 접혀 있으면 그림이 보이지 않아 받지 않는다
   const { view, screen, isViewing, setIsViewing, dismiss } = useControlView(control, { isLocal, isFrameHidden: isNarrow && !fold.isExpanded })
   const call = useCallView(live)
   /** Details 를 펼친 조작 (모드에서는 카드가 이어져 다음 조작은 접힌 채 시작한다) */
   const [openId, setOpenId] = useState<string | null>(null)
-  const [isStopping, setIsStopping] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   const [isAppearing, setIsAppearing] = useState(true)
   const faceRef = useRef<HTMLSpanElement>(null)
@@ -135,12 +170,6 @@ export function AssistantCard({ live, control, onControl, controlMode, isLocal, 
     headRef.current?.animate(NOD, 600)
   }
 
-  async function stop() {
-    setIsStopping(true)
-    await postScreenControl('stop', onControl)
-    setIsStopping(false)
-  }
-
   const motion = control && view ? screenControlMotion(control, isLocal) : { isThinking: false, isLooping: false }
   // 이 PC 화면에서 조작이 동작하는 동안은 통화의 파형·고리도 멈춘다 (서버가 화면이 멈추기를 기다렸다 찍는다)
   const isStill = isLocal && isActive && !motion.isThinking
@@ -149,18 +178,8 @@ export function AssistantCard({ live, control, onControl, controlMode, isLocal, 
   const elapsed = control && formatElapsed(control.startedAt, control.endedAt ? Date.parse(control.endedAt) : now)
   const time = control && [elapsed, control.endedAt ? formatAgo(control.endedAt, now) : null].filter(Boolean).join(' · ')
   const controlTitle = view && (isReady ? 'In control of this PC' : [view.title, time].filter(Boolean).join(' · '))
-  /** 비서가 일하는 중이면 모두 끊는 Interrupt, 아니면 PC 조작(모드)만 끝내는 Stop */
-  const stopButton = live.canStopTurn ? (
-    <button type="button" className="screen-control-stop interrupt" onClick={() => void live.interrupt()} disabled={live.isInterrupting} title="Stop everything the assistant is doing" aria-label="Interrupt">
-      <StopIcon />
-      <span>{live.isInterrupting ? 'Interrupting…' : 'Interrupt'}</span>
-    </button>
-  ) : isActive || isReady ? (
-    <button type="button" className="screen-control-stop" onClick={() => void stop()} disabled={isStopping} title="Stop PC control" aria-label="Stop PC control">
-      <StopIcon />
-      <span>{isStopping ? 'Stopping…' : 'Stop'}</span>
-    </button>
-  ) : null
+  const isControlling = isActive || isReady
+  const stopButton = live.canStopTurn || isControlling ? <StopButton live={live} isControlling={isControlling} onControl={onControl} /> : null
   const closeButton = view && !isActive && !isReady && (
     <button type="button" className="modal-close" onClick={dismiss} title="Close" aria-label="Close">
       ×
@@ -244,17 +263,34 @@ export function AssistantCard({ live, control, onControl, controlMode, isLocal, 
             />
           </div>
         )}
-        {(stopButton || hasDetails) && (
+        {(stopButton || hasDetails || (fullScreen && !isOn)) && (
           <div className={`screen-control-actions${stopButton ? '' : ' details-only'}`}>
             {hasDetails && (
               <button type="button" onClick={() => setOpenId(isOpen ? null : view.id)} aria-expanded={isOpen}>
                 {isOpen ? 'Hide details' : 'Details'}
               </button>
             )}
+            {fullScreen && !isOn && (
+              <button type="button" onClick={fullScreen.open} disabled={fullScreen.isOpening} title="Full screen">
+                Full screen
+              </button>
+            )}
             {stopButton}
           </div>
         )}
-        {isOn && <CallActions live={live} controlMode={controlMode} />}
+        {isOn && (
+          <CallActions
+            live={live}
+            controlMode={controlMode}
+            fullScreenButton={
+              fullScreen && (
+                <button type="button" className="live-call-button" onClick={fullScreen.open} disabled={fullScreen.isOpening} title="Full screen" aria-label="Full screen">
+                  <FullScreenIcon />
+                </button>
+              )
+            }
+          />
+        )}
       </div>
     </section>
   )

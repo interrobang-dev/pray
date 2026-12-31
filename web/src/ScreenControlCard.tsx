@@ -109,7 +109,7 @@ function Shot({ frame, cursor, point, alt }: { frame: ScreenFrame; cursor: Scree
 }
 
 /** 짚은 자리: 누르면 서버 답을 기다리지 않고 바로 보이고, 마지막에 누른 것의 답만 쓴다 */
-function usePoint(state: ScreenControlState, onState: (state: ScreenControlState) => void) {
+export function usePoint(state: ScreenControlState, onState: (state: ScreenControlState) => void) {
   const [draft, setDraft] = useState<{ point: ScreenPoint | null } | null>(null)
   const lastRef = useRef(0)
   async function setPoint(point: ScreenPoint | null) {
@@ -122,6 +122,28 @@ function usePoint(state: ScreenControlState, onState: (state: ScreenControlState
     setDraft(null)
   }
   return { point: draft ? draft.point : state.point, setPoint: (point: ScreenPoint | null) => void setPoint(point) }
+}
+
+/** 화면 아래 안내 한 줄. note = 지금 하는 일 (없으면 null) */
+export function screenHint({ isStalled, point, name, note }: { isStalled: boolean; point: ScreenPoint | null; name: string; note: string | null }): string {
+  if (isStalled) return "Screen isn't updating"
+  return point ? `Pointed here. Tell ${name} what to do` : (note ?? 'Tap the screen to point at something')
+}
+
+interface ScreenStageProps {
+  frame: ScreenFrame
+  cursor: ScreenPoint | null
+  point: ScreenPoint | null
+  onPoint: (point: ScreenPoint | null) => void
+}
+
+/** 확대·이동하고 한 번 탭하면 핀을 놓는 화면 (크게 보기와 폰 전체보기). 그림이 바뀌어도 확대·자리는 그대로 두고, 해상도가 바뀌면 맞춤으로 */
+export function ScreenStage({ frame, cursor, point, onPoint }: ScreenStageProps) {
+  return (
+    <ZoomStage steps={IMAGE_ZOOM_STEPS} resetKey={`${frame.width}x${frame.height}`} className="screen-viewer-stage" onTap={(at, shown) => onPoint(isOnPin(at, point, shown) ? null : at)}>
+      {() => <Shot frame={frame} cursor={cursor} point={point} alt="Screen of the controlled PC" />}
+    </ZoomStage>
+  )
 }
 
 interface FrameProps {
@@ -145,7 +167,6 @@ interface FrameProps {
 function Frame({ screen, title, name, note, point, onPoint, isOpen, onOpen, stopButton, call }: FrameProps) {
   const { frame, cursor, isPending, isStalled } = screen
   if (!frame) return isPending ? <div className="screen-control-frame pending">Loading screen…</div> : null
-  const hint = isStalled ? "Screen isn't updating" : point ? `Pointed here. Tell ${name} what to do` : (note ?? 'Tap the screen to point at something')
   return (
     <>
       <button type="button" className="screen-control-frame" onClick={() => onOpen(true)} title="View screen" aria-label="View screen">
@@ -154,14 +175,11 @@ function Frame({ screen, title, name, note, point, onPoint, isOpen, onOpen, stop
       {isOpen &&
         createPortal(
           <Modal title={title} onClose={() => onOpen(false)} className="image-viewer screen-viewer">
-            {/* 그림이 바뀌어도 확대·자리는 그대로 두고, 해상도가 바뀌면 맞춤으로 */}
-            <ZoomStage steps={IMAGE_ZOOM_STEPS} resetKey={`${frame.width}x${frame.height}`} className="screen-viewer-stage" onTap={(at, shown) => onPoint(isOnPin(at, point, shown) ? null : at)}>
-              {() => <Shot frame={frame} cursor={cursor} point={point} alt="Screen of the controlled PC" />}
-            </ZoomStage>
+            <ScreenStage frame={frame} cursor={cursor} point={point} onPoint={onPoint} />
             {call}
             <div className="screen-viewer-foot">
               <span className="screen-viewer-note" role="status">
-                {hint}
+                {screenHint({ isStalled, point, name, note })}
               </span>
               {point && (
                 <button type="button" className="screen-viewer-clear" onClick={() => onPoint(null)}>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { callStageOf, CAPTION_LIMIT, micLevel, withCaption, type CallStageInput } from './callStage'
+import { callStageOf, CAPTION_LIMIT, latestCaptions, micLevel, withCaption, type CallStageInput } from './callStage'
 
 const base: CallStageInput = { phase: { kind: 'listening' }, listenState: 'listening', isMuted: false, showStage: null, targetName: null }
 
@@ -55,6 +55,22 @@ describe('withCaption', () => {
     for (let id = 2; id <= 5; id++) lines = withCaption(lines, { id, who: 'assistant', text: String(id) })
     expect(lines).toHaveLength(CAPTION_LIMIT)
     expect(lines.at(-1)?.id).toBe(5)
+  })
+})
+
+describe('latestCaptions', () => {
+  const lines = [
+    { id: 1, who: 'you', text: 'a' },
+    { id: 2, who: 'assistant', text: 'b' },
+    { id: 3, who: 'assistant', text: 'c' },
+  ] as const
+
+  it('내 말과 비서 답을 마지막 한 줄씩, 말한 차례대로', () => {
+    expect(latestCaptions(lines, false).map((line) => line.id)).toEqual([1, 3])
+  })
+
+  it('말하는 중이면 앞에 한 내 말은 뺀다', () => {
+    expect(latestCaptions(lines, true).map((line) => line.id)).toEqual([3])
   })
 })
 
