@@ -102,7 +102,10 @@ class MainActivity : ComponentActivity() {
     private val voice = VoiceRecorder { type, message -> dispatchVoice(type, message) }
     private val voicePermissionPending = AtomicBoolean(false)
     /** Live 계속 듣기 (→ Voice.kt VoiceLiveStreamer). 눌러서 말하기와 마이크를 같이 쓰지 않는다 */
-    private val voiceLive = VoiceLiveStreamer { type, pcm, message -> dispatchVoiceLive(type, pcm, message) }
+    private val voiceLive = VoiceLiveStreamer(
+        onStarted = { echoCancellation -> dispatchVoiceLive("started", null, null, echoCancellation) },
+        emit = { type, pcm, message -> dispatchVoiceLive(type, pcm, message) },
+    )
     /** 비서 답 읽기 (→ Speech.kt). 앱 전체 Live 가 쓴다 (앱 0.2.8 부터) */
     private val speech by lazy { SpeechReader(this) { type, id, message -> dispatchSpeech(type, id, message) } }
     @Volatile private var isSpeechCreated = false
@@ -474,8 +477,8 @@ class MainActivity : ComponentActivity() {
         runOnUiThread { if (!isDestroyed) web.evaluateJavascript(script, null) }
     }
 
-    private fun dispatchVoiceLive(type: String, pcmBase64: String?, message: String?) {
-        val script = Voice.liveEventScript(type, pcmBase64, message)
+    private fun dispatchVoiceLive(type: String, pcmBase64: String?, message: String?, echoCancellation: Boolean = false) {
+        val script = Voice.liveEventScript(type, pcmBase64, message, echoCancellation)
         runOnUiThread { if (!isDestroyed) web.evaluateJavascript(script, null) }
     }
 

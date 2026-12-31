@@ -22,6 +22,12 @@ describe('callStageOf', () => {
     expect(callStageOf({ ...base, canInterrupt: true }).label).toBe('Listening')
   })
 
+  it('소리 없이 일하는 중 말할 수 있으면 알리고, 읽는 중에는 읽는 글자', () => {
+    const working = { ...base, canTalk: true, phase: { kind: 'working' } as const }
+    expect(callStageOf(working)).toEqual({ label: 'Working · Talk to add more', wave: 'mic', isPaused: false })
+    expect(callStageOf({ ...working, canTalk: false }).label).toBe('Assistant is working')
+  })
+
   it('차례 도중 말을 읽는 중이면 읽는 중 + 아직 일하는 중, 답을 받는 중이면 읽는 중', () => {
     const working = { ...base, phase: { kind: 'working', said: ['네, 메모장 열게요'] } as const }
     expect(callStageOf(working)).toEqual({ label: 'Speaking · Still working', wave: 'speak', isPaused: false })

@@ -4,6 +4,8 @@ import { parseLiveShow, parseShowEnd, showEndText, type LiveShow } from './liveS
 import {
   assistantStateOf,
   canBargeIn,
+  isAwaitingAnswer,
+  isMicPhase,
   LIVE_OFF,
   liveReducer,
   liveTargetOf,
@@ -33,7 +35,7 @@ import { liveKind, useLiveListen } from './voiceLiveInput'
 
 /**
  * 앱 전체 Live: 헤더 Live 버튼 하나로 비서 세션과 말로 대화한다. 규칙 → .claude/rules/voice-live.md "앱 전체 Live", 통화 카드·따라가기 → live-call.md
- * 듣기(useLiveListen) → 받아쓴 말을 바로 비서 입력으로(sessionInput 줄) → 비서 작업 중 쉬기(도중에 한 말은 적히는 대로 읽기) → 차례 끝 → 마지막 답 읽기(speech.ts) → 다시 듣기.
+ * 듣기(useLiveListen) → 받아쓴 말을 바로 비서 입력으로(sessionInput 줄) → 비서 작업 중(도중에 한 말은 적히는 대로 읽고, 소리가 없는 동안은 계속 듣기) → 차례 끝 → 마지막 답 읽기(speech.ts) → 다시 듣기.
  * 따라가기를 켜 두면 서버의 보내기 연출(show)을 받는다 (App 이 그 세션을 연다)
  */
 
@@ -99,6 +101,18 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
   /** 차례 도중에 이미 읽은 말 (메시지 ID → 읽은 글). 최종 답에서 다시 읽지 않는다 */
   const heardRef = useRef(new Map<string, string>())
 
+  /** 사람이 말하는 중이거나 받아쓰는 중 (아래 듣기 엔진이 적는다) */
+  const isHearingRef = useRef(false)
+  /** 비서가 일하는 중 보낸 말이 있다: 그 말이 연 다음 차례에서도 앞 차례부터(turnSinceRef) 못 읽은 답을 읽는다. 다 읽고 듣기로 오면 지운다 */
+  const isCarriedRef = useRef(false)
+  /** 못 읽은 답을 찾기 시작할 차례의 workingSince. 모르면 null */
+  const turnSinceRef = useRef<string | null>(null)
+
+  /** 이번 통화의 헛끼어들기 횟수 (되울림이거나 받아쓴 말이 없음. canBargeIn 이 앱 경로에서 본다) */
+  const [failedBarges, setFailedBarges] = useState(0)
+  /** 끼어든 말이 보낼 말이 될지 아직 모른다 */
+  const isBargePending = useRef(false)
+
   /** 켜기 전 마이크 확인 중 (그 사이 다시 누르면 무시) */
   const isProbingMic = useRef(false)
 
@@ -106,6 +120,8 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
     (note: string | null = null) => {
       dispatch({ type: 'stop' })
       heardRef.current.clear()
+      isBargePending.current = false
+      setFailedBarges(0)
       setIsMuted(false)
       setCaptions([])
       setShow(null)
@@ -157,7 +173,7 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
       return
     }
     if (assistantState === 'missing' && phase.kind !== 'waking') turnOff('Live turned off · The assistant ended')
-    else dispatch({ type: 'assistant', state: assistantState, now: Date.now() })
+    else dispatch({ type: 'assistant', state: assistantState, now: Date.now(), isHearing: isHearingRef.current, keepsUnread: isCarriedRef.current })
     // phase 는 넣지 않는다: 상태가 바뀔 때만 알린다
   }, [isOn, assistantId, target.id, assistantState, turnOff, setDetail]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -185,6 +201,15 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
   const workingSince = sessions.find((s) => s.id === assistantId)?.workingSince ?? null
   const joinedTurnRef = useRef<string | null>(null)
   if (phase.kind === 'waking') joinedTurnRef.current = workingSince
+  if (phase.kind === 'off' || phase.kind === 'waking' || (phase.kind === 'listening' && !phase.after)) {
+    isCarriedRef.current = false
+    turnSinceRef.current = null
+  } else if (
+    assistantState === 'busy' &&
+    workingSince !== joinedTurnRef.current &&
+    (turnSinceRef.current === null || (phase.kind === 'working' && !isCarriedRef.current))
+  )
+    turnSinceRef.current = workingSince
   const isMutedRef = useRef(isMuted)
   isMutedRef.current = isMuted
   useEffect(() => {
@@ -192,7 +217,8 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
     let isCurrent = true
     let timer: ReturnType<typeof setTimeout> | null = null
     let held: HeldMessages | null = null
-    const since = Date.parse(workingSince)
+    const isCarried = isCarriedRef.current
+    const since = Date.parse((isCarried ? turnSinceRef.current : null) ?? workingSince)
     const poll = async () => {
       const limit = timeoutSignal(FETCH_TIMEOUT_MS)
       try {
@@ -201,7 +227,7 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
         // 실패 응답({ message })은 배열이 아니다
         if (Array.isArray(messages)) {
           held = version ? { sessionId: assistantId, version, messages } : null
-          const { isStopped, said } = unheardOf(messages, since, heardRef.current)
+          const { isStopped, said } = unheardOf(messages, since, heardRef.current, isCarried)
           if (isStopped) dispatch({ type: 'hush' })
           for (const { id, text, full } of said) {
             // 음소거 중에 한 말은 읽지 않고 지나간다 (풀었을 때 지난 말을 읽지 않게)
@@ -257,6 +283,18 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
         timer = setTimeout(() => void attempt(), REPLY_RETRY_MS)
         return
       }
+      // 일하는 중 보낸 말이 있으면 앞 차례 답까지 못 읽은 것을 모두 차례로 읽는다
+      if (isCarriedRef.current && turnSinceRef.current && messages && !(step.type === 'give-up' && step.reason === 'stopped')) {
+        const { said } = unheardOf(messages, Date.parse(turnSinceRef.current), heardRef.current, true)
+        for (const { id, text, full } of said) {
+          heardRef.current.set(id, full)
+          dispatch({ type: 'said', text })
+        }
+        if (said.length > 0) {
+          dispatch({ type: 'reply', text: null })
+          return
+        }
+      }
       if (step.type === 'heard') {
         dispatch({ type: 'reply', text: null })
         return
@@ -283,10 +321,12 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
 
   // 음소거를 켜면 읽던 도중 말을 멈추고, 답을 기다리는 중이면 다시 읽기를 그만두고 (읽지 않고) 듣기 단계로 — 마이크는 음소거라 닫힌 채다
   useEffect(() => {
-    if (isMuted) dispatch({ type: 'hush' })
+    if (!isMuted) return
+    isBargePending.current = false
+    dispatch({ type: 'hush' })
   }, [isMuted])
 
-  // 읽기: 단계를 떠나면 멈춘다. 끼어들기를 할 수 있으면(canBargeIn) 읽는 동안에도 마이크를 높은 문턱으로 연다 (아래 듣기)
+  // 읽기: 단계를 떠나면 멈춘다 (글이 같으면 이어 읽는다). 끼어들기를 할 수 있으면(canBargeIn) 읽는 동안에도 마이크를 높은 문턱으로 연다 (아래 듣기)
   const readingText = speakingTextOf(phase)
   const speechRef = useRef<SpeechJob | null>(null)
   /** 이번 읽기의 엔진 (읽기를 시작할 때 speak 가 고르는 것과 같은 값) */
@@ -364,16 +404,24 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
       // 끼어든 말이 읽던 답을 다시 받아쓴 것이면(에코 제거를 지난 스피커 소리) 보내지 않고 계속 듣는다
       const interrupted = bargeReplyRef.current
       bargeReplyRef.current = null
+      isBargePending.current = false
       if (interrupted !== null && isEchoOfReply(text, interrupted)) {
+        setFailedBarges((count) => count + 1)
         setDetail({ kind: 'note', text: 'Not sent · It sounded like the reply being read' })
         return
       }
+      if (isAwaitingAnswer(sessionsRef.current, id)) {
+        setDetail({ kind: 'error', text: 'Not sent · The assistant is waiting for your answer on screen' })
+        return
+      }
+      const current = phaseRef.current
+      if (current.kind === 'listening' && current.after) isCarriedRef.current = true
       const sentAt = Date.now()
       sentAtRef.current = sentAt
       dispatch({ type: 'sent', now: sentAt, isBusy: assistantStateOf(sessionsRef.current, id) === 'busy' })
       addCaption('you', text)
       // 줄을 기다리는 사이 비서가 바뀌거나 퇴근했으면 보내지 않는다
-      const isStillTarget = () => assistantStateOf(sessionsRef.current, id) !== 'missing' && assistantStateOf(sessionsRef.current, id) !== 'break'
+      const isStillTarget = () => assistantStateOf(sessionsRef.current, id) !== 'missing' && assistantStateOf(sessionsRef.current, id) !== 'break' && !isAwaitingAnswer(sessionsRef.current, id)
       void submitInput(id, text, isStillTarget).then((failure) => {
         if (!failure) return
         setDetail({ kind: 'error', text: `Couldn't send · ${failure}` })
@@ -385,36 +433,54 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
   )
   // 끼어들기: 읽는 중 사람이 말하기 시작하면(높은 문턱) 읽기를 멈추고 그 말을 끊지 않고 이어 받아써 보통처럼 보낸다
   const [listenKind] = useState(liveKind)
-  /** 마지막으로 연 마이크에 브라우저 에코 제거가 실제로 켜졌는지 */
+  /** 마지막으로 연 마이크에 에코 제거가 실제로 켜졌는지 */
   const [hasEchoCancellation, setHasEchoCancellation] = useState(false)
   const isBargeReady =
     readingText !== null &&
-    canBargeIn({ listenKind, hasEchoCancellation, engine: readingEngine, isDeviceFallback: fallbackText === readingText, isMuted })
-  const onBargeIn = useCallback(() => {
+    canBargeIn({ listenKind, hasEchoCancellation, engine: readingEngine, isDeviceFallback: fallbackText === readingText, isMuted, failedBarges })
+  /** 소리 없이 일하는 중 마이크를 연다. 승인·질문을 기다리는 동안은 아니다 (isAwaitingAnswer) */
+  const isWorkMicOpen = phase.kind !== 'listening' && isMicPhase(phase) && !isMuted && !isAwaitingAnswer(sessions, assistantId)
+  const onSpeechStart = useCallback(() => {
     const text = speakingTextOf(phaseRef.current)
-    if (text === null) return
-    bargeReplyRef.current = text
-    speechRef.current?.stop()
-    speechRef.current = null
+    if (text !== null) {
+      bargeReplyRef.current = text
+      isBargePending.current = true
+      speechRef.current?.stop()
+      speechRef.current = null
+    }
     dispatch({ type: 'bargeIn' })
   }, [])
   const listen = useLiveListen({
-    isActive: (phase.kind === 'listening' || isBargeReady) && assistantId !== null && !isMuted,
-    isStrict: isBargeReady,
-    onBargeIn,
+    isActive: (phase.kind === 'listening' || isWorkMicOpen || isBargeReady) && assistantId !== null && !isMuted,
+    // 읽는 동안 마이크를 닫았어도 읽기가 끝난 직후에는 높은 문턱을 쓴다 (다시 연 마이크에 스피커 꼬리가 들어온다)
+    isStrict: readingText !== null,
+    onSpeechStart,
     onStarted: setHasEchoCancellation,
     sessionId: assistantId,
     onUtterance,
-    onNote: (text) => setDetail({ kind: 'note', text }),
+    onNote: (text) => {
+      isBargePending.current = false // 받아쓰기 실패는 헛끼어들기로 세지 않는다
+      setDetail({ kind: 'note', text })
+    },
     onFailure: (text) => turnOff(`Live turned off · ${text}`),
   })
 
-  // 차례 도중 말에 끼어들었는데 보낼 말이 없었으면(되울림·빈 받아쓰기) 하던 단계로 돌아간다 — 최종 답을 놓치지 않게.
+  isHearingRef.current = !isMuted && (listen.state === 'speaking' || listen.state === 'transcribing')
+
+  // 비서 차례 도중에 말했는데 보낼 말이 없었거나(되울림·빈 받아쓰기) 말하다 음소거했으면 하던 단계로 돌아간다 — 최종 답을 놓치지 않게.
   // 보낼 말이 있으면 듣기 엔진이 listening 으로 돌아오는 것과 sent 가 한 번에 반영되어 여기 오지 않는다
-  const isBargeIdle = phase.kind === 'listening' && phase.after !== undefined && listen.state === 'listening'
+  const isBargeIdle = phase.kind === 'listening' && phase.after !== undefined && (isMuted || listen.state === 'listening')
   useEffect(() => {
     if (isBargeIdle) dispatch({ type: 'resume', isBusy: assistantStateOf(sessionsRef.current, assistantId) === 'busy', now: Date.now() })
   }, [isBargeIdle, assistantId])
+
+  // 끼어든 말을 받아썼는데 빈 글이면 헛끼어들기다 (보낼 말·되울림은 onUtterance 가 먼저 가른다)
+  const isListeningIdle = phase.kind === 'listening' && listen.state === 'listening'
+  useEffect(() => {
+    if (!isListeningIdle || !isBargePending.current) return
+    isBargePending.current = false
+    setFailedBarges((count) => count + 1)
+  }, [isListeningIdle])
 
   // 다음 말을 시작하면 소리로 못 낸 이유·기기 음성 알림을 지운다 (계속 쌓이지 않게 — 알림 줄은 하나다)
   const isHearing = listen.state === 'speaking'
@@ -452,9 +518,11 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
     /** 답이나 차례 도중 말을 읽는 중 (카드 Skip) */
     isReading,
     listen,
-    isMicOpen: (phase.kind === 'listening' && !isMuted) || isBargeReady,
+    isMicOpen: (phase.kind === 'listening' && !isMuted) || isWorkMicOpen || isBargeReady,
     /** 읽는 중 말해서 끊을 수 있다 (카드 단계 글자) */
     canInterrupt: isBargeReady,
+    /** 비서가 소리 없이 일하는 중 말할 수 있다 (카드 단계 글자) */
+    canTalk: isWorkMicOpen && listen.state !== 'starting',
     isMuted,
     toggleMute: useCallback(() => setIsMuted((value) => !value), []),
     isFollowing,

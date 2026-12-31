@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   isReportLine,
+  BARGE_FAILURE_LIMIT,
   canBargeIn,
+  isAwaitingAnswer,
+  isMicPhase,
   assistantStateOf,
   lastReplyOf,
   LIVE_OFF,
@@ -369,11 +372,35 @@ describe('차례 도중 말 (liveReducer)', () => {
       const last = run(working, said('하나'), idle, reply('답'), barge)
       expect(run(last, { type: 'resume', isBusy: false, now: 7 })).toEqual({ kind: 'reading', text: '답' })
     })
-    it('최종 답에 끼어들면 지금처럼 듣기뿐, 읽는 것이 없으면 무시', () => {
+    it('최종 답에 끼어들면 지금처럼 듣기뿐', () => {
       const phase = run({ kind: 'reading', text: '답' }, barge)
       expect(phase).toEqual({ kind: 'listening' })
       expect(liveReducer(phase, { type: 'resume', isBusy: false, now: 7 })).toBe(phase)
-      expect(liveReducer(working, barge)).toBe(working)
+    })
+    it('소리 없이 일하는 중 말하면 듣고, 보낼 말이 없으면 하던 단계로', () => {
+      const phases: LivePhase[] = [working, { kind: 'sent', at: 1 }, { kind: 'fetching', since: 1 }]
+      for (const phase of phases) {
+        const hearing = liveReducer(phase, barge)
+        expect(hearing).toEqual({ kind: 'listening', after: phase })
+        expect(liveReducer(hearing, { type: 'resume', isBusy: phase.kind === 'working', now: 7 })).toEqual(phase)
+      }
+      expect(run(working, barge, { type: 'sent', now: 5, isBusy: true })).toEqual(working)
+      expect(run(working, barge, idle, { type: 'resume', isBusy: false, now: 7 })).toEqual({ kind: 'fetching', since: 7 })
+      expect(liveReducer({ kind: 'waking', since: 0 }, barge)).toEqual({ kind: 'waking', since: 0 })
+    })
+    it('말하는 중 새 차례가 시작돼도 끝까지 듣는다 (도중 말을 읽기 시작하지 않는다)', () => {
+      const busy: LiveEvent = { type: 'assistant', state: 'busy', now: 3 }
+      const hearing: LivePhase = { kind: 'listening', after: working }
+      expect(liveReducer({ kind: 'listening' }, { ...busy, isHearing: true })).toEqual(hearing)
+      expect(run(working, barge, idle, busy)).toEqual(hearing)
+      expect(run({ kind: 'sent', at: 1 }, barge, busy)).toEqual(hearing)
+      expect(liveReducer(hearing, said('하나'))).toBe(hearing)
+    })
+    it('일하는 중 보낸 말이 다음 차례를 열면(keepsUnread) 읽던 앞 차례 답을 이어 읽는다', () => {
+      const next: LiveEvent = { type: 'assistant', state: 'busy', now: 3, keepsUnread: true }
+      expect(liveReducer({ kind: 'reading', text: '답', next: ['둘'] }, next)).toEqual({ kind: 'working', said: ['답', '둘'] })
+      expect(run(working, said('하나'), idle, next)).toEqual({ kind: 'working', said: ['하나'] })
+      expect(liveReducer({ kind: 'fetching', since: 0 }, next)).toEqual(working)
     })
   })
 })
@@ -395,6 +422,15 @@ describe('unheardOf·replyStepOf (도중에 읽은 말을 다시 읽지 않는�
   })
   it('같은 메시지의 글이 늘었으면 늘어난 뒤쪽만', () => {
     expect(texts([...asked, { ...first, text: '네, 메모장 열게요.\n잠시만요.' }], new Map([['a1', '네, 메모장 열게요.']]))).toEqual(['잠시만요.'])
+  })
+  it('isAcrossTurns: 사람 말을 넘어 앞 차례 답도, 시각 앞은 빼고, 앞 차례 중지는 멈춤이 아니다', () => {
+    const queued = [...asked, first, msg('a2', 'assistant', '열었어요.', 13), msg('u2', 'user', '계산기도', 14)]
+    const heard = new Map([['a1', '네, 메모장 열게요.']])
+    expect(unheardOf(queued, since, heard, true)).toEqual({ isStopped: false, said: [{ id: 'a2', text: '열었어요.', full: '열었어요.' }] })
+    expect(unheardOf(queued, since, heard).said).toEqual([])
+    const stopped = [...asked, msg('s', 'system', '중지', 13, { isInterrupt: true })]
+    expect(unheardOf(stopped, since, none, true).isStopped).toBe(true)
+    expect(unheardOf([...stopped, msg('u2', 'user', '다시', 14)], since, none, true).isStopped).toBe(false)
   })
   it('도중 말 여러 개는 오래된 것부터, 코드뿐인 말은 뺀다', () => {
     expect(texts([...asked, first, msg('a2', 'assistant', '```\ncode\n```', 13, { toolUses }), msg('a3', 'assistant', '**적을게요.**', 14, { toolUses })])).toEqual(['네, 메모장 열게요.', '적을게요.'])
@@ -437,17 +473,45 @@ describe('unheardOf·replyStepOf (도중에 읽은 말을 다시 읽지 않는�
   })
 })
 
+describe('일하는 중 마이크', () => {
+  it('isMicPhase: 듣기와 소리 없이 일하는 동안만', () => {
+    const open: LivePhase[] = [{ kind: 'listening' }, { kind: 'sent', at: 0 }, { kind: 'working' }, { kind: 'fetching', since: 0 }]
+    const closed: LivePhase[] = [LIVE_OFF, { kind: 'waking', since: 0 }, { kind: 'working', said: ['네'] }, { kind: 'fetching', since: 0, said: ['네'] }, { kind: 'reading', text: '네' }]
+    expect(open.map(isMicPhase)).toEqual(open.map(() => true))
+    expect(closed.map(isMicPhase)).toEqual(closed.map(() => false))
+  })
+  it('isAwaitingAnswer: 승인 대기·질문 중', () => {
+    const of = (extra: object) => isAwaitingAnswer([{ id: 'a', status: 'working', ...extra } as unknown as Session], 'a')
+    expect(of({})).toBe(false)
+    expect(of({ status: 'needs-approval' })).toBe(true)
+    expect(of({ question: { questions: [] } })).toBe(true)
+    expect(isAwaitingAnswer([], 'a')).toBe(false)
+  })
+})
+
 describe('canBargeIn (읽는 중 끼어들기)', () => {
-  const ok = { listenKind: 'browser' as const, hasEchoCancellation: true, engine: 'pc' as const, isDeviceFallback: false, isMuted: false }
+  const ok = { listenKind: 'browser' as const, hasEchoCancellation: true, engine: 'pc' as const, isDeviceFallback: false, isMuted: false, failedBarges: 0 }
   it('브라우저 경로 + 에코 제거 켜짐 + PC voice 일 때만', () => {
     expect(canBargeIn(ok)).toBe(true)
   })
-  it('앱 경로(에코 제거 없는 녹음)·에코 제거가 꺼진 마이크는 하지 않는다', () => {
-    expect(canBargeIn({ ...ok, listenKind: 'app' })).toBe(false)
+  it('앱 경로는 에코 제거가 켜졌으면 엔진을 가리지 않는다', () => {
+    const app = { ...ok, listenKind: 'app' as const }
+    expect(canBargeIn(app)).toBe(true)
+    expect(canBargeIn({ ...app, engine: 'device' })).toBe(true)
+    expect(canBargeIn({ ...app, isDeviceFallback: true })).toBe(true)
+    expect(canBargeIn({ ...app, hasEchoCancellation: false })).toBe(false)
+    expect(canBargeIn({ ...app, isMuted: true })).toBe(false)
+  })
+  it('앱 경로는 헛끼어들기가 쌓이면 그만둔다 (브라우저는 그대로)', () => {
+    expect(canBargeIn({ ...ok, listenKind: 'app', failedBarges: BARGE_FAILURE_LIMIT - 1 })).toBe(true)
+    expect(canBargeIn({ ...ok, listenKind: 'app', failedBarges: BARGE_FAILURE_LIMIT })).toBe(false)
+    expect(canBargeIn({ ...ok, failedBarges: BARGE_FAILURE_LIMIT })).toBe(true)
+  })
+  it('경로가 없거나 에코 제거가 꺼진 마이크는 하지 않는다', () => {
     expect(canBargeIn({ ...ok, listenKind: null })).toBe(false)
     expect(canBargeIn({ ...ok, hasEchoCancellation: false })).toBe(false)
   })
-  it('기기 음성·기기 음성으로 넘어간 읽기·음소거는 하지 않는다', () => {
+  it('브라우저의 기기 음성·기기 음성으로 넘어간 읽기·음소거는 하지 않는다', () => {
     expect(canBargeIn({ ...ok, engine: 'device' })).toBe(false)
     expect(canBargeIn({ ...ok, isDeviceFallback: true })).toBe(false)
     expect(canBargeIn({ ...ok, isMuted: true })).toBe(false)

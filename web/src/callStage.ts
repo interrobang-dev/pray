@@ -26,9 +26,11 @@ export interface CallStageInput {
   targetName: string | null
   /** 읽는 중 말해서 끊을 수 있다 (끼어들기 — 마이크가 높은 문턱으로 열려 있다) */
   canInterrupt?: boolean
+  /** 비서가 소리 없이 일하는 중인데 마이크가 열려 있다 */
+  canTalk?: boolean
 }
 
-export function callStageOf({ phase, listenState, isMuted, showStage, targetName, canInterrupt = false }: CallStageInput): CallStage {
+export function callStageOf({ phase, listenState, isMuted, showStage, targetName, canInterrupt = false, canTalk = false }: CallStageInput): CallStage {
   if (showStage && showStage !== 'done' && targetName) return { label: `Instructing ${targetName}`, wave: 'rest', isPaused: true }
   // 차례 도중 말을 읽는 중: 아직 일하는 중인 것도 알린다
   if (phase.kind === 'working' && speakingTextOf(phase) !== null)
@@ -47,7 +49,7 @@ export function callStageOf({ phase, listenState, isMuted, showStage, targetName
     case 'sent':
       return { label: 'Sent · Waiting for the assistant', wave: 'rest', isPaused: true }
     case 'working':
-      return { label: 'Assistant is working', wave: 'rest', isPaused: true }
+      return canTalk ? { label: 'Working · Talk to add more', wave: 'mic', isPaused: false } : { label: 'Assistant is working', wave: 'rest', isPaused: true }
     case 'fetching':
       return { label: 'Getting the reply…', wave: 'rest', isPaused: true }
     case 'reading':

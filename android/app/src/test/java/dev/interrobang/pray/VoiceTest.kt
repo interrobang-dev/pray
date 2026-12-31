@@ -65,6 +65,7 @@ class VoiceTest {
             "window.dispatchEvent(new CustomEvent('pray-voice-live',{detail:{\"type\":\"started\"}}))",
             Voice.liveEventScript("started"),
         )
+        assertTrue(Voice.liveEventScript("started", echoCancellation = true).contains("\"echoCancellation\":true"))
         val pcm = Voice.liveEventScript("pcm", "AAEC")
         assertTrue(pcm.contains("\"pcm\":\"AAEC\""))
         assertFalse(pcm.contains("message"))

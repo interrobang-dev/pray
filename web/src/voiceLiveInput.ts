@@ -19,7 +19,7 @@ export function liveKind(): VoiceKind | null {
 
 /**
  * 마이크 흐름이 알리는 것. pcm = 16kHz mono 16bit 조각.
- * started 의 echoCancellation = 브라우저가 실제로 에코 제거를 켰는지 (`track.getSettings()`. 앱 경로·알 수 없음은 false)
+ * started 의 echoCancellation = 브라우저가 실제로 에코 제거를 켰는지 (`track.getSettings()`), 앱은 AcousticEchoCanceler 를 켰는지 (알 수 없음·옛 앱은 false)
  */
 type StreamEvent = { type: 'started'; echoCancellation: boolean } | { type: 'pcm'; samples: Int16Array } | { type: 'denied' } | { type: 'error'; message: string }
 
@@ -89,10 +89,10 @@ function startAppStream(onEvent: (event: StreamEvent) => void): Stream {
   }
   function onAppEvent(event: Event) {
     if (isDone) return
-    const detail = (event as CustomEvent<{ type?: unknown; pcm?: unknown; message?: unknown }>).detail
+    const detail = (event as CustomEvent<{ type?: unknown; pcm?: unknown; message?: unknown; echoCancellation?: unknown }>).detail
     const type = detail?.type
-    // 앱은 VOICE_RECOGNITION 소스로 녹음해 에코 제거가 없다 (→ android.md)
-    if (type === 'started') onEvent({ type: 'started', echoCancellation: false })
+    // 옛 앱(0.2.10 이하)은 에코 제거 없이 녹음하고 echoCancellation 을 싣지 않는다 (→ android.md)
+    if (type === 'started') onEvent({ type: 'started', echoCancellation: detail.echoCancellation === true })
     else if (type === 'pcm' && typeof detail.pcm === 'string') {
       let bytes: Uint8Array
       try {
@@ -156,9 +156,9 @@ interface ListenOptions {
    * (읽기가 끝나도 마이크가 이어 열려 있어 스피커 꼬리를 말로 보지 않게). 말하는 중에 바뀌어도 그 말은 이어진다
    */
   isStrict?: boolean
-  /** 끼어들기 문턱으로 말 시작을 알아챘다 (부른 쪽이 읽기를 멈춘다). 그 말은 끊기지 않고 이어서 받아쓴다 */
-  onBargeIn?: () => void
-  /** 마이크가 열렸다. echoCancellation = 브라우저 에코 제거가 실제로 켜졌는지 (앱 경로는 false) */
+  /** 말 시작을 알아챘다 (부른 쪽이 읽기를 멈추거나 듣기 단계로 간다). 그 말은 끊기지 않고 이어서 받아쓴다 */
+  onSpeechStart?: () => void
+  /** 마이크가 열렸다. echoCancellation = 에코 제거가 실제로 켜졌는지 (옛 앱은 false) */
   onStarted?: (echoCancellation: boolean) => void
   /** 받아쓰기 힌트에 쓸 세션 (서버가 그 세션 정보로 힌트를 만든다) */
   sessionId: string | null
@@ -171,12 +171,12 @@ interface ListenOptions {
 }
 
 /** Live 듣기: isActive 동안 마이크를 열고 말을 받아쓴다 */
-export function useLiveListen({ isActive, isStrict = false, onBargeIn, onStarted, sessionId, onUtterance, onNote, onFailure }: ListenOptions) {
+export function useLiveListen({ isActive, isStrict = false, onSpeechStart, onStarted, sessionId, onUtterance, onNote, onFailure }: ListenOptions) {
   const [kind] = useState(liveKind)
   const [state, setState] = useState<ListenState>('starting')
   const [caption, setCaption] = useState('')
-  const callbacks = useRef({ onUtterance, onNote, onFailure, onBargeIn, onStarted })
-  callbacks.current = { onUtterance, onNote, onFailure, onBargeIn, onStarted }
+  const callbacks = useRef({ onUtterance, onNote, onFailure, onSpeechStart, onStarted })
+  callbacks.current = { onUtterance, onNote, onFailure, onSpeechStart, onStarted }
   /** 끼어들기 문턱을 쓸지: isStrict 이거나, isStrict 가 꺼진 지 BARGE_TAIL_GUARD_MS 안 */
   const strictRef = useRef({ isOn: isStrict, until: 0 })
   if (strictRef.current.isOn !== isStrict) strictRef.current = { isOn: isStrict, until: isStrict ? 0 : Date.now() + BARGE_TAIL_GUARD_MS }
@@ -268,7 +268,7 @@ export function useLiveListen({ isActive, isStrict = false, onBargeIn, onStarted
         vad.isStrict = strict.isOn || Date.now() < strict.until
         for (const vadEvent of vad.push(event.samples)) {
           if (vadEvent.type === 'start') {
-            if (strict.isOn) callbacks.current.onBargeIn?.()
+            callbacks.current.onSpeechStart?.()
             utteranceId += 1
             lastPartialAt = null
             setCaption('')

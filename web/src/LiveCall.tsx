@@ -139,7 +139,7 @@ export function LiveCall({ live, faceUrl, name, controlMode }: { live: Assistant
     )
   }
   const isShowing = showStage !== null && showStage !== 'done'
-  const stage = callStageOf({ phase, listenState: live.listen.state, isMuted: live.isMuted, showStage, targetName: show?.targetName ?? null, canInterrupt: live.canInterrupt })
+  const stage = callStageOf({ phase, listenState: live.listen.state, isMuted: live.isMuted, showStage, targetName: show?.targetName ?? null, canInterrupt: live.canInterrupt, canTalk: live.canTalk })
   const partial = phase.kind === 'listening' && live.listen.caption ? captionTail(live.listen.caption) : null
   return (
     <section className={`live-call${stage.isPaused ? ' paused' : ''}${isShowing ? ' instructing' : ''}`} aria-label="Live call with the assistant">

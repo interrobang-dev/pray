@@ -1,6 +1,6 @@
 /**
  * 앱 전체 Live(비서와 말로 대화)의 순수 함수: 상태 전이 `liveReducer`, 비서 상태 줄이기 `assistantStateOf`, 차례의 마지막 답 `lastReplyOf`.
- * 듣기(마이크)는 listening 일 때 연다 — 보낸 뒤·비서 작업 중에는 닫고, 읽는 중에는 끼어들기를 할 수 있을 때(canBargeIn)만 높은 문턱으로 연다.
+ * 듣기(마이크)는 listening 과 비서가 소리 없이 일하는 동안(isMicPhase) 열고, 읽는 중에는 끼어들기를 할 수 있을 때(canBargeIn)만 높은 문턱으로 연다.
  * 규칙 → .claude/rules/voice-live.md "앱 전체 Live". 마이크·요청·읽기는 useAssistantLive.ts
  */
 import { speakableText } from './speechText'
@@ -19,7 +19,7 @@ export const WAKE_TIMEOUT_MS = 90000
  * - fetching: 차례가 끝나 마지막 답을 받는 중. said 는 working 에서 이어 읽는다
  * - reading: 답을 읽는 중. next = 이어 읽을 글 (읽던 도중 말 뒤의 최종 답)
  *
- * listening 의 after: 차례 도중 말을 끊고 끼어들어 듣는 중 — 보낼 말이 없으면(되울림·빈 받아쓰기) 돌아갈 단계
+ * listening 의 after: 비서 차례 도중에(소리 없이 일하는 중이거나 도중 말을 끊고) 사람이 말하는 중 — 보낼 말이 없으면(되울림·빈 받아쓰기) 돌아갈 단계
  */
 export type LivePhase =
   | { kind: 'off' }
@@ -38,8 +38,11 @@ export type LiveEvent =
   | { type: 'start'; now: number }
   /** 끈다 (사람·마이크 오류·화면 떠남·비서가 퇴근·사라짐) */
   | { type: 'stop' }
-  /** 비서 상태 (목록이 바뀔 때마다) */
-  | { type: 'assistant'; state: AssistantState; now: number }
+  /**
+   * 비서 상태 (목록이 바뀔 때마다). isHearing = 사람이 말하는 중이거나 받아쓰는 중 (새 차례가 시작돼도 그 말을 끝까지 듣는다).
+   * keepsUnread = 일하는 중 보낸 말이 바로 다음 차례를 연 것이라, 읽던 앞 차례 답을 버리지 않는다
+   */
+  | { type: 'assistant'; state: AssistantState; now: number; isHearing?: boolean; keepsUnread?: boolean }
   /** 받아쓴 글을 비서에게 보냈다. isBusy = 비서가 아직 앞 차례를 하는 중 (도중 말을 끊고 끼어들었다) */
   | { type: 'sent'; now: number; isBusy?: boolean }
   /** 비서가 차례 도중에 한 말 (읽을 글) */
@@ -48,7 +51,7 @@ export type LiveEvent =
   | { type: 'reply'; text: string | null }
   /** 지금 글 읽기가 끝났다 (다 읽음·탭·Esc 로 멈춤·읽을 수 없음). 이어 읽을 글이 있으면 그것으로 간다 */
   | { type: 'readEnd' }
-  /** 읽는 중 사람이 말하기 시작했다 */
+  /** 비서가 일하거나 읽는 중 사람이 말하기 시작했다 */
   | { type: 'bargeIn' }
   /** 끼어들었는데 보낼 말이 없었다 */
   | { type: 'resume'; isBusy: boolean; now: number }
@@ -102,8 +105,12 @@ export function liveReducer(phase: LivePhase, event: LiveEvent): LivePhase {
       if (state === 'missing') return LIVE_OFF
       if (state === 'break') return { kind: 'waking', since: event.now }
       if (state === 'busy') {
-        // 사람이 화면에서 직접 보냈어도 비서 차례면 듣기를 쉰다. 읽는 중·답을 받는 중에 새 차례가 시작되면 그것을 버린다
-        return phase.kind === 'working' ? phase : { kind: 'working' }
+        if (phase.kind === 'working') return phase
+        // 말하는 중이면 끝까지 듣는다 (working 으로 가면 도중 말을 읽기 시작해 그 말이 잘린다)
+        if (phase.kind === 'listening' && (phase.after || event.isHearing)) return { kind: 'listening', after: { kind: 'working' } }
+        // 읽는 중·답을 받는 중에 새 차례가 시작되면 그것을 버린다 (keepsUnread 면 이어 읽는다)
+        if (!event.keepsUnread) return { kind: 'working' }
+        return withSaid({ kind: 'working' }, phase.kind === 'reading' ? [phase.text, ...(phase.next ?? [])] : phase.kind === 'fetching' ? (phase.said ?? []) : [])
       }
       // idle (사람 차례): 일하던 차례가 끝났으면 답을 받는다
       if (phase.kind === 'working') return withSaid({ kind: 'fetching', since: event.now }, phase.said ?? [])
@@ -124,7 +131,7 @@ export function liveReducer(phase: LivePhase, event: LiveEvent): LivePhase {
     case 'readEnd':
       return afterSpeaking(phase)
     case 'bargeIn': {
-      if (speakingTextOf(phase) === null) return phase
+      if (speakingTextOf(phase) === null) return isMicPhase(phase) && phase.kind !== 'listening' ? { kind: 'listening', after: phase } : phase
       const after = afterSpeaking(phase)
       return after.kind === 'listening' ? after : { kind: 'listening', after }
     }
@@ -144,17 +151,30 @@ export function liveReducer(phase: LivePhase, event: LiveEvent): LivePhase {
   }
 }
 
-/** 마이크를 여는 단계 */
-export function isListeningPhase(phase: LivePhase): boolean {
-  return phase.kind === 'listening'
+/** 읽는 소리가 없어 보통 문턱으로 마이크를 여는 단계: 듣기, 그리고 비서가 소리 없이 일하는 동안(보낸 뒤·작업 중·답 받는 중) */
+export function isMicPhase(phase: LivePhase): boolean {
+  if (phase.kind === 'listening' || phase.kind === 'sent') return true
+  return (phase.kind === 'working' || phase.kind === 'fetching') && speakingTextOf(phase) === null
+}
+
+/** 비서가 승인·질문 답을 기다리는 중 — 이때 입력을 보내면 글과 Enter 가 그 창에 들어가 승인·답이 될 수 있어 말을 보내지 않는다 */
+export function isAwaitingAnswer(sessions: readonly Session[], assistantId: string | null): boolean {
+  const session = sessions.find((s) => s.id === assistantId)
+  return session !== undefined && (session.status === 'needs-approval' || Boolean(session.question))
 }
 
 /**
- * 읽는 중 끼어들기를 할 수 있나 (순수) — 그럴 때만 reading 에서도 마이크를 연다 (끼어들기 문턱으로). 셋 다 맞아야 한다:
- * - 브라우저 경로(getUserMedia)이고 마지막으로 연 마이크에 에코 제거가 실제로 켜짐. 앱 경로는 VOICE_RECOGNITION 녹음이라 에코 제거가 없다
- * - 엔진이 PC voice 이고 기기 음성으로 넘어가지 않음: PC voice 는 페이지의 AudioContext 로 나와 Chrome 에코 제거의 기준 소리에 들어가고,
- *   기기 음성(speechSynthesis)은 OS 음성 엔진이 직접 틀어 기준 소리에 들어간다는 보장이 없다
- * - 음소거 아님
+ * 앱 경로에서 헛끼어들기(되울림이거나 받아쓴 말이 없음)가 이만큼 쌓이면 그 통화 동안 끼어들기를 그만둔다.
+ * 폰의 에코 제거가 약하면 답이 읽을 때마다 스스로 끊기므로
+ */
+export const BARGE_FAILURE_LIMIT = 2
+
+/**
+ * 읽는 중 끼어들기를 할 수 있나 (순수) — 그럴 때만 reading 에서도 마이크를 연다 (끼어들기 문턱으로).
+ * 음소거가 아니고 마지막으로 연 마이크에 에코 제거가 실제로 켜졌어야 하고, 경로마다:
+ * - 브라우저(getUserMedia): 엔진이 PC voice 이고 기기 음성으로 넘어가지 않음 — PC voice 는 페이지의 AudioContext 로 나와 Chrome 에코 제거의
+ *   기준 소리에 들어가고, 기기 음성(speechSynthesis)은 OS 음성 엔진이 직접 틀어 기준 소리에 들어간다는 보장이 없다
+ * - 앱: 엔진은 가리지 않는다 (안드로이드의 에코 제거는 앱이 아니라 기기가 내는 소리를 기준으로 뺀다). 헛끼어들기가 BARGE_FAILURE_LIMIT 번 미만
  */
 export function canBargeIn(input: {
   listenKind: 'browser' | 'app' | null
@@ -163,8 +183,12 @@ export function canBargeIn(input: {
   /** 이번 읽기에서 PC voice 가 실패해 기기 음성으로 넘어갔다 */
   isDeviceFallback: boolean
   isMuted: boolean
+  /** 이번 통화의 헛끼어들기 횟수 */
+  failedBarges: number
 }): boolean {
-  return input.listenKind === 'browser' && input.hasEchoCancellation && input.engine === 'pc' && !input.isDeviceFallback && !input.isMuted
+  if (input.isMuted || !input.hasEchoCancellation) return false
+  if (input.listenKind === 'app') return input.failedBarges < BARGE_FAILURE_LIMIT
+  return input.listenKind === 'browser' && input.engine === 'pc' && !input.isDeviceFallback
 }
 
 /** 세션 목록에서 그 비서의 상태. busy = 작업 중·승인 대기 (waiting·done·my-turn·unknown·idle 은 사람 차례) */
@@ -253,18 +277,24 @@ export type HeardTexts = ReadonlyMap<string, string>
 /**
  * 이번 차례에 비서가 한 말 중 아직 읽지 않은 것 (오래된 것 먼저, 읽을 글로 다듬음). 도구를 부르기 전에 한 말과 최종 답을 가리지 않는다.
  * 차례의 경계는 turnReplyOf 와 같다: 사람 말·자동 보고 줄·중지 줄·sinceMs 앞 메시지. 맨 끝이 중지 줄이면 isStopped.
- * 같은 message.id 의 글이 읽은 뒤 늘었으면 늘어난 뒤쪽만, 이번 차례에 이미 읽은 것과 같은 글은 뺀다
+ * 같은 message.id 의 글이 읽은 뒤 늘었으면 늘어난 뒤쪽만, 이번 차례에 이미 읽은 것과 같은 글은 뺀다.
+ * isAcrossTurns 면 사람 말·보고 줄을 넘어 sinceMs 까지 본다 (일하는 중 보낸 말이 연 다음 차례에서 앞 차례 답도 읽게)
  */
-export function unheardOf(messages: readonly ChatMessage[], sinceMs: number | null, heard: HeardTexts): { isStopped: boolean; said: { id: string; text: string; full: string }[] } {
+export function unheardOf(messages: readonly ChatMessage[], sinceMs: number | null, heard: HeardTexts, isAcrossTurns = false): { isStopped: boolean; said: { id: string; text: string; full: string }[] } {
   const turn: ChatMessage[] = []
   let isStopped = false
+  let isPastTurn = false
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]
     if (message.isQueued) continue
     if (sinceMs !== null && !(Date.parse(message.timestamp) >= sinceMs)) break
-    if (message.role === 'user' || isReportLine(message)) break
+    if (message.role === 'user' || isReportLine(message)) {
+      if (!isAcrossTurns) break
+      isPastTurn = true
+      continue
+    }
     if (message.isInterrupt) {
-      isStopped = turn.length === 0
+      isStopped = turn.length === 0 && !isPastTurn
       break
     }
     if (message.role === 'assistant' && message.text.trim()) turn.unshift(message)
