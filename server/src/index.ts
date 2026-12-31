@@ -141,7 +141,7 @@ import {
   type TeamPlan,
   type TeamSteps,
 } from './assistant.js'
-import { INTERRUPTED_NOTE, interruptUntilStopped } from './assistantInterrupt.js'
+import { INTERRUPTED_NOTE, interruptUntilStopped, type RouteResult } from './assistantInterrupt.js'
 import { assistantExtraArgs } from './assistantPrompt.js'
 import { parsePointed } from './screenAction.js'
 import { abortableSleep, SCREEN_TICK_MS, ScreenControl, ScreenRefusal } from './screenControl.js'
@@ -2538,15 +2538,19 @@ async function queuedOf(sessionId: string): Promise<{ prompts: QueuedPrompt[]; e
  * (화면이 웹 입력칸에 넣는다. 안 비우면 다음에 보내는 글과 이어 붙는다).
  * 끝나면 { outcome: stopped·continued·restored·unknown, text? } (interrupt.ts). 화면은 /input 으로 Esc 를 직접 보내지 않는다
  */
-app.post('/api/sessions/:id/interrupt', interruptRoute)
-async function interruptRoute(req: Request<{ id: string }>, res: Response): Promise<void> {
+app.post('/api/sessions/:id/interrupt', (req, res) => interruptRoute(req, res))
+/** keepsScreenMode: 비서의 PC 조작만 멈추고 모드는 남긴다 (전체보기의 Interrupt) */
+async function interruptRoute(req: Request<{ id: string }>, res: Response, keepsScreenMode = false): Promise<void> {
   const sessionId = req.params.id
   if (!host.sessions.some((s) => s.sessionId === sessionId)) {
     res.status(404).json({ message: 'Not a web session' })
     return
   }
   // 비서의 [Stop] 은 비서가 하던 PC 조작도 멈추고 모드도 끈다 (중지를 받을 수 없는 때라도)
-  if (sessionId === screenControlSessionId) screenControl.stop('user')
+  if (sessionId === screenControlSessionId) {
+    if (keepsScreenMode) screenControl.stopKeepingMode()
+    else screenControl.stop('user')
+  }
   const conflict = interrupts.has(sessionId) ? 'Already stopping' : interruptConflict(sessionId)
   if (conflict) {
     res.status(409).json({ message: conflict })
@@ -4618,6 +4622,8 @@ const assistantSendNowIds = new Set<string>()
 /** 끊겨서 멈춘 비서 세션. 그 세션에 하는 다음 사람 말에 INTERRUPTED_NOTE 를 붙인다 */
 let interruptedAssistantId: string | null = null
 let interruptedAt = 0
+/** 진행 중인 비서 끊기 수. 그동안 온 사람 말은 끊기 전에 친 말의 늦은 훅일 수 있어 PC 조작을 다시 시작할 새 말로 보지 않는다 */
+let runningAssistantInterrupts = 0
 /** 끊은 뒤 사람의 새 말을 기다리며 자동 보고를 붙잡는 최대 시간 (보고가 먼저 들어가면 새 말이 그 뒤로 밀린다) */
 const REPORT_HOLD_MS = 60_000
 /** PC 조작 (screenControl.ts). 상태가 바뀔 때마다 전역 SSE `screen-control` 로 알린다 */
@@ -4743,7 +4749,7 @@ function noteAssistantPrompt(sessionId: string, prompt: unknown): string | null 
   if (!assistantGate.notePrompt(prompt)) return null
   const interrupted = interruptedAssistantId === sessionId ? INTERRUPTED_NOTE : null
   interruptedAssistantId = null
-  screenControl.noteHumanPrompt()
+  if (runningAssistantInterrupts === 0) screenControl.noteHumanPrompt()
   if (sessionId !== screenControlSessionId || typeof prompt !== 'string') return interrupted
   screenControl.hear(prompt)
   const pointed = screenLive.screen && screenControl.takePoint(screenLive.screen)
@@ -6021,9 +6027,10 @@ app.post('/api/screen-control/mode', (_req, res) => {
 
 /**
  * 비서 끊기 (카드의 Interrupt). 확인을 기다리던 일을 버리고, 아직 보내지 않은 지금 보내기를 지우고, PC 조작을 멈추고(모드도 끈다), 하던 차례를 기존 중지로 멈춘다.
+ * 본문 { keepMode: true }(전체보기의 Interrupt)면 하던 조작만 멈추고 모드는 남긴다 — 사람이 새로 말해야 다시 조작한다.
  * 대기하던 말로 이어지면 그것도 멈춘다 (interruptUntilStopped). 응답은 중지 라우트와 같은 꼴 (승인·질문 대기는 409 — Esc 를 보내지 않는다)
  */
-app.post('/api/assistant/interrupt', async (_req, res) => {
+app.post('/api/assistant/interrupt', async (req, res) => {
   const sessionId = readAssistant()?.sessionId
   if (!sessionId) {
     res.status(404).json({ message: 'No assistant session' })
@@ -6040,7 +6047,14 @@ app.post('/api/assistant/interrupt', async (_req, res) => {
     }
   }
   broadcastOffice()
-  const result = await interruptUntilStopped(() => invokeRoute(interruptRoute, sessionId, {}), sleep)
+  const keepsScreenMode = (req.body as { keepMode?: unknown } | undefined)?.keepMode === true
+  runningAssistantInterrupts += 1
+  let result: RouteResult
+  try {
+    result = await interruptUntilStopped(() => invokeRoute((request, response) => interruptRoute(request, response, keepsScreenMode), sessionId, {}), sleep)
+  } finally {
+    runningAssistantInterrupts -= 1
+  }
   const { outcome } = result.body
   if (outcome === 'stopped' || outcome === 'restored') {
     interruptedAssistantId = sessionId

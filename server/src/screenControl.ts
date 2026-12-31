@@ -120,6 +120,7 @@ const STOPPED_TEXTS: Record<ScreenStopReason, string> = {
 const MODE_WAIT_HINT = 'PC 조작 모드는 켜져 있지만 스스로 다시 시작하지 마라. 사람이 다음 지시를 하면 assistant_prepare_screen_control 로 바로 시작해라.'
 /** 조작은 멈췄고 모드는 남았을 때 */
 const MODE_KEPT_TEXTS: Partial<Record<ScreenStopReason, string>> = {
+  user: `사람이 네 일을 끊었다. 더 조작하지 말고 차례를 끝내라. ${MODE_WAIT_HINT}`,
   mouse: `사람이 멈췄다 (마우스를 직접 움직여 넘겨받았다). 더 조작하지 말고 어디까지 했는지 짧게 말한 뒤 차례를 끝내라. ${MODE_WAIT_HINT}`,
   timeout: `5분 동안 아무 동작이 없어 이 조작은 끝났다. ${MODE_WAIT_HINT}`,
 }
@@ -190,7 +191,7 @@ interface Mode {
   id: string
   /** 마지막으로 조작을 시작했거나 도구를 부른 때 */
   lastUsedAt: number
-  /** 사람이 마우스로 멈춘 뒤 아직 새로 말하지 않았다 — 비서가 스스로 다시 시작하지 못하게 한다 */
+  /** 사람이 마우스로 멈추거나 비서를 끊은 뒤 아직 새로 말하지 않았다 — 비서가 스스로 다시 시작하지 못하게 한다 */
   isWaitingForHuman: boolean
 }
 
@@ -262,7 +263,7 @@ export class ScreenControl {
     const line = parseLine(goal, MAX_GOAL)
     if (!line) throw new ScreenRefusal(400, 'invalid', `goal 은 1~${MAX_GOAL}자 한 줄`)
     if (this.run) throw new ScreenRefusal(409, 'active', '이미 PC 를 조작하는 중이다. 그 조작을 assistant_screen_finish 로 끝낸 뒤 해라')
-    if (this.mode?.isWaitingForHuman) throw new ScreenRefusal(409, 'stopped', `사람이 마우스로 멈춘 뒤 아직 새로 말하지 않았다. ${MODE_WAIT_HINT}`)
+    if (this.mode?.isWaitingForHuman) throw new ScreenRefusal(409, 'stopped', `사람이 멈춘 뒤 아직 새로 말하지 않았다. ${MODE_WAIT_HINT}`)
     return line
   }
 
@@ -506,6 +507,14 @@ export class ScreenControl {
     const modePatch = isModeEnding ? this.closeMode(reason) : {}
     if (this.run) this.end({ status: 'stopped', stopReason: reason, message, ...modePatch })
     else this.update({ ...this.current, ...modePatch })
+    return true
+  }
+
+  /** 사람이 비서를 끊었는데 모드는 남긴다: 하던 조작만 멈춘다. 조작이 없었어도 사람이 새로 말할 때까지 다시 시작하지 못한다. 멈춘 조작이 없으면 false */
+  stopKeepingMode(): boolean {
+    if (this.mode) this.mode.isWaitingForHuman = true
+    if (!this.run) return false
+    this.end({ status: 'stopped', stopReason: 'user', message: STOP_MESSAGES.user })
     return true
   }
 

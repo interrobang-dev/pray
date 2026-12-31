@@ -71,9 +71,30 @@ function FullScreenIcon() {
   )
 }
 
+/** 전체보기에서 끊은 뒤 같은 자리에 나오는 Stop 을 잠그는 시간 (한 번 더 눌러 모드까지 꺼지지 않게) */
+const STOP_LOCK_MS = 1000
+
+interface StopButtonProps {
+  live: AssistantLive
+  isControlling: boolean
+  onControl: (state: ScreenControlState) => void
+  /** Interrupt 가 PC 조작 모드를 켠 채 두고, 끊은 직후 Stop 을 잠깐 잠근다 (전체보기) */
+  keepsMode?: boolean
+}
+
 /** 비서가 일하는 중이면 모두 끊는 Interrupt, 아니고 PC 조작(모드)이 켜져 있으면 그것만 끝내는 Stop, 둘 다 아니면 없다 */
-export function StopButton({ live, isControlling, onControl }: { live: AssistantLive; isControlling: boolean; onControl: (state: ScreenControlState) => void }) {
+export function StopButton({ live, isControlling, onControl, keepsMode = false }: StopButtonProps) {
   const [isStopping, setIsStopping] = useState(false)
+  const [isLocked, setIsLocked] = useState(false)
+  useEffect(() => {
+    if (!isLocked) return
+    const timer = setTimeout(() => setIsLocked(false), STOP_LOCK_MS)
+    return () => clearTimeout(timer)
+  }, [isLocked])
+  async function interrupt() {
+    await live.interrupt(keepsMode)
+    if (keepsMode) setIsLocked(true)
+  }
   async function stop() {
     setIsStopping(true)
     await postScreenControl('stop', onControl)
@@ -81,7 +102,7 @@ export function StopButton({ live, isControlling, onControl }: { live: Assistant
   }
   if (live.canStopTurn) {
     return (
-      <button type="button" className="screen-control-stop interrupt" onClick={() => void live.interrupt()} disabled={live.isInterrupting} title="Stop everything the assistant is doing" aria-label="Interrupt">
+      <button type="button" className="screen-control-stop interrupt" onClick={() => void interrupt()} disabled={live.isInterrupting} title="Stop everything the assistant is doing" aria-label="Interrupt">
         <StopIcon />
         <span>{live.isInterrupting ? 'Interrupting…' : 'Interrupt'}</span>
       </button>
@@ -89,7 +110,7 @@ export function StopButton({ live, isControlling, onControl }: { live: Assistant
   }
   if (!isControlling) return null
   return (
-    <button type="button" className="screen-control-stop" onClick={() => void stop()} disabled={isStopping} title="Stop PC control" aria-label="Stop PC control">
+    <button type="button" className="screen-control-stop" onClick={() => void stop()} disabled={isStopping || isLocked} title="Stop PC control" aria-label="Stop PC control">
       <StopIcon />
       <span>{isStopping ? 'Stopping…' : 'Stop'}</span>
     </button>

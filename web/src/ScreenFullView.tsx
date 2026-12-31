@@ -67,7 +67,7 @@ export function ScreenFullView({ live, control, onControl, name, onClose }: Prop
           ×
         </button>
         {live.isOn && <MuteButton live={live} />}
-        <StopButton live={live} isControlling={isScreenShared(control)} onControl={onControl} />
+        <StopButton live={live} isControlling={isScreenShared(control)} onControl={onControl} keepsMode />
       </div>
     </Modal>,
     document.body,

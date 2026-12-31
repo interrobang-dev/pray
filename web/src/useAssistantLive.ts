@@ -376,9 +376,10 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
 
   /**
    * 비서의 일을 끊는다 (카드 Interrupt): 읽기를 멈추고 바로 듣기로 간 뒤 서버가 PC 조작·차례·대기하던 말을 멈춘다. Live 가 꺼져 있어도 된다.
-   * 중지를 입력 줄에 세워, 치던 말의 Enter 뒤·끊은 다음 하는 말 앞에 간다
+   * 중지를 입력 줄에 세워, 치던 말의 Enter 뒤·끊은 다음 하는 말 앞에 간다.
+   * keepsMode 면 PC 조작 모드는 켜진 채 남긴다 (전체보기 — 화면을 계속 보며 새로 시킨다)
    */
-  const interrupt = useCallback(async () => {
+  const interrupt = useCallback(async (keepsMode = false) => {
     if (isInterruptingRef.current) return
     isInterruptingRef.current = true
     setIsInterrupting(true)
@@ -391,7 +392,11 @@ export function useAssistantLive({ sessions, ensureAssistant }: Options) {
     dispatch({ type: 'interrupt' })
     let failure: string | null = "Couldn't interrupt · Network error"
     await enqueueInput(async () => {
-      const response = await fetch('/api/assistant/interrupt', { method: 'POST' })
+      const response = await fetch('/api/assistant/interrupt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ keepMode: keepsMode }),
+      })
       failure = interruptFailureText(response.ok, (await response.json().catch(() => ({}))) as { outcome?: unknown; message?: unknown; text?: unknown }, response.status)
     }).catch(() => undefined)
     isInterruptingRef.current = false

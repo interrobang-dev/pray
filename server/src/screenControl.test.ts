@@ -428,6 +428,41 @@ describe('모드', () => {
     expect(control.start('다시')).toMatchObject({ ...MODE_ON, status: 'active' })
   })
 
+  it('모드를 남기고 끊으면 하던 조작만 멈추고, 사람이 새로 말해야 다시 시작한다', async () => {
+    const { control, world } = setup()
+    const { modeId } = control.turnOnMode()
+    control.start('일')
+    await control.look()
+    expect(control.stopKeepingMode()).toBe(true)
+    expect(control.state()).toMatchObject({ ...MODE_ON, modeId, status: 'stopped', stopReason: 'user', message: 'Stopped' })
+    expect(world.isClosed).toBe(true)
+    expect(control.isCardUp).toBe(true)
+    expect((await refusal(control.look())).message).toContain('모드는 켜져 있지만')
+    expect(() => control.checkStart('다시')).toThrow('아직 새로 말하지 않았다')
+    control.noteHumanPrompt()
+    expect(control.start('다시')).toMatchObject({ ...MODE_ON, status: 'active' })
+    expect(control.stop('user')).toBe(true)
+    expect(control.state()).toMatchObject({ isMode: false, modeEndReason: 'user' })
+  })
+
+  it('조작이 없을 때 모드를 남기고 끊어도 새로 말하기 전에는 시작하지 못한다', () => {
+    const { control } = setup()
+    control.turnOnMode()
+    expect(control.stopKeepingMode()).toBe(false)
+    expect(control.state()).toMatchObject({ ...MODE_ON, status: 'idle' })
+    expect(() => control.start('일')).toThrow('아직 새로 말하지 않았다')
+    control.noteHumanPrompt()
+    expect(control.start('일').status).toBe('active')
+  })
+
+  it('모드 밖의 조작은 모드를 남기고 끊어도 그냥 끝난다', () => {
+    const { control } = setup()
+    control.start('일')
+    expect(control.stopKeepingMode()).toBe(true)
+    expect(control.state()).toMatchObject({ status: 'stopped', stopReason: 'user', isMode: false })
+    expect(control.isCardUp).toBe(false)
+  })
+
   it.each(['user', 'assistant', 'error'] as const)('%s 로 멈추면 조작과 모드가 한 번에 끝난다', async (reason) => {
     const { control, world, states } = setup()
     const { modeId } = control.turnOnMode()

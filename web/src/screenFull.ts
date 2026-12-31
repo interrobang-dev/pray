@@ -85,7 +85,7 @@ export function useScreenFull({ state, onState, live }: Options) {
     return () => window.removeEventListener('popstate', onPop)
   }, [isOpen])
 
-  // 모드·조작이 끝나면(Stop·Interrupt·시간 초과) 보일 화면이 없어 함께 닫힌다
+  // 모드·조작이 끝나면(Stop·카드의 Interrupt·시간 초과. 전체보기의 Interrupt 는 모드를 남긴다) 보일 화면이 없어 함께 닫힌다
   const isShared = isScreenShared(state)
   useEffect(() => {
     if (isOpen && !isShared) close()
