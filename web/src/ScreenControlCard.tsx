@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { CornerToggle, tapToFold, type CornerFold } from './CornerCards'
 import { Modal } from './Modal'
-import { formatElapsed, isOnPin, letterSteps, revealScrollTop, screenControlCardKey, screenControlMotion, screenControlView, type ScreenControlState, type ScreenControlView, type ScreenPoint } from './screenControl'
+import { formatElapsed, isOnPin, letterSteps, revealScrollTop, screenControlBrief, screenControlCardKey, screenControlMotion, screenControlView, type ScreenControlState, type ScreenControlView, type ScreenPoint } from './screenControl'
 import { postScreenControl, sendPoint } from './ScreenControlMode'
 import { useScreenFrame, type FrameState, type ScreenFrame } from './screenFrame'
 import { formatAgo } from './types'
@@ -233,19 +234,26 @@ interface CardProps {
   call: ReactNode
   /** 모드 켜기 효과가 도는 중 — 조준 틀이 카드 자리로 모일 때까지 자리만 차지하고 숨어 있다 */
   isWaiting: boolean
+  fold: CornerFold
 }
 
 /** PC 조작 카드: 내 말 → 지금 하는 일 → 비서의 대답과 Stop, 끝난 뒤 결과. 다른 기기에는 이 PC 의 지금 화면도. 규칙 → .claude/rules/screen-control.md "웹 화면" */
-export function ScreenControlCard({ state, ...rest }: Omit<CardProps, 'state'> & { state: ScreenControlState | null }) {
+export function ScreenControlCard({ state, isNarrow, ...rest }: Omit<CardProps, 'state'> & { state: ScreenControlState | null; isNarrow: boolean }) {
   const [dismissedId, setDismissedId] = useState(readDismissed)
   const view = screenControlView(state, dismissedId)
   const [isViewing, setIsViewing] = useState(false)
   // 이 PC 화면에는 보이지 않는다: 제 화면을 찍은 그림이고, 다음 그림에 다시 찍힌다
   const isWanted = !rest.isLocal && (view?.kind === 'active' || view?.kind === 'ready')
-  const screen = useScreenFrame(isWanted, isViewing)
+  // 폰에서 접혀 있으면 그림이 보이지 않아 받지 않는다
+  const screen = useScreenFrame(isWanted && (!isNarrow || rest.fold.isExpanded || isViewing), isViewing)
   useEffect(() => {
     if (!isWanted) setIsViewing(false)
   }, [isWanted])
+  const isShown = view !== null
+  // 다음에 뜰 때는 접힌 채 시작한다
+  useEffect(() => {
+    if (!isShown) rest.fold.onExpand(false)
+  }, [isShown])
   if (!state || !view) return null
   function dismiss(id: string | null) {
     if (!id) return
@@ -269,7 +277,7 @@ interface InnerProps extends CardProps {
   onDismiss: () => void
 }
 
-function Card({ state, view, screen, isViewing, onViewing, onState, isLocal, name, faceUrl, call, isWaiting, onDismiss }: InnerProps) {
+function Card({ state, view, screen, isViewing, onViewing, onState, isLocal, name, faceUrl, call, isWaiting, fold, onDismiss }: InnerProps) {
   /** Details 를 펼친 조작 (모드에서는 카드가 이어져 다음 조작은 접힌 채 시작한다) */
   const [openId, setOpenId] = useState<string | null>(null)
   const [isStopping, setIsStopping] = useState(false)
@@ -304,6 +312,11 @@ function Card({ state, view, screen, isViewing, onViewing, onState, isLocal, nam
   useLayoutEffect(() => {
     if (isOpen && view.reply && goalRef.current) reveal(goalRef.current)
   }, [isOpen])
+  // 접힌 동안 온 긴 대답은 펼치면 그 자리부터 보인다
+  useLayoutEffect(() => {
+    const reply = bodyRef.current?.querySelector<HTMLElement>('.screen-control-say.reply')
+    if (fold.isExpanded && reply) reveal(reply)
+  }, [fold.isExpanded])
 
   function nod() {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
@@ -320,12 +333,12 @@ function Card({ state, view, screen, isViewing, onViewing, onState, isLocal, nam
   const elapsed = formatElapsed(state.startedAt, state.endedAt ? Date.parse(state.endedAt) : now)
   const time = [elapsed, state.endedAt ? formatAgo(state.endedAt, now) : null].filter(Boolean).join(' · ')
   const hasDetails = view.earlier.length > 0 || view.goal.length > LONG_GOAL_LENGTH
-  const className = ['screen-control', view.kind, isOpen && 'open', isWaiting ? 'waiting' : isAppearing && 'appear', isLocal && 'local', isThinking && 'thinking', isLooping && 'looping'].filter(Boolean).join(' ')
+  const className = ['screen-control', view.kind, isOpen && 'open', fold.isExpanded && 'expanded', isWaiting ? 'waiting' : isAppearing && 'appear', isLocal && 'local', isThinking && 'thinking', isLooping && 'looping'].filter(Boolean).join(' ')
   // 멈춤은 이유를 크게, 마지막으로 하던 일은 그 아래 작게
   const headline = view.message ?? view.main?.text ?? ''
   const sayProps = { spreadMs: isLocal ? LETTER_SPREAD_MS.local : LETTER_SPREAD_MS.remote, isAppearing, onSpeak: nod }
   return (
-    <section className={className} aria-label="PC control">
+    <section className={className} aria-label="PC control" onClick={tapToFold(fold)}>
       <LiquidFilter />
       <div className="sc-shadow" aria-hidden="true">
         <i className="sc-head" />
@@ -353,7 +366,11 @@ function Card({ state, view, screen, isViewing, onViewing, onState, isLocal, nam
           <div className="screen-control-title">
             <strong>{isReady ? `${name} ${view.title}` : name}</strong>
             {!isReady && <span className="screen-control-time">{[view.title, time].filter(Boolean).join(' · ')}</span>}
+            <span className="screen-control-brief" role="status">
+              {screenControlBrief(view)}
+            </span>
           </div>
+          <CornerToggle isExpanded={fold.isExpanded} label="PC control details" />
           {!isActive && !isReady && (
             <button type="button" className="modal-close" onClick={onDismiss} title="Close" aria-label="Close">
               ×

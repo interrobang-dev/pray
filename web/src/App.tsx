@@ -90,7 +90,7 @@ import { handOverUnit } from './handOver'
 import { HomePanel } from './HomePanel'
 import { hasTitleBar } from './TitleBar'
 import { UpdateBand } from './UpdateBand'
-import { CornerCards } from './CornerCards'
+import { CornerCards, type CornerFold } from './CornerCards'
 import { LiveButton, LiveCall } from './LiveCall'
 import { ScreenControlCard } from './ScreenControlCard'
 import { ScreenControlFx, useModeFx, useScreenControlMode } from './ScreenControlMode'
@@ -126,6 +126,8 @@ const NO_SCHEDULED: ScheduledMessage[] = []
 
 /** 이 폭 이하는 폰 화면: 한 열(목록 ↔ 패널)이고 사무실을 마운트하지 않는다. style.css 의 @media 와 같은 값 */
 const NARROW_QUERY = '(max-width: 768px)'
+/** 폰에서 키보드가 열린 높이 */
+const SHORT_QUERY = '(max-height: 520px)'
 
 /** 마우스가 없는 기기. style.css 의 `@media (hover: none)` 과 같은 값 */
 const TOUCH_QUERY = '(hover: none)'
@@ -427,6 +429,17 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
   const [reorderDrag, setReorderDrag] = useState<{ scope: ReorderScope; id: string; dropIndex: number | null } | null>(null)
   const listRef = useRef<HTMLUListElement>(null)
   const isNarrow = useMediaQuery(NARROW_QUERY)
+  const isShort = useMediaQuery(SHORT_QUERY)
+  /** 폰에서 펼친 떠 있는 카드. 뒤 화면이 남게 한 번에 하나만 */
+  const [expandedCard, setExpandedCard] = useState<'control' | 'call' | null>(null)
+  // 키보드가 열리면 대화가 남게 접는다
+  useEffect(() => {
+    if (isShort) setExpandedCard(null)
+  }, [isShort])
+  const foldOf = (card: 'control' | 'call'): CornerFold => ({
+    isExpanded: expandedCard === card,
+    onExpand: (isExpanded) => setExpandedCard((prev) => (isExpanded ? card : prev === card ? null : prev)),
+  })
   /** 앱 전체 Live (헤더 Live 버튼·통화 카드 → voice-live.md "앱 전체 Live"·live-call.md) */
   const assistantLive = useAssistantLive({ sessions: snapshot.sessions, ensureAssistant })
   /** 마우스가 없는 기기. 세션 줄 ⋯ 는 hover 로 나타나서 두지 않는다 */
@@ -606,12 +619,12 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
     }
   }
 
-  // 목록만 스크롤한다 (scrollIntoView 는 overflow hidden 인 조상까지 움직인다). scroll-padding-top = 폰에서 떠 있는 카드가 덮은 높이
+  // 목록만 스크롤한다 (scrollIntoView 는 overflow hidden 인 조상까지 움직인다)
   useEffect(() => {
     const list = listRef.current
     const section = offDutyRef.current
     if (!offDutyScrollRequest || !list || !section) return
-    const top = list.scrollTop + section.getBoundingClientRect().top - list.getBoundingClientRect().top - (parseFloat(getComputedStyle(list).scrollPaddingTop) || 0)
+    const top = list.scrollTop + section.getBoundingClientRect().top - list.getBoundingClientRect().top
     list.scrollTo({ top, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
   }, [offDutyScrollRequest])
 
@@ -625,7 +638,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
         : `li[data-group-id="${CSS.escape(listScrollRequest.targetId)}"]`
     const target = list.querySelector(selector)
     if (!target) return
-    const top = list.scrollTop + target.getBoundingClientRect().top - list.getBoundingClientRect().top - (parseFloat(getComputedStyle(list).scrollPaddingTop) || 0)
+    const top = list.scrollTop + target.getBoundingClientRect().top - list.getBoundingClientRect().top
     list.scrollTo({ top, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
   }, [listScrollRequest])
 
@@ -2469,10 +2482,10 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
       )}
       {hasTitleBar && <UpdateBand />}
       <CornerCards isNarrow={isNarrow}>
-        <ScreenControlCard state={screenControl} onState={setScreenControl} isLocal={isLocal} name={assistantNameOf(assistantCharacter ?? 'amy')} faceUrl={assistantFaceUrl} call={<LiveCall live={assistantLive} faceUrl={assistantFaceUrl} name={assistantNameOf(assistantCharacter ?? 'amy')} controlMode={null} />} isWaiting={modeFx?.isCardWaiting ?? false} />
-        <LiveCall live={assistantLive} faceUrl={assistantFaceUrl} name={assistantNameOf(assistantCharacter ?? 'amy')} controlMode={controlMode} />
+        <ScreenControlCard state={screenControl} onState={setScreenControl} isLocal={isLocal} name={assistantNameOf(assistantCharacter ?? 'amy')} faceUrl={assistantFaceUrl} call={<LiveCall live={assistantLive} faceUrl={assistantFaceUrl} name={assistantNameOf(assistantCharacter ?? 'amy')} controlMode={null} />} isWaiting={modeFx?.isCardWaiting ?? false} isNarrow={isNarrow} fold={foldOf('control')} />
+        <LiveCall live={assistantLive} faceUrl={assistantFaceUrl} name={assistantNameOf(assistantCharacter ?? 'amy')} controlMode={controlMode} fold={foldOf('call')} />
       </CornerCards>
-      {!isLocal && <ScreenControlFx state={screenControl} fx={modeFx} name={assistantNameOf(assistantCharacter ?? 'amy')} />}
+      {!isLocal && <ScreenControlFx state={screenControl} fx={modeFx} name={assistantNameOf(assistantCharacter ?? 'amy')} isCardExpanded={expandedCard === 'control'} />}
       <main
         ref={layoutRef}
         className={`layout${hasPanel ? ' with-panel' : ''}${isOfficeHiddenLayout ? ' office-hidden' : ''}${isPanelResizing ? ' panel-resizing' : ''}${isSidebarResizing ? ' sidebar-resizing' : ''}`}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatElapsed, isOnPin, letterSteps, modeTransition, parseScreenControl, revealScrollTop, screenControlCardKey, screenControlMotion, screenControlView, type ScreenControlState } from './screenControl'
+import { formatElapsed, isOnPin, letterSteps, modeTransition, parseScreenControl, revealScrollTop, screenControlBrief, screenControlCardKey, screenControlMotion, screenControlView, type ScreenControlState } from './screenControl'
 
 const START = '2026-12-28T01:00:00.000Z'
 const active: ScreenControlState = {
@@ -72,6 +72,26 @@ describe('isOnPin', () => {
     expect(isOnPin(tap, pin, { width: 360, height: 203 })).toBe(true)
     expect(isOnPin(tap, pin, { width: 1440, height: 812 })).toBe(false)
     expect(isOnPin(tap, null, { width: 360, height: 203 })).toBe(false)
+  })
+})
+
+describe('screenControlBrief', () => {
+  const briefOf = (state: Partial<ScreenControlState>) => screenControlBrief(screenControlView({ ...active, ...state }, null)!)
+  const said = { at: '2026-12-11T01:00:00.000Z', text: '다 봤어요' }
+  const heard = { at: '2026-12-11T00:59:00.000Z', text: '합계 알려줘' }
+  it('조작 중은 대답이 있어도 하는 일', () => {
+    expect(briefOf({ notes: [{ at: said.at, text: '파일 여는 중' }], said })).toBe('파일 여는 중')
+  })
+  it('끝남은 결과, 멈춤은 이유', () => {
+    expect(briefOf({ status: 'finished', summary: '다 썼어요' })).toBe('Done · 다 썼어요')
+    expect(briefOf({ status: 'finished', summary: null })).toBe('Done')
+    expect(briefOf({ status: 'stopped', message: 'Stopped' })).toBe('Stopped')
+  })
+  it('모드 대기는 대답 → 내 말 → 안내', () => {
+    const ready = { status: 'idle', isMode: true } as const
+    expect(briefOf({ ...ready, heard, said })).toBe('다 봤어요')
+    expect(briefOf({ ...ready, heard, said: null })).toBe('합계 알려줘')
+    expect(briefOf({ ...ready, heard: null, said: null })).toBe('Ready. What should I do?')
   })
 })
 

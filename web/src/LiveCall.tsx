@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { callStageOf, type WaveMode } from './callStage'
+import { CornerToggle, tapToFold, type CornerFold } from './CornerCards'
 import { showDoneAt, showStageAt, type ShowStage } from './liveShow'
 import { ScreenControlModeButton, type ScreenControlMode } from './ScreenControlMode'
 import type { AssistantLive } from './useAssistantLive'
@@ -7,7 +8,7 @@ import { captionTail } from './voiceLive'
 
 /**
  * 앱 전체 Live 의 헤더 버튼과 통화 카드. 규칙 → .claude/rules/live-call.md
- * 카드는 화면 위에 떠 있고(데스크톱 왼쪽 아래, 폰은 머리·막대 아래 → CornerCards.tsx) 뒤 화면은 그대로 보이고 눌린다
+ * 카드는 화면 위에 떠 있고(데스크톱 왼쪽 아래, 폰은 입력 상자 위에 한 줄로 → CornerCards.tsx) 뒤 화면은 그대로 보이고 눌린다
  */
 
 /** 헤더 Live 버튼 아이콘: 가운데가 높은 소리 막대 다섯 개 */
@@ -124,9 +125,13 @@ function HangUpIcon() {
   )
 }
 
-/** 통화 카드. Live 가 꺼져 있고 남은 알림(꺼진 이유)도 없으면 그리지 않는다 */
-export function LiveCall({ live, faceUrl, name, controlMode }: { live: AssistantLive; faceUrl: string | null; name: string; controlMode: ScreenControlMode | null }) {
+/** 통화 카드. Live 가 꺼져 있고 남은 알림(꺼진 이유)도 없으면 그리지 않는다. fold 가 없으면(크게 보기 안) 접지 않는다 */
+export function LiveCall({ live, faceUrl, name, controlMode, fold }: { live: AssistantLive; faceUrl: string | null; name: string; controlMode: ScreenControlMode | null; fold?: CornerFold }) {
   const showStage = useShowStage(live)
+  // 다음 통화는 접힌 채 시작한다
+  useEffect(() => {
+    if (!live.isOn) fold?.onExpand(false)
+  }, [live.isOn])
   const { phase, detail, show } = live
   if (!live.isOn) {
     if (!detail) return null
@@ -142,7 +147,7 @@ export function LiveCall({ live, faceUrl, name, controlMode }: { live: Assistant
   const stage = callStageOf({ phase, listenState: live.listen.state, isMuted: live.isMuted, showStage, targetName: show?.targetName ?? null, canInterrupt: live.canInterrupt, canTalk: live.canTalk })
   const partial = phase.kind === 'listening' && live.listen.caption ? captionTail(live.listen.caption) : null
   return (
-    <section className={`live-call${stage.isPaused ? ' paused' : ''}${isShowing ? ' instructing' : ''}`} aria-label="Live call with the assistant">
+    <section className={`live-call${stage.isPaused ? ' paused' : ''}${isShowing ? ' instructing' : ''}${fold?.isExpanded ? ' expanded' : ''}`} aria-label="Live call with the assistant" onClick={fold && tapToFold(fold)}>
       <div className="live-call-head">
         <span className={`live-call-face${stage.wave === 'speak' ? ' speaking' : ''}${stage.wave === 'mic' && phase.kind === 'listening' && live.listen.state === 'speaking' ? ' hearing' : ''}`}>
           {faceUrl ? <span className="live-call-head-art" style={{ backgroundImage: `url(${faceUrl})` }} /> : <img src="/logo.svg" alt="" />}
@@ -154,6 +159,7 @@ export function LiveCall({ live, faceUrl, name, controlMode }: { live: Assistant
           </span>
         </div>
         <Wave mode={stage.wave} levelRef={live.listen.levelRef} />
+        {fold && <CornerToggle isExpanded={fold.isExpanded} label="Call details" />}
       </div>
       {isShowing && show && (
         <div className="live-call-instruct">

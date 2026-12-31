@@ -131,14 +131,14 @@ function cardLock(): CSSProperties | null {
 }
 
 /** 화면 전체의 전환 효과와 모드 중 테두리 빛. 누르는 것을 막지 않는다. 이 PC 화면에서는 App 이 그리지 않는다 */
-export function ScreenControlFx({ state, fx, name }: { state: ScreenControlState | null; fx: ModeFx | null; name: string }) {
+export function ScreenControlFx({ state, fx, name, isCardExpanded }: { state: ScreenControlState | null; fx: ModeFx | null; name: string; isCardExpanded: boolean }) {
   const [lock, setLock] = useState<CSSProperties | null>(null)
   const isMode = state?.isMode === true
   const fxId = fx?.id ?? null
   // 끌 때는 카드가 이미 사라졌을 수 있어 모드 중에 잰 마지막 자리를 쓴다
   useLayoutEffect(() => {
     if (isMode) setLock((prev) => cardLock() ?? prev)
-  }, [isMode, state, fxId])
+  }, [isMode, state, fxId, isCardExpanded])
   return (
     <>
       {(isMode || fx?.kind === 'exit') && <div className={`sc-edge${fx ? ` ${fx.kind}` : ''}`} aria-hidden="true" />}

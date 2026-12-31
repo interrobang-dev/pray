@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { requestReminder } from './reminderRequest'
 import { RemindersIcon } from './RemindersButton'
-import { applyReminder, cardArea, creatorLabel, formatFiredDue, reminderCards, remindersOf, snoozeUntil, type CardArea } from './reminders'
+import { applyReminder, creatorLabel, formatFiredDue, reminderCards, remindersOf, snoozeUntil, type CardArea } from './reminders'
 import { SnoozeButton } from './SnoozeButton'
 import { formatDateTime, type Office, type Reminder, type Session } from './types'
 import { cornerCardsHeight, useCardArea } from './useCardArea'
@@ -38,8 +38,8 @@ export function ReminderCards({ office, sessions, now, isHidden, onOpenReminders
   const isShown = cards.length > 0
 
   useCardArea(rootRef, isShown, (measured, app) => {
-    // 폰은 PC 조작·Live 통화 카드가 같은 자리에 떠 있어 그 아래로 쌓는다
-    const next = measured && cardArea(measured, [measured.top + cornerCardsHeight(app)])
+    // 폰은 PC 조작·Live 통화 카드가 아래에 떠 있어 그 위까지만 쓴다
+    const next = measured && { ...measured, bottom: Math.max(measured.top, measured.bottom - cornerCardsHeight(app)) }
     setArea((prev) => (isSameArea(prev, next) ? prev : next))
   })
 

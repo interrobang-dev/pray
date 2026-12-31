@@ -5,6 +5,8 @@ import { cardArea, type CardArea } from './reminders'
 const PANEL_HEADS = '.panel-header, .jump-back, .chat-search, .ws-toolbar, .ws-side-tabs, .ws-search-box, .ws-diff-head'
 /** 세션 패널의 내용 칸. 그 아래 끝 밑에 승인 막대·질문 카드·입력 상자·터미널 키 줄이 있다 */
 const PANEL_CONTENTS = '.messages-pane, .terminal, .ws-body'
+/** 비서가 입력칸에 치는 연출. 글이 길면 입력 상자 위로 자라 폰에서는 카드가 그 위로 비킨다 */
+const TYPING = '.live-typing'
 
 function visibleBoxes(root: Element, selector: string): DOMRect[] {
   return [...root.querySelectorAll(selector)].map((element) => element.getBoundingClientRect()).filter((box) => box.height > 0)
@@ -15,25 +17,31 @@ function measureArea(app: HTMLElement): CardArea | null {
   const layout = app.querySelector(':scope > .layout')
   if (!layout) return null
   const { top, right, bottom, left } = layout.getBoundingClientRect()
+  const isPhone = window.matchMedia('(max-width: 768px)').matches
   const panel = layout.querySelector(':scope > .panel')
   if (panel) {
     const box = panel.getBoundingClientRect()
+    const contentBottom = visibleBoxes(panel, PANEL_CONTENTS)[0]?.bottom ?? box.bottom
+    const typingTop = isPhone ? visibleBoxes(panel, TYPING)[0]?.top : undefined
     return cardArea(
-      { top: box.top, right: box.right, bottom: visibleBoxes(panel, PANEL_CONTENTS)[0]?.bottom ?? box.bottom, left: box.left },
+      { top: box.top, right: box.right, bottom: Math.min(contentBottom, typingTop ?? contentBottom), left: box.left },
       visibleBoxes(panel, PANEL_HEADS).map((head) => head.bottom),
     )
   }
-  const isPhone = window.matchMedia('(max-width: 768px)').matches
   return cardArea({ top, right, bottom, left }, isPhone ? visibleBoxes(layout, '.side-tabs, .all-todos-add').map((box) => box.bottom) : [])
 }
 
 /** 폰 .corner-cards 의 아래 여백 (style.css 의 padding-bottom 과 같이). 카드 그림자가 잘리지 않을 자리라 덮은 높이로 세지 않는다 */
 export const CORNER_SHADOW_PX = 20
 
-/** 폰에서 PC 조작·Live 통화 카드가 덮은 높이 (데스크톱은 다른 자리라 0) */
+/** 폰에서 PC 조작·Live 통화 카드가 아래에서부터 덮은 높이 (데스크톱은 다른 자리라 0). 칸은 자리 전체 높이이고 카드는 그 아래 끝에 붙어 있다 */
 export function cornerCardsHeight(app: HTMLElement): number {
-  if (!window.matchMedia('(max-width: 768px)').matches) return 0
-  return Math.max(0, (app.querySelector<HTMLElement>(':scope > .corner-cards')?.offsetHeight ?? 0) - CORNER_SHADOW_PX)
+  const root = app.querySelector<HTMLElement>(':scope > .corner-cards')
+  const first = root?.firstElementChild
+  if (!root || !first || !window.matchMedia('(max-width: 768px)').matches) return 0
+  const top = first.getBoundingClientRect().top - parseFloat(getComputedStyle(first).marginTop)
+  const room = root.clientHeight - CORNER_SHADOW_PX
+  return Math.round(Math.max(0, Math.min(room, root.getBoundingClientRect().bottom - CORNER_SHADOW_PX - top)))
 }
 
 /**
@@ -58,7 +66,7 @@ export function useCardArea(rootRef: RefObject<HTMLElement | null>, isShown: boo
       if (app!.querySelector(':scope > .layout[data-swiping]')) return
       onAreaRef.current(measureArea(app!), app!)
       // 새로 생긴 것만 지켜본다 (observe 는 처음에 꼭 한 번 불러서, 다시 걸면 매 프레임 잰다)
-      const targets = new Set(app!.querySelectorAll(`.layout, .panel, .corner-cards, ${PANEL_HEADS}, ${PANEL_CONTENTS}`))
+      const targets = new Set(app!.querySelectorAll(`.layout, .panel, .corner-cards > *, ${PANEL_HEADS}, ${PANEL_CONTENTS}, ${TYPING}`))
       for (const element of watched) {
         if (targets.has(element)) continue
         resize.unobserve(element)

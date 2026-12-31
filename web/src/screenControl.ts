@@ -148,6 +148,12 @@ export function screenControlView(state: ScreenControlState | null, dismissedId:
   return { ...base, ...talk, title: 'Controlling this PC', main: { label: null, text: last?.text ?? 'Starting…' }, earlier }
 }
 
+/** 폰의 접힌 카드에 보일 한 줄: 멈춘 이유·결과·하는 일 → (모드 대기) 비서의 대답 → 방금 들은 내 말 */
+export function screenControlBrief(view: ScreenControlView): string {
+  if (view.kind === 'finished') return ['Done', view.main?.text].filter(Boolean).join(' · ')
+  return view.message ?? view.main?.text ?? view.reply ?? view.heard ?? view.title
+}
+
 /**
  * 카드를 이어 쓸 단위 (React key): 모드에서 한 작업은 모드가 꺼진 뒤에도 같은 카드라 작업마다·끌 때 다시 솟지 않는다.
  * 모드 밖의 작업은 작업마다 새 카드다 (꺼진 모드의 modeId 가 남아 있어도)
