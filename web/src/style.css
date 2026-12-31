@@ -11236,15 +11236,48 @@ button.machine-row:hover:not(:disabled) {
 /* 폰 폭: 한 열. 기본은 목록 전체 폭이고 세션을 고르면 패널이 화면 전체를 쓴다 (사무실은 App 이 마운트하지 않는다).
    App.tsx 의 NARROW_QUERY 와 같은 값. 이 블록 밖의 규칙은 데스크톱 화면이라 건드리지 않는다 */
 @media (max-width: 768px) {
-  /* PC 조작·Live 통화 카드: 폰은 떠 있지 않고 맨 위에 자리를 차지한다 — 떠 있으면 패널 머리(←)나 입력 상자를 가린다. 버튼 44px */
+  /* PC 조작·Live 통화 카드: 화면 위에 겹쳐 뜬다 (자리를 차지하지 않는다). 머리·막대 아래, 입력 상자 위 — top·left·width·max-height 는 잰 값이 인라인 (CornerCards.tsx).
+     카드 밖(카드 사이·얼굴 옆)을 누르면 뒤 화면이 받는다. z-index 4 = 패널 ⋯ 메뉴·검색 막대(5)보다 아래, 알림 카드와 같다. 버튼 44px */
   .corner-cards {
-    position: relative;
-    left: auto;
     bottom: auto;
-    flex-shrink: 0;
-    width: auto;
+    z-index: 4;
     max-width: none;
     gap: 0;
+    /* 넘칠 때 스크롤하는 칸이 카드 그림자를 자르지 않을 자리 (useCardArea.ts 의 CORNER_SHADOW_PX) */
+    padding-bottom: 20px;
+    box-sizing: border-box;
+    overflow-y: auto;
+    pointer-events: none;
+  }
+  .corner-cards > * {
+    flex-shrink: 0;
+    pointer-events: auto;
+  }
+  /* 카드가 덮은 높이(--corner-inset)만큼 뒤 스크롤 칸의 위를 비운다: 가린 첫 줄도 스크롤해 볼 수 있다. 스크롤을 같이 옮겨 내용은 밀리지 않는다 (CornerCards.tsx 의 SCROLLERS 와 같이).
+     더하는 값은 각 칸의 원래 위 여백 */
+  .app[data-corner-inset] :is(.sessions, .side-view, .messages, .ws-tree, .ws-search-results, .ws-change-list, .ws-commit-scroll, .code-view, .md-doc, .diff-view) {
+    padding-top: calc(var(--corner-inset) + var(--corner-pad, 0px));
+    scroll-padding-top: var(--corner-inset);
+  }
+  /* 목록은 처음 열 때 줄이 늦게 와서, 브라우저가 보던 줄을 따라가면 맨 위에서 벗어난다 */
+  .app[data-corner-inset] :is(.sessions, .side-view) {
+    overflow-anchor: none;
+  }
+  .sessions {
+    --corner-pad: 8px;
+  }
+  .messages {
+    --corner-pad: 12px;
+  }
+  .ws-tree {
+    --corner-pad: 4px;
+  }
+  .ws-search-results {
+    --corner-pad: 2px;
+  }
+  /* 스크롤할 때 뜨는 날짜도 카드 아래로 */
+  .app[data-corner-inset] .scroll-date {
+    top: var(--corner-inset);
   }
   /* 위 여백은 고개를 내민 얼굴 방울(34px)과 생각 중에 솟는 작은 방울 자리 */
   .screen-control {
@@ -11305,6 +11338,45 @@ button.machine-row:hover:not(:disabled) {
   }
   .live-call-skip {
     height: 40px;
+  }
+  /* 두 카드가 같이 뜨면 뒤 화면이 남게 줄인다: 화면 그림·글을 낮추고, 통화 카드는 단계와 버튼 한 줄 (얼굴과 주고받은 말은 PC 조작 카드에 있다) */
+  .corner-cards:has(> .screen-control):has(> .live-call) .screen-control-frame {
+    max-height: 14dvh;
+  }
+  .corner-cards:has(> .screen-control):has(> .live-call) .screen-control-body {
+    max-height: 12dvh;
+  }
+  .corner-cards > .screen-control ~ .live-call:not(.ended) {
+    flex-flow: row wrap;
+    align-items: center;
+  }
+  .corner-cards > .screen-control ~ .live-call .live-call-head {
+    flex: 1 1 80px;
+    min-width: 0;
+  }
+  .corner-cards > .screen-control ~ .live-call :is(.live-call-face, .live-wave, .live-call-captions) {
+    display: none;
+  }
+  .corner-cards > .screen-control ~ .live-call :is(.live-call-instruct, .live-call-note) {
+    order: 1;
+    flex-basis: 100%;
+  }
+  /* 폰에서 키보드가 열려 낮아진 화면: 입력하는 동안 대화가 남게 PC 조작 카드는 이름·Stop 한 줄, 통화 카드는 자막 없이 */
+  @media (max-height: 520px) {
+    .corner-cards :is(.screen-control-frame, .screen-control-body, .live-call-captions) {
+      display: none;
+    }
+    .corner-cards .screen-control-content {
+      flex-direction: row;
+      align-items: center;
+    }
+    .corner-cards .screen-control-head {
+      flex: 1;
+      min-width: 0;
+    }
+    .corner-cards .screen-control-actions > :not(.screen-control-stop) {
+      display: none;
+    }
   }
   /* 인용 칩: 손가락으로 누르기 쉽게 40px */
   .composer-quote-go {

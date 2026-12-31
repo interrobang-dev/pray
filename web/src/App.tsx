@@ -90,6 +90,7 @@ import { handOverUnit } from './handOver'
 import { HomePanel } from './HomePanel'
 import { hasTitleBar } from './TitleBar'
 import { UpdateBand } from './UpdateBand'
+import { CornerCards } from './CornerCards'
 import { LiveButton, LiveCall } from './LiveCall'
 import { ScreenControlCard } from './ScreenControlCard'
 import { ScreenControlFx, useModeFx, useScreenControlMode } from './ScreenControlMode'
@@ -605,12 +606,12 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
     }
   }
 
-  // 목록만 스크롤한다 (scrollIntoView 는 overflow hidden 인 조상까지 움직인다)
+  // 목록만 스크롤한다 (scrollIntoView 는 overflow hidden 인 조상까지 움직인다). scroll-padding-top = 폰에서 떠 있는 카드가 덮은 높이
   useEffect(() => {
     const list = listRef.current
     const section = offDutyRef.current
     if (!offDutyScrollRequest || !list || !section) return
-    const top = list.scrollTop + section.getBoundingClientRect().top - list.getBoundingClientRect().top
+    const top = list.scrollTop + section.getBoundingClientRect().top - list.getBoundingClientRect().top - (parseFloat(getComputedStyle(list).scrollPaddingTop) || 0)
     list.scrollTo({ top, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
   }, [offDutyScrollRequest])
 
@@ -624,7 +625,7 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
         : `li[data-group-id="${CSS.escape(listScrollRequest.targetId)}"]`
     const target = list.querySelector(selector)
     if (!target) return
-    const top = list.scrollTop + target.getBoundingClientRect().top - list.getBoundingClientRect().top
+    const top = list.scrollTop + target.getBoundingClientRect().top - list.getBoundingClientRect().top - (parseFloat(getComputedStyle(list).scrollPaddingTop) || 0)
     list.scrollTo({ top, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
   }, [listScrollRequest])
 
@@ -2467,10 +2468,10 @@ export function App({ isLocal, titleBarActions = null }: { isLocal: boolean; tit
         </div>
       )}
       {hasTitleBar && <UpdateBand />}
-      <div className="corner-cards">
+      <CornerCards isNarrow={isNarrow}>
         <ScreenControlCard state={screenControl} onState={setScreenControl} isLocal={isLocal} name={assistantNameOf(assistantCharacter ?? 'amy')} faceUrl={assistantFaceUrl} call={<LiveCall live={assistantLive} faceUrl={assistantFaceUrl} name={assistantNameOf(assistantCharacter ?? 'amy')} controlMode={null} />} isWaiting={modeFx?.isCardWaiting ?? false} />
         <LiveCall live={assistantLive} faceUrl={assistantFaceUrl} name={assistantNameOf(assistantCharacter ?? 'amy')} controlMode={controlMode} />
-      </div>
+      </CornerCards>
       {!isLocal && <ScreenControlFx state={screenControl} fx={modeFx} name={assistantNameOf(assistantCharacter ?? 'amy')} />}
       <main
         ref={layoutRef}

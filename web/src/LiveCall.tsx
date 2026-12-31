@@ -7,7 +7,7 @@ import { captionTail } from './voiceLive'
 
 /**
  * 앱 전체 Live 의 헤더 버튼과 통화 카드. 규칙 → .claude/rules/live-call.md
- * 카드는 화면 위에 떠 있고(데스크톱 왼쪽 아래, 폰은 맨 위에 자리를 차지) 뒤 화면은 그대로 보이고 눌린다
+ * 카드는 화면 위에 떠 있고(데스크톱 왼쪽 아래, 폰은 머리·막대 아래 → CornerCards.tsx) 뒤 화면은 그대로 보이고 눌린다
  */
 
 /** 헤더 Live 버튼 아이콘: 가운데가 높은 소리 막대 다섯 개 */

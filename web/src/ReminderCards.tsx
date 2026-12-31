@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { requestReminder } from './reminderRequest'
 import { RemindersIcon } from './RemindersButton'
 import { applyReminder, cardArea, creatorLabel, formatFiredDue, reminderCards, remindersOf, snoozeUntil, type CardArea } from './reminders'
 import { SnoozeButton } from './SnoozeButton'
 import { formatDateTime, type Office, type Reminder, type Session } from './types'
+import { cornerCardsHeight, useCardArea } from './useCardArea'
 
 interface Props {
   office: Office
@@ -16,32 +17,6 @@ interface Props {
   onChangeReminders: (update: (reminders: Reminder[]) => Reminder[]) => void
 }
 
-/** 세션 패널에서 카드가 가리면 안 되는 위쪽 것들 (머리·돌아가기 띠·검색 막대·Files 탭 막대와 전환·찾기 상자·diff 머리) */
-const PANEL_HEADS = '.panel-header, .jump-back, .chat-search, .ws-toolbar, .ws-side-tabs, .ws-search-box, .ws-diff-head'
-/** 세션 패널의 내용 칸. 그 아래 끝 밑에 승인 막대·질문 카드·입력 상자·터미널 키 줄이 있다 */
-const PANEL_CONTENTS = '.messages-pane, .terminal, .ws-body'
-
-function visibleBoxes(root: Element, selector: string): DOMRect[] {
-  return [...root.querySelectorAll(selector)].map((element) => element.getBoundingClientRect()).filter((box) => box.height > 0)
-}
-
-/** 카드를 놓을 자리: 패널이 열려 있으면 그 내용 칸, 폰 목록은 탭 줄(All TODOs 보기는 입력칸) 아래, 그 밖은 화면 전체 */
-function measureArea(app: HTMLElement): CardArea | null {
-  const layout = app.querySelector(':scope > .layout')
-  if (!layout) return null
-  const { top, right, bottom, left } = layout.getBoundingClientRect()
-  const panel = layout.querySelector(':scope > .panel')
-  if (panel) {
-    const box = panel.getBoundingClientRect()
-    return cardArea(
-      { top: box.top, right: box.right, bottom: visibleBoxes(panel, PANEL_CONTENTS)[0]?.bottom ?? box.bottom, left: box.left },
-      visibleBoxes(panel, PANEL_HEADS).map((head) => head.bottom),
-    )
-  }
-  const isPhone = window.matchMedia('(max-width: 768px)').matches
-  return cardArea({ top, right, bottom, left }, isPhone ? visibleBoxes(layout, '.side-tabs, .all-todos-add').map((box) => box.bottom) : [])
-}
-
 function isSameArea(a: CardArea | null, b: CardArea | null): boolean {
   if (!a || !b) return a === b
   return a.top === b.top && a.right === b.right && a.bottom === b.bottom && a.left === b.left
@@ -49,7 +24,7 @@ function isSameArea(a: CardArea | null, b: CardArea | null): boolean {
 
 /**
  * 울렸고 확인 전인 알림을 화면 위쪽에 떠 있는 카드로 보인다 (Done·Snooze 를 누를 때까지 남는다). 최근 울린 것부터 3개, 나머지는 "+N more".
- * 자리는 화면의 머리·막대 아래, 입력 상자 위 (measureArea). 포커스를 가져가지 않는다 — 뜰 때도, 마우스로 누를 때도
+ * 자리는 화면의 머리·막대 아래, 입력 상자 위 (useCardArea). 포커스를 가져가지 않는다 — 뜰 때도, 마우스로 누를 때도
  */
 export function ReminderCards({ office, sessions, now, isHidden, onOpenReminders, onChangeReminders }: Props) {
   const { cards, moreCount } = reminderCards(remindersOf(office))
@@ -62,46 +37,11 @@ export function ReminderCards({ office, sessions, now, isHidden, onOpenReminders
   const returnFocusRef = useRef<HTMLElement | null>(null)
   const isShown = cards.length > 0
 
-  // 카드가 있는 동안만: 화면이 바뀔 때(탭·패널·띠·승인 막대·창 크기) 한 프레임에 한 번 다시 잰다
-  useLayoutEffect(() => {
-    const app = rootRef.current?.parentElement
-    if (!isShown || !app) return
-    let frame = 0
-    const schedule = () => {
-      if (frame === 0) frame = requestAnimationFrame(measure)
-    }
-    const resize = new ResizeObserver(schedule)
-    const watched = new Set<Element>()
-    function measure() {
-      frame = 0
-      // 패널을 미는 동안(useSwipeBack.ts)은 밀린 자리를 재지 않게 앞 자리를 둔다 (닫히면 DOM 이 바뀌어 다시 잰다)
-      if (app!.querySelector(':scope > .layout[data-swiping]')) return
-      const next = measureArea(app!)
-      setArea((prev) => (isSameArea(prev, next) ? prev : next))
-      // 새로 생긴 것만 지켜본다 (observe 는 처음에 꼭 한 번 불러서, 다시 걸면 매 프레임 잰다)
-      const targets = new Set(app!.querySelectorAll(`.layout, .panel, ${PANEL_HEADS}, ${PANEL_CONTENTS}`))
-      for (const element of watched) {
-        if (targets.has(element)) continue
-        resize.unobserve(element)
-        watched.delete(element)
-      }
-      for (const element of targets) {
-        if (watched.has(element)) continue
-        watched.add(element)
-        resize.observe(element)
-      }
-    }
-    const mutation = new MutationObserver(schedule)
-    mutation.observe(app, { childList: true, subtree: true })
-    window.addEventListener('resize', schedule)
-    measure()
-    return () => {
-      cancelAnimationFrame(frame)
-      resize.disconnect()
-      mutation.disconnect()
-      window.removeEventListener('resize', schedule)
-    }
-  }, [isShown])
+  useCardArea(rootRef, isShown, (measured, app) => {
+    // 폰은 PC 조작·Live 통화 카드가 같은 자리에 떠 있어 그 아래로 쌓는다
+    const next = measured && cardArea(measured, [measured.top + cornerCardsHeight(app)])
+    setArea((prev) => (isSameArea(prev, next) ? prev : next))
+  })
 
   async function act(reminder: Reminder, body: { isAcknowledged: true } | { snoozeUntil: string }) {
     if (sendingRef.current.has(reminder.id)) return
